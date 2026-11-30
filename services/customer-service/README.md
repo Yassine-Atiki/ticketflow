@@ -95,3 +95,6 @@ Java 21, Spring Boot 4, Spring Data JPA, Spring Cloud Config, Eureka, springdoc-
 5. Contrat : `src/main/resources/static/openapi.yaml`
 
 Les tests (`./mvnw -pl services/customer-service verify`) utilisent H2 et ne nécessitent ni Config Server ni Eureka.
+
+## Contrat avec Booking (à convenir)
+`GET /api/customers/{id}` est documenté avec un identifiant numérique (`Long`). Le design de Booking prévoit un endpoint d'éligibilité avec un UUID. Le contrat n'est pas encore aligné : à décider en réunion entre les deux services (type de l'identifiant, endpoint d'éligibilité côté Customer, statut éventuel). Rien n'est implémenté côté Customer pour l'instant.

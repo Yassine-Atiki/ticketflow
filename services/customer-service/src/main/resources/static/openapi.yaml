@@ -164,7 +164,7 @@ components:
         createdAt: { type: string, format: date-time }
     PreferencesRequest:
       type: object
-      required: [language, notificationChannel]
+      required: [language, notificationChannel, marketingOptIn]
       properties:
         language: { type: string, enum: [fr, en, ar] }
         notificationChannel: { type: string, enum: [EMAIL, TELEGRAM] }

@@ -7,5 +7,5 @@ import jakarta.validation.constraints.Pattern;
 public record PreferencesRequest(
         @NotNull @Pattern(regexp = "fr|en|ar") String language,
         @NotNull NotificationChannel notificationChannel,
-        boolean marketingOptIn) {
+        @NotNull Boolean marketingOptIn) {
 }

@@ -33,6 +33,7 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 ## 6. Points à discuter
 - Sécurité Keycloak : rôles et noms exacts à reprendre du realm, endpoints à protéger, `customerId` à dériver du JWT plutôt que du chemin.
 - Endpoints internes `/internal/...` non exposés par le Gateway ?
+- Contrat avec Booking : identifiant numérique côté Customer contre UUID prévu côté Booking, et endpoint d'éligibilité à définir.
 - Migrations versionnées (Flyway) à la place de `ddl-auto: update` ?
 - Tests sur PostgreSQL réel (Testcontainers) pour valider le verrou `FOR UPDATE`.
 - Externalisation des mots de passe, même pour le développement.
