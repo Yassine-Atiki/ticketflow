@@ -75,7 +75,7 @@ Java 21, Spring Boot 4, Spring Data JPA, Spring Cloud Config, Eureka, springdoc-
 |---|---|
 | Config Server | fournit la configuration (`customer-service.yml`, dépôt `ticketflow-config`) |
 | Discovery Server | enregistrement Eureka |
-| Booking Service | appellera `GET /api/customers/{id}` pour vérifier le client |
+| Booking Service | Contrat d'intégration à convenir avec Booking (voir la section « Contrat avec Booking ») |
 | Notification Service | appellera `GET /api/customers/{id}/preferences` |
 | AI Assistant | liaison Telegram (prévue) |
 
