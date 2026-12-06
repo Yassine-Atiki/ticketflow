@@ -7,12 +7,19 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
+import jakarta.persistence.UniqueConstraint;
 
 import java.time.Instant;
 import java.util.UUID;
 
 @Entity
-@Table(name = "tickets")
+@Table(
+        name = "tickets",
+        uniqueConstraints = @UniqueConstraint(
+                name = "uk_ticket_booking_line_unit",
+                columnNames = {"booking_id", "booking_line_id", "unit_index"}
+        )
+)
 public class Ticket {
 
     @Id
@@ -21,8 +28,11 @@ public class Ticket {
     @Column(nullable = false)
     private UUID bookingId;
 
-    @Column
+    @Column(nullable = false)
     private UUID bookingLineId;
+
+    @Column(nullable = false)
+    private int unitIndex;
 
     @Column(nullable = false)
     private String ownerSubject;
@@ -48,6 +58,7 @@ public class Ticket {
             UUID id,
             UUID bookingId,
             UUID bookingLineId,
+            int unitIndex,
             String ownerSubject,
             UUID eventId,
             TicketStatus status,
@@ -56,6 +67,7 @@ public class Ticket {
         this.id = id;
         this.bookingId = bookingId;
         this.bookingLineId = bookingLineId;
+        this.unitIndex = unitIndex;
         this.ownerSubject = ownerSubject;
         this.eventId = eventId;
         this.status = status;
@@ -73,7 +85,9 @@ public class Ticket {
     public UUID getBookingLineId() {
         return bookingLineId;
     }
-
+    public int getUnitIndex() {
+        return unitIndex;
+    }
     public String getOwnerSubject() {
         return ownerSubject;
     }
