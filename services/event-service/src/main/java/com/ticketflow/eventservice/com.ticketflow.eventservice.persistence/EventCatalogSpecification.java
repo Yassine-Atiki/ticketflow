@@ -3,6 +3,7 @@ package com.ticketflow.eventservice.persistence;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.jpa.domain.Specification;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -62,6 +63,23 @@ public final class EventCatalogSpecification {
                 ));
             }
 
+            return criteria.and(filters.toArray(Predicate[]::new));
+        };
+    }
+    public static Specification<Event> minimumPriceBetween(BigDecimal min, BigDecimal max) {
+        return (event, query, criteria) -> {
+            var prices = query.subquery(BigDecimal.class);
+            var tier = prices.from(TicketTier.class);
+            prices.select(criteria.least(tier.<BigDecimal>get("price")))
+                    .where(criteria.equal(tier.get("event"), event));
+
+            List<Predicate> filters = new ArrayList<>();
+            if (min != null) {
+                filters.add(criteria.greaterThanOrEqualTo(prices, min));
+            }
+            if (max != null) {
+                filters.add(criteria.lessThanOrEqualTo(prices, max));
+            }
             return criteria.and(filters.toArray(Predicate[]::new));
         };
     }

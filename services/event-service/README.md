@@ -5,37 +5,33 @@ Gérer les événements : catégories, lieux, dates, tarifs et capacités.
 Permettre la création, la modification, la publication, la fermeture et la recherche d'événements.
 
 
-## État d'avancement
+## Routes utilisables
 
-Cette PR contient le squelette du Event Service
-et une proposition de contrat API OpenAPI.
+- Public : `GET /api/v1/events` et `GET /api/v1/events/{id}`. Le catalogue accepte
+  `minPrice` et `maxPrice`, appliqués au tarif le moins cher avant pagination.
+- Organisateurs et administrateurs : `POST /api/v1/events` et les transitions
+  `PATCH /api/v1/events/{id}/publish`, `/close` et `/cancel`. Un brouillon
+  doit avoir au moins un tarif pour être publié. Le propriétaire est le `sub` du JWT.
+- Configurer `EVENT_JWT_ISSUER_URI` et `EVENT_JWT_AUDIENCE` sur le Config Server.
+  Les rôles du realm peuvent être configurés via `EVENT_JWT_ORGANIZER_ROLE`
+  et `EVENT_JWT_ADMIN_ROLE`.
 
-### Réalisé
-- Création du module Event Service
-- Configuration Maven et Java 21
-- Intégration Spring Cloud Config
-- Configuration PostgreSQL
-- Préparation Kafka et Eureka
-- Documentation OpenAPI et Swagger UI
-- Configuration des tests avec H2
+## PostgreSQL de test
 
-### À développer
-- Entités JPA et repositories
-- Controllers et services métier
-- Gestion des événements
-- Gestion des catégories et des lieux
-- Gestion des billets et des capacités
-- Réservation et libération idempotentes
-- Publication des messages Kafka
-- Migrations Flyway
+Config Server fournit `spring.flyway.enabled=true` et `ddl-auto: validate`.
+Utiliser une base de test vide dédiée, sur laquelle Flyway crée le schéma au démarrage.
+Pour préparer une création de brouillon, exécuter dans cette base de test :
 
-## Important
+```sql
+INSERT INTO category(name) VALUES ('Musique de test') RETURNING id;
+INSERT INTO venue(name, address, city, capacity)
+VALUES ('Salle de test', 'Avenue de test', 'Casablanca', 100)
+RETURNING id;
+```
 
-Les endpoints décrits dans Swagger constituent
-un contrat API proposé.
+Réutiliser ces deux identifiants dans `categoryId` et `venueId`.
 
-Ils ne sont pas encore implémentés et ne peuvent
-pas être utilisés pour effectuer des opérations métier.
+L’intégration interne Booking reste documentée dans OpenAPI et sera livrée séparément.
 
 ## Technologies
 Java 21, Spring Boot, Spring Data JPA, PostgreSQL 17, Flyway, Kafka,
@@ -45,7 +41,7 @@ Eureka Client, Spring Cloud Config, springdoc-openapi (Swagger UI).
 | Service | Interaction |
 |---|---|
 | Booking Service | Appelle l'Event Service (OpenFeign) pour lire l'événement, le prix et réserver/libérer la capacité |
-| Customer Service | Fournit l'identité/les rôles via le JWT (organisateur, admin) |
+| Keycloak | Émet les JWT utilisés pour identifier les organisateurs et administrateurs |
 | Notification Service | Peut consommer les événements Kafka (annulation, modification) |
 | AI Assistant / MCP Tool Server | Consultent les événements via l'API de recherche |
 

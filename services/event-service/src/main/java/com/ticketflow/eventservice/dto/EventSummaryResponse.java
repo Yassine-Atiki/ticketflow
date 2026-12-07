@@ -10,6 +10,8 @@ public record EventSummaryResponse(
         String city,
         Instant startDate,
         BigDecimal minPrice,
-        String status
+        String status,
+        EventResponse.CategoryResponse category,
+        String availability
 ) {
 }
