@@ -46,6 +46,9 @@ services:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ticketflow_dev
       POSTGRES_DB: postgres
+      KC_DB_NAME: ${KC_DB_NAME:-}
+      KC_DB_USERNAME: ${KC_DB_USERNAME:-}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:-}
 
     ports:
       - "127.0.0.1:5433:5432"
@@ -55,7 +58,7 @@ services:
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
 
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -83,6 +86,49 @@ services:
       interval: 15s
       timeout: 10s
       retries: 5
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    container_name: ticketflow-keycloak
+    restart: unless-stopped
+
+    entrypoint:
+      - /bin/bash
+      - -ec
+      - |
+        : "$${KC_DB_URL_DATABASE:?Set KC_DB_NAME in .env to start Keycloak}"
+        : "$${KC_DB_USERNAME:?Set KC_DB_USERNAME in .env to start Keycloak}"
+        : "$${KCRAW_DB_PASSWORD:?Set KC_DB_PASSWORD in .env to start Keycloak}"
+        : "$${KC_BOOTSTRAP_ADMIN_USERNAME:?Set KC_BOOTSTRAP_ADMIN_USERNAME in .env to start Keycloak}"
+        : "$${KCRAW_BOOTSTRAP_ADMIN_PASSWORD:?Set KC_BOOTSTRAP_ADMIN_PASSWORD in .env to start Keycloak}"
+        exec /opt/keycloak/bin/kc.sh "$$@"
+      - keycloak
+    command: ["start-dev", "--import-realm"]
+
+    environment:
+      KC_DB: postgres
+      KC_DB_URL_HOST: postgres
+      KC_DB_URL_DATABASE: ${KC_DB_NAME:-}
+      KC_DB_USERNAME: ${KC_DB_USERNAME:-}
+      KCRAW_DB_PASSWORD: ${KC_DB_PASSWORD:-}
+
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KC_BOOTSTRAP_ADMIN_USERNAME:-}
+      KCRAW_BOOTSTRAP_ADMIN_PASSWORD: ${KC_BOOTSTRAP_ADMIN_PASSWORD:-}
+
+    ports:
+      - "127.0.0.1:8180:8080"
+
+    volumes:
+      - type: bind
+        source: ./keycloak/ticketflow-realm.json
+        target: /opt/keycloak/data/import/ticketflow-realm.json
+        read_only: true
+        bind:
+          create_host_path: false
+
+    depends_on:
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres_data:
