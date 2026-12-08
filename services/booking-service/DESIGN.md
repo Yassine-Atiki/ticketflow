@@ -155,11 +155,13 @@ Tous les appels ont des **timeouts explicites**, un **circuit breaker** et des *
 | `POST /api/v1/internal/events/{id}/capacity/reservations` | Réserver la capacité (atomique) : corps `{bookingId, lines[{ticketTierId, quantity}]}` ; 201 ou 409 si insuffisant |
 | `DELETE /api/v1/internal/events/{id}/capacity/reservations/{bookingId}` | Libérer la capacité (expiration, annulation) |
 
-**Customer Service** *(contrat proposé)*
+**Customer Service** *(contrat proposé, à valider avec le responsable du service)*
 
 | Appel | Usage |
 |---|---|
 | `GET /api/v1/internal/customers/{id}/eligibility` | Vérifier que le client existe et peut réserver |
+
+> **Note :** Le type de l'identifiant customer (`UUID` ou `Long`) et l'existence de l'endpoint `/eligibility` sont à confirmer avec le responsable Customer Service avant implémentation. Le `customerId` utilisé ici est extrait du claim `sub` du JWT ; si Customer Service utilise un identifiant métier différent, une correspondance explicite sera nécessaire.
 
 > Les routes `/internal/**` ne sont **pas exposées** par le Gateway.
 
@@ -215,11 +217,15 @@ Clé de partition Kafka : `aggregateId` (ordre garanti par réservation).
 3. Customer Service : client éligible ?
 4. Event Service : événement publié ? prix des catégories
 5. Event Service : réserver la capacité (atomique)  → 409 si insuffisant
-6. Enregistrer Booking(PENDING_PAYMENT, expiresAt = now + 15 min) + lignes (prix figés)
-7. Publier BookingCreated
+6. Dans une même transaction :
+   a. Enregistrer Booking(PENDING_PAYMENT, expiresAt = now + 15 min) + lignes (prix figés)
+   b. Enregistrer l'événement BookingCreated dans la table outbox
+7. Le relayeur outbox publie BookingCreated sur Kafka de façon fiable
 8. Répondre 201
 ```
-Si l'étape 6 échoue après l'étape 5, la capacité est libérée (compensation).
+Si l'étape 5 réussit mais que la transaction (étape 6) échoue, la capacité est libérée par compensation.
+
+> **Fiabilité de la publication Kafka :** les étapes 6a et 6b sont dans la même transaction PostgreSQL (pattern Outbox). Le relayeur lit la table outbox et publie sur Kafka ; en cas de panne entre la persistance et la publication, le relayeur reprend sans perte. Les consommateurs sont idempotents (déduplication par `event_id` dans `processed_event`). Cette mécanique s'applique à tous les événements publiés (`BookingConfirmed`, `BookingExpired`, `BookingCancelled`). L'implémentation du relayeur est prévue dans une PR dédiée.
 
 ### Confirmation
 ```
@@ -241,7 +247,7 @@ Payment Service → Kafka PaymentSucceeded
 ## 7. Sécurité
 
 - Authentification OIDC/JWT (Keycloak) validée côté Gateway **et** côté service.
-- `customerId` extrait du claim `sub` du jeton.
+- `customerId` extrait du claim `sub` du jeton JWT. Ce claim représente l'identité authentifiée ; s'il ne correspond pas directement à l'identifiant métier du Customer Service, une correspondance explicite sera établie après validation avec le responsable Customer.
 - Profil `dev` : identité simulée via un en-tête (`X-Dev-Customer-Id`), **interdit hors développement**.
 - Autorisation : propriétaire de la réservation uniquement (vérifiée à chaque appel).
 - Aucun secret en clair dans le dépôt.

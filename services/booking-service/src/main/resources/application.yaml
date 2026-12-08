@@ -1,5 +1,25 @@
 spring:
   application:
     name: booking-service
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${BOOKING_JWT_ISSUER_URI}
+          audiences:
+            - ${BOOKING_JWT_AUDIENCE}
+
   config:
     import: "configserver:${CONFIG_SERVER_URL:http://localhost:8888}"
+
+  cloud:
+    openfeign:
+      client:
+        config:
+          eventCatalogClient:
+            connectTimeout: 1000
+            readTimeout: 2000
+          eventCapacityClient:
+            connectTimeout: 1000
+            readTimeout: 2000
+
