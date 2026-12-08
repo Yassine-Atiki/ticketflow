@@ -12,6 +12,15 @@ psql -v ON_ERROR_STOP=1 -d ticket_db -f services/ticket-service/db/manual/001_ti
 
 ## Existing tickets
 
+If `unit_index` does not yet exist, add it before checking existing rows:
+
+```sql
+ALTER TABLE public.tickets ADD COLUMN IF NOT EXISTS unit_index integer;
+```
+
+Run this separately before filling existing rows: the migration transaction
+rolls back its own column addition if it encounters NULL values.
+
 Check the existing rows before migrating:
 
 ```sql
@@ -38,9 +47,6 @@ WHERE id = '<second-ticket-uuid>' AND booking_id = '<booking-uuid>';
 COMMIT;
 ```
 
-If the column does not yet exist, run `ALTER TABLE public.tickets ADD COLUMN IF
-NOT EXISTS unit_index integer;` before the updates. The migration uses a
-transaction and rolls this addition back if it encounters NULL values.
 Before running `001_ticket_booking_unit.sql`, confirm there are no NULLs and
 no repeated `(booking_id, booking_line_id, unit_index)` combinations:
 
