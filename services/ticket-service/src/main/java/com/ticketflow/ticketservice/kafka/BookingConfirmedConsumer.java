@@ -17,7 +17,7 @@ public class BookingConfirmedConsumer {
     }
 
     @KafkaListener(topics = "${ticket.kafka.booking-confirmed-topic:booking.confirmed}",
-            groupId = "${ticket.kafka.consumer-group:ticket-service}",
+            groupId = "${spring.kafka.consumer.group-id:ticket-service}",
             properties = {"auto.offset.reset=earliest", "enable.auto.commit=false"},
             autoStartup = "${ticket.kafka.enabled:true}")
     public void receive(String message) {
