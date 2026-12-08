@@ -131,6 +131,8 @@ Cette commande vérifie la configuration Compose. Au démarrage, Keycloak signal
 
 ## 6. Installation de Keycloak
 
+Le démarrage de Keycloak est optionnel. Ciblez le service `keycloak` comme dans les commandes ci-dessous, ou activez son profil avec `--profile keycloak`.
+
 Deux situations doivent être distinguées.
 
 ### 6.1. Cas A — Nouvelle installation de TicketFlow
