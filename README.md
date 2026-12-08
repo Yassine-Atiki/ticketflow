@@ -81,6 +81,17 @@ Prerequisites: JDK 21, Maven (or the included wrapper), Docker.
     cd ticketflow
     mvn clean verify
 
+## Authentication and Security — Keycloak
+
+TicketFlow uses Keycloak as its centralized identity and authentication provider
+with OAuth 2.0, OpenID Connect and JWT-based authentication. Docker Compose
+initializes the local Keycloak infrastructure on first startup. The existing
+Compose commands for services independent of Keycloak work without a local `.env`.
+
+For installation, environment configuration, setup with an existing PostgreSQL
+volume, test user creation and Postman authentication, see the
+[Keycloak — Installation and Usage Guide](docs/keycloak-setup.md).
+
 ## Who is this for?
 
 Java developers who know Spring Boot basics and want to move into
