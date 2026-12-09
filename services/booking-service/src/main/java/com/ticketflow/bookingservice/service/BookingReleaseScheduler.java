@@ -31,6 +31,13 @@ public class BookingReleaseScheduler {
 
     @Scheduled(fixedDelayString = "${booking.release-retry.delay:PT30S}")
     public void retryPendingReleases() {
+        for (var bookingId : attempts.findAbandonedBookingIds()) {
+            try {
+                creation.recoverAbandonedAttempt(bookingId);
+            } catch (RuntimeException error) {
+                LOGGER.warn("Recovery of booking attempt {} failed.", bookingId, error);
+            }
+        }
         for (var bookingId : attempts.findPendingReleaseBookingIds()) {
             try {
                 creation.retryPendingRelease(bookingId);

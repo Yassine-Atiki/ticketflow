@@ -6,6 +6,10 @@ import com.ticketflow.bookingservice.persistence.Booking;
 import org.springframework.stereotype.Service;
 
 import java.util.Optional;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.UUID;
 
 @Service
@@ -28,9 +32,7 @@ public class BookingIdempotency {
                             ))
                             .toList();
 
-                    boolean sameRequest = booking.getEventId().equals(request.eventId())
-                            && savedLines.size() == request.lines().size()
-                            && savedLines.containsAll(request.lines());
+                    boolean sameRequest = fingerprint(new CreateBookingRequest(booking.getEventId(), savedLines)).equals(fingerprint(request));
 
                     if (!sameRequest) {
                         throw new BookingCreationRules.Violation(
@@ -42,4 +44,20 @@ public class BookingIdempotency {
                     return booking;
                 });
     }
+    static String fingerprint(CreateBookingRequest request) {
+        var canonical = new StringBuilder(request.eventId().toString());
+
+        request.lines().stream()
+                .map(line -> line.ticketTierId() + ":" + line.quantity())
+                .sorted()
+                .forEach(line -> canonical.append('|').append(line));
+
+        try {
+            byte[] bytes = canonical.toString().getBytes(StandardCharsets.UTF_8);
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+        } catch (NoSuchAlgorithmException exception) {
+            throw new IllegalStateException("SHA-256 indisponible", exception);
+        }
+    }
+
 }

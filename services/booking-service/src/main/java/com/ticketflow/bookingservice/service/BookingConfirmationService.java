@@ -28,6 +28,13 @@ public class BookingConfirmationService {
 
     @Transactional
     public boolean confirm(UUID bookingId, String paymentReference, Instant confirmedAt) {
+        return processPayment(bookingId, paymentReference, confirmedAt) == PaymentResult.CONFIRMED;
+    }
+
+    public enum PaymentResult { CONFIRMED, DUPLICATE, REVIEW_REQUIRED }
+
+    @Transactional
+    public PaymentResult processPayment(UUID bookingId, String paymentReference, Instant confirmedAt) {
         if (paymentReference == null || paymentReference.isBlank()
                 || paymentReference.length() > 100) {
             throw new IllegalArgumentException("Référence de paiement invalide.");
@@ -36,7 +43,17 @@ public class BookingConfirmationService {
         if (bookings.confirmIfPendingAndNotExpired(
                 bookingId, paymentReference, confirmedAt
         ) == 0) {
-            return false;
+            var existing = bookings.findById(bookingId).orElseThrow();
+            if (paymentReference.equals(existing.getPaymentReference())) {
+                return PaymentResult.DUPLICATE;
+            }
+            String reason = "CONFIRMED".equals(existing.getStatus())
+                    ? "DIFFERENT_PAYMENT" : "LATE_PAYMENT";
+            jdbc.update("""
+                INSERT INTO booking_payment_review (booking_id, payment_reference, reason, received_at)
+                VALUES (?, ?, ?, ?) ON CONFLICT (booking_id, payment_reference) DO NOTHING
+                """, bookingId, paymentReference, reason, confirmedAt.atOffset(ZoneOffset.UTC));
+            return PaymentResult.REVIEW_REQUIRED;
         }
 
         var booking = bookings.findById(bookingId).orElseThrow();
@@ -73,6 +90,6 @@ public class BookingConfirmationService {
                 """, eventId, bookingId, objectMapper.writeValueAsString(message),
                 confirmedAt.atOffset(ZoneOffset.UTC));
 
-        return true;
+        return PaymentResult.CONFIRMED;
     }
 }

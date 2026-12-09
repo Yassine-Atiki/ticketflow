@@ -51,7 +51,11 @@ public class PaymentSucceededListener {
             throw new IllegalArgumentException("Message PaymentSucceeded invalide.");
         }
 
-        confirmation.confirm(event.bookingId(), event.paymentId().toString(), Instant.now());
+        var result = confirmation.processPayment(event.bookingId(), event.paymentId().toString(), Instant.now());
+        if (result == BookingConfirmationService.PaymentResult.REVIEW_REQUIRED) {
+            org.slf4j.LoggerFactory.getLogger(PaymentSucceededListener.class)
+                    .warn("Payment {} requires review for booking {}.", event.paymentId(), event.bookingId());
+        }
     }
 
     private record PaymentSucceeded(

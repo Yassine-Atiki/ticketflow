@@ -11,12 +11,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.UUID;
 
 @Service
@@ -64,17 +60,17 @@ public class BookingCreationService {
             );
         }
 
+        rules.validate(request);
         var replay = idempotency.findReplay(customerId, key, request);
         if (replay.isPresent()) {
             return new Result(replay.get(), false);
         }
 
-        rules.validate(request);
-        String fingerprint = fingerprint(request);
+        String fingerprint = BookingIdempotency.fingerprint(request);
 
         // La tentative doit être enregistrée avant tout appel de retenue.
         var attempt = transaction.execute(
-                status -> attempts.getOrCreate(customerId, key, fingerprint)
+                status -> attempts.getOrCreate(customerId, key, fingerprint, request.eventId())
         );
 
         if (!fingerprint.equals(attempt.requestFingerprint())) {
@@ -132,6 +128,13 @@ public class BookingCreationService {
         }
     }
 
+    public void recoverAbandonedAttempt(UUID bookingId) {
+        transaction.executeWithoutResult(status -> {
+            attempts.lock(bookingId);
+            attempts.markAbandonedRelease(bookingId);
+        });
+    }
+
     public boolean retryPendingRelease(UUID bookingId) {
         return Boolean.TRUE.equals(transaction.execute(status -> {
             attempts.lock(bookingId);
@@ -166,22 +169,6 @@ public class BookingCreationService {
             return new Result(saved, true);
         } catch (DataIntegrityViolationException error) {
             throw new BookingWriteRejected(error);
-        }
-    }
-
-    private static String fingerprint(CreateBookingRequest request) {
-        var canonical = new StringBuilder(request.eventId().toString());
-
-        request.lines().stream()
-                .map(line -> line.ticketTierId() + ":" + line.quantity())
-                .sorted()
-                .forEach(line -> canonical.append('|').append(line));
-
-        try {
-            byte[] bytes = canonical.toString().getBytes(StandardCharsets.UTF_8);
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 indisponible", exception);
         }
     }
 

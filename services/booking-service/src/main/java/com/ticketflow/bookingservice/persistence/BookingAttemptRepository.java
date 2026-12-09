@@ -23,12 +23,26 @@ public class BookingAttemptRepository {
     public Attempt getOrCreate(
             UUID customerId, String idempotencyKey, String requestFingerprint
     ) {
+        return getOrCreate(customerId, idempotencyKey, requestFingerprint, null);
+    }
+
+    @Transactional
+    public Attempt getOrCreate(UUID customerId, String idempotencyKey,
+                               String requestFingerprint, UUID eventId) {
         jdbc.update("""
                 INSERT INTO booking_attempt
-                    (customer_id, idempotency_key, booking_id, request_fingerprint)
-                VALUES (?, ?, ?, ?)
+                    (customer_id, idempotency_key, booking_id, request_fingerprint, hold_event_id)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT (customer_id, idempotency_key) DO NOTHING
-                """, customerId, idempotencyKey, UUID.randomUUID(), requestFingerprint);
+                """, customerId, idempotencyKey, UUID.randomUUID(), requestFingerprint, eventId);
+
+        if (eventId != null) {
+            jdbc.update("""
+                UPDATE booking_attempt SET hold_event_id = ?
+                WHERE customer_id = ? AND idempotency_key = ?
+                  AND request_fingerprint = ? AND hold_event_id IS NULL
+                """, eventId, customerId, idempotencyKey, requestFingerprint);
+        }
 
         return Objects.requireNonNull(jdbc.queryForObject("""
                 SELECT booking_id, request_fingerprint
@@ -102,4 +116,24 @@ public class BookingAttemptRepository {
             """, (result, rowNumber) -> result.getObject("booking_id", UUID.class));
     }
 
+    public List<UUID> findAbandonedBookingIds() {
+        return jdbc.query("""
+            SELECT a.booking_id FROM booking_attempt a
+            WHERE a.hold_event_id IS NOT NULL AND a.release_event_id IS NULL
+              AND a.created_at < CURRENT_TIMESTAMP - INTERVAL '1 minute'
+              AND NOT EXISTS (SELECT 1 FROM booking b WHERE b.id = a.booking_id)
+            ORDER BY a.created_at
+            """, (rs, n) -> rs.getObject("booking_id", UUID.class));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markAbandonedRelease(UUID bookingId) {
+        jdbc.update("""
+            UPDATE booking_attempt a SET release_event_id = hold_event_id
+            WHERE booking_id = ? AND hold_event_id IS NOT NULL
+              AND release_event_id IS NULL
+              AND created_at < CURRENT_TIMESTAMP - INTERVAL '1 minute'
+              AND NOT EXISTS (SELECT 1 FROM booking b WHERE b.id = a.booking_id)
+            """, bookingId);
+    }
 }

@@ -1472,4 +1472,190 @@ class BookingRepositoryTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INVALID_STATE_TRANSITION"));
     }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void recupereUneRetenueSansNouvelleDemandeClient() {
+        var eventId = UUID.randomUUID();
+        var tierId = UUID.randomUUID();
+        var held = new AtomicReference<UUID>();
+        var releases = new AtomicInteger();
+        EventCapacityClient eventCapacity = new EventCapacityClient() {
+            @Override
+            public CapacityResponse reserve(UUID id, CapacityRequest request) {
+                held.set(request.bookingId());
+                // Event has retained capacity, but Booking receives a timeout.
+                var timeout = mock(feign.FeignException.class);
+                when(timeout.status()).thenReturn(-1);
+                throw timeout;
+            }
+            @Override
+            public CapacityResponse release(UUID id, UUID bookingId) {
+                assertEquals(eventId, id);
+                assertEquals(held.get(), bookingId);
+                releases.incrementAndGet();
+                return new CapacityResponse(bookingId, id, "RELEASED", List.of());
+            }
+        };
+        var creation = creationService(eventId, tierId, new BigDecimal("150.00"), eventCapacity);
+        var request = new CreateBookingRequest(eventId, List.of(new CreateBookingRequest.Line(tierId, 1)));
+        var error = assertThrows(BookingCreationRules.Violation.class,
+                () -> creation.create(UUID.randomUUID(), UUID.randomUUID().toString(), request));
+        assertEquals("DEPENDENCY_UNAVAILABLE", error.code());
+        assertNotNull(held.get());
+        assertFalse(repository.existsById(held.get()));
+        jdbc.update("UPDATE booking_attempt SET created_at = CURRENT_TIMESTAMP - INTERVAL '2 minutes' WHERE booking_id = ?", held.get());
+        var scheduler = new BookingReleaseScheduler(attemptRepository, creation);
+        scheduler.retryPendingReleases();
+        scheduler.retryPendingReleases();
+        assertEquals(1, releases.get());
+        assertEquals(Boolean.TRUE, jdbc.queryForObject(
+                "SELECT released_at IS NOT NULL FROM booking_attempt WHERE booking_id = ?", Boolean.class, held.get()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"EXPIRED", "CANCELLED", "PENDING_PAYMENT"})
+    void gardeUneTraceUniqueDuPaiementTardif(String status) {
+        var bookingId = UUID.randomUUID();
+        var paymentId = UUID.randomUUID().toString();
+        var now = Instant.now();
+        var price = new BigDecimal("150.00");
+        var quote = new BookingPricing.Quote(
+                List.of(new BookingPricing.PricedLine(UUID.randomUUID(), 1, price)), price, "MAD");
+        repository.saveAndFlush(new Booking(bookingId, UUID.randomUUID(), UUID.randomUUID(),
+                UUID.randomUUID().toString(), quote, now.minusSeconds(120), now.minusSeconds(30)));
+        jdbc.update("UPDATE booking SET status = ? WHERE id = ?", status, bookingId);
+        entityManager.clear();
+        assertEquals(BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(bookingId, paymentId, now));
+        assertEquals(BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(bookingId, paymentId, now));
+        assertEquals(status, repository.findById(bookingId).orElseThrow().getStatus());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM booking_payment_review WHERE booking_id = ? AND reason = 'LATE_PAYMENT'",
+                Long.class, bookingId).longValue());
+        assertEquals(0L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM booking_outbox WHERE booking_id = ? AND event_type = 'BookingConfirmed'",
+                Long.class, bookingId).longValue());
+    }
+
+    @Test
+    void refuseLeRejeuAvecDeuxLignesIdentiques() {
+        var customerId = UUID.randomUUID();
+        var eventId = UUID.randomUUID();
+        var a = UUID.randomUUID();
+        var b = UUID.randomUUID();
+        var bookingId = UUID.randomUUID();
+        var key = UUID.randomUUID().toString();
+        var price = new BigDecimal("100.00");
+        var now = Instant.now();
+        repository.saveAndFlush(new Booking(bookingId, customerId, eventId, key,
+                new BookingPricing.Quote(List.of(new BookingPricing.PricedLine(a, 1, price),
+                        new BookingPricing.PricedLine(b, 1, price)), price.add(price), "MAD"),
+                now, now.plusSeconds(900)));
+        entityManager.clear();
+        var reordered = new CreateBookingRequest(eventId, List.of(new CreateBookingRequest.Line(b, 1), new CreateBookingRequest.Line(a, 1)));
+        assertEquals(bookingId, idempotency.findReplay(customerId, key, reordered).orElseThrow().getId());
+        var duplicate = new CreateBookingRequest(eventId, List.of(new CreateBookingRequest.Line(a, 1), new CreateBookingRequest.Line(a, 1)));
+        assertEquals("IDEMPOTENCY_CONFLICT", assertThrows(BookingCreationRules.Violation.class,
+                () -> idempotency.findReplay(customerId, key, duplicate)).code());
+        assertEquals("VALIDATION_ERROR", assertThrows(BookingCreationRules.Violation.class,
+                () -> creationService(eventId, a, price, mock(EventCapacityClient.class)).create(customerId, key, duplicate)).code());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void simulePaymentBookingTicketAvecKafkaLocal() throws Exception {
+        String broker = System.getenv("TEAM_KAFKA_BOOTSTRAP_SERVERS");
+        assumeTrue(broker != null && !broker.isBlank(), "Configure le Kafka local de simulation.");
+
+        var bookingId = UUID.randomUUID();
+        var paymentId = UUID.randomUUID();
+        var tierId = UUID.randomUUID();
+        var now = Instant.now();
+        var suffix = UUID.randomUUID().toString();
+        var paymentTopic = "payment.succeeded.simulation." + suffix;
+        var confirmedTopic = "booking.confirmed.simulation." + suffix;
+        var price = new BigDecimal("150.00");
+        var quote = new BookingPricing.Quote(
+                List.of(new BookingPricing.PricedLine(tierId, 2, price)),
+                price.multiply(BigDecimal.valueOf(2)), "MAD");
+        var saved = repository.saveAndFlush(new Booking(bookingId, UUID.randomUUID(),
+                UUID.randomUUID(), suffix, quote, now, now.plusSeconds(900)));
+        var lineId = saved.getLines().getFirst().getId();
+
+        var producerFactory = new DefaultKafkaProducerFactory<String, String>(Map.of(
+                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, broker,
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                ProducerConfig.ACKS_CONFIG, "all"));
+        var consumerProperties = Map.<String, Object>of(
+                org.apache.kafka.clients.consumer.ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, broker,
+                org.apache.kafka.clients.consumer.ConsumerConfig.GROUP_ID_CONFIG, "booking-simulation-" + suffix,
+                org.apache.kafka.clients.consumer.ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest",
+                org.apache.kafka.clients.consumer.ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false,
+                org.apache.kafka.clients.consumer.ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG,
+                org.apache.kafka.common.serialization.StringDeserializer.class,
+                org.apache.kafka.clients.consumer.ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG,
+                org.apache.kafka.common.serialization.StringDeserializer.class);
+        try (var consumer = new org.apache.kafka.clients.consumer.KafkaConsumer<String, String>(consumerProperties)) {
+            var kafka = new KafkaTemplate<>(producerFactory);
+            String paymentJson = """
+                {"eventId":"%s","eventType":"PaymentSucceeded","schemaVersion":1,
+                 "occurredAt":"%s","paymentId":"%s","bookingId":"%s","correlationId":"%s"}
+                """.formatted(UUID.randomUUID(), now, paymentId, bookingId, suffix);
+
+            // Simulation de Payment : publier deux fois le meme message sur Kafka.
+            kafka.send(paymentTopic, bookingId.toString(), paymentJson).get(10, TimeUnit.SECONDS);
+            kafka.send(paymentTopic, bookingId.toString(), paymentJson).get(10, TimeUnit.SECONDS);
+            consumer.subscribe(List.of(paymentTopic));
+            var listener = new PaymentSucceededListener(objectMapper, confirmation);
+            int received = 0;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (received < 2 && System.nanoTime() < deadline) {
+                for (var record : consumer.poll(Duration.ofMillis(500))) {
+                    assertEquals(bookingId.toString(), record.key());
+                    listener.onPaymentSucceeded(record.value());
+                    received++;
+                }
+            }
+            assertEquals(2, received);
+            assertEquals("CONFIRMED", repository.findById(bookingId).orElseThrow().getStatus());
+            assertEquals(1L, jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM booking_outbox WHERE booking_id = ? AND event_type = 'BookingConfirmed'",
+                    Long.class, bookingId).longValue());
+
+            var publisher = new BookingConfirmedPublisher(jdbc, kafka, confirmedTopic,
+                    "booking.expired", "booking.created", "booking.cancelled");
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> publisher.publishNext());
+            new TransactionTemplate(transactionManager).executeWithoutResult(status -> publisher.publishNext());
+
+            // Simulation de Ticket : lecture du JSON brut, sans double deserialisation.
+            consumer.subscribe(List.of(confirmedTopic));
+            int confirmations = 0;
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (confirmations == 0 && System.nanoTime() < deadline) {
+                for (var record : consumer.poll(Duration.ofMillis(500))) {
+                    var json = objectMapper.readTree(record.value());
+                    assertTrue(json.isObject());
+                    assertEquals(bookingId.toString(), record.key());
+                    assertEquals("BookingConfirmed", json.path("eventType").asString());
+                    assertEquals(bookingId.toString(), json.path("payload").path("bookingId").asString());
+                    var line = json.path("payload").path("lines").get(0);
+                    assertEquals(lineId.toString(), line.path("bookingLineId").asString());
+                    assertEquals(tierId.toString(), line.path("ticketTierId").asString());
+                    assertEquals(2, line.path("quantity").asInt());
+                    confirmations++;
+                    System.out.println("Simulation Ticket - JSON recu : " + record.value());
+                }
+            }
+            assertEquals(1, confirmations);
+            assertTrue(consumer.poll(Duration.ofSeconds(2)).isEmpty());
+            assertEquals(Boolean.TRUE, jdbc.queryForObject(
+                    "SELECT published_at IS NOT NULL FROM booking_outbox WHERE booking_id = ? AND event_type = 'BookingConfirmed'",
+                    Boolean.class, bookingId));
+        } finally {
+            producerFactory.destroy();
+        }
+    }
 }
