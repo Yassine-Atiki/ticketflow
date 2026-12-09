@@ -4,7 +4,7 @@
 
 Le Ticket Service est le service propriétaire du domaine de billetterie de TicketFlow. Sa cible est d’émettre les billets après confirmation d’une réservation, de permettre au client authentifié de retrouver ses billets et de fournir une vérification de leur code et de leur statut. Il ne traite pas les paiements et ne réserve pas de capacité.
 
-> **État du dépôt :** le module ne contient actuellement qu’une classe Spring Boot, une configuration minimale, un test de démarrage et une spécification OpenAPI proposée. Aucun endpoint, modèle de billet, repository, consommateur Kafka ou configuration de base de données n’est implémenté. Ce document décrit la cible et distingue les choix proposés des exigences du cahier des charges.
+> **État du dépôt :** l'entité Ticket, son repository et le consommateur de `BookingConfirmed` sont implémentés. Les endpoints REST et la publication de `TicketIssued` décrits ci-dessous restent des fonctionnalités futures.
 
 ## Responsabilités et frontières
 
@@ -29,11 +29,11 @@ Flux cible principal :
 3. Ticket Service consomme l’événement de manière idempotente et crée les billets concernés dans sa propre base.
 4. Ticket Service publie `TicketIssued` et le client retrouve les billets via l’API.
 
-Les événements indicatifs et conventions générales sont définis aux sections 6.2 et 7.3 du cahier des charges. Le nom du topic, le schéma détaillé, la clé de partition et les garanties de livraison restent à convenir. L’émission ne doit pas dépendre d’un accès direct à une base d’un autre service. OpenFeign n’est pas requis pour le flux nominal si `BookingConfirmed` contient les références minimales nécessaires; tout appel synchrone éventuel doit avoir un contrat, des délais et un comportement d’indisponibilité explicites.
+Le consommateur lit `booking.confirmed` et exige un `bookingLineId` stable pour chaque ligne, en plus de `ticketTierId` et `quantity`. La proposition d'événement est documentée dans [`Booking DESIGN.md`](../booking-service/DESIGN.md#54-format-commun-des-événements-proposition) ; elle devra être confirmée par le producteur Booking quand il sera implémenté. L’émission ne dépend pas d’un accès direct à la base d'un autre service. La publication de `TicketIssued` n'est pas encore implémentée.
 
 ## Configuration et ports
 
-La configuration suivie contient `spring.application.name=ticket-service`, l’import du Config Server à `http://localhost:8888`, le label `main` et `spring.jpa.open-in-view=false`. Les valeurs chargées du Config Server `main` ont été vérifiées pendant `verify` : port applicatif `8083`, datasource `jdbc:postgresql://localhost:5433/ticket_db` et Eureka `http://localhost:8761/eureka/`. Elles ne sont pas codées dans les fichiers locaux du module. Aucune configuration Kafka n’a été observée dans le module; les topics et paramètres du broker restent à confirmer.
+La configuration locale importe Config Server (`http://localhost:8888`, label `main`). Le dépôt séparé [`ticketflow-config`](https://github.com/Yassine-Atiki/ticketflow-config) contient `ticket-service.yml` : port `8083`, datasource `jdbc:postgresql://localhost:5433/ticket_db`, broker `spring.kafka.bootstrap-servers` (variable `KAFKA_BOOTSTRAP_SERVERS`, défaut `localhost:9092`), topic `ticket.kafka.booking-confirmed-topic=booking.confirmed` et groupe `spring.kafka.consumer.group-id=ticket-service`. Dans Compose, utiliser `KAFKA_BOOTSTRAP_SERVERS=kafka:29092`. Vérifier que la mise à jour du dépôt de configuration est disponible sur `main` avant de lancer Ticket.
 
 Les mots de passe, secrets de signature ou jetons doivent venir de la configuration runtime/secrets et ne doivent pas être commités. La cible PostgreSQL est recommandée par le cahier des charges; le détail du schéma et des migrations reste à définir.
 
@@ -51,7 +51,15 @@ Le service importe actuellement le Config Server au démarrage. Il faut donc ren
 .\mvnw.cmd -pl services/ticket-service spring-boot:run
 ```
 
-Le démarrage de l’application importe le Config Server et utilise les dépendances locales définies par sa configuration. Le test `contextLoads` utilise le profil `test`, sans Config Server, Eureka ni base de données. La configuration d’un broker Kafka n’est pas établie par les fichiers examinés.
+Le démarrage importe Config Server et nécessite PostgreSQL et Kafka selon la configuration chargée. Le test `contextLoads` utilise le profil `test`, sans Config Server, Eureka ni base de données.
+
+## Consommation et messages rejetés
+
+`BookingConfirmedConsumer` lit le JSON de `booking.confirmed`, le convertit en `BookingConfirmedEvent`, puis valide l'enveloppe et les lignes. Une ligne doit avoir `bookingLineId`, `ticketTierId` et `quantity > 0`. Le service insère un billet par unité, avec un `unit_index` de 1 à `quantity`. La clé unique `(booking_id, booking_line_id, unit_index)` et `ON CONFLICT DO NOTHING` empêchent les doublons lors d'une redélivrance.
+
+Après deux nouvelles tentatives espacées d'une seconde en cas d'échec, `KafkaErrorConfiguration` publie le message rejeté sur le topic d'échec **`booking.confirmed-dlt`**, dans la **même partition** que le message initial (comportement du recoverer par défaut). L'erreur est aussi visible dans les logs du service. Le topic DLT doit exister avec suffisamment de partitions et le service doit pouvoir y publier; surveiller ce topic avant de réinjecter un message corrigé. Un message invalide ne produit pas de billet.
+
+L'ancien schéma d'une base déjà remplie doit être préparé avant l'application du script manuel : voir [`db/manual/README.md`](db/manual/README.md). Sur une base neuve, vérifier que `uk_ticket_booking_line_unit` a été créé avant l'envoi des messages.
 
 ## Communication avec les autres services
 
@@ -70,7 +78,7 @@ Swagger UI est fourni par `springdoc-openapi-starter-webmvc-ui` en version `3.0.
 
 ## Tests
 
-Le dépôt contient un test Spring `contextLoads` uniquement. Les vérifications de contrat et règles à ajouter avec l’implémentation devraient couvrir au minimum :
+Le dépôt contient un test de démarrage et un test du JSON contractuel proposé. Les vérifications métier et d'intégration à ajouter devraient couvrir au minimum :
 
 - l’idempotence de `BookingConfirmed` et l’absence de billets en double après redélivrance;
 - la création attendue de billets et la publication fiable de `TicketIssued` (outbox ou garantie équivalente);
@@ -78,4 +86,4 @@ Le dépôt contient un test Spring `contextLoads` uniquement. Les vérifications
 - code invalide; billet déjà utilisé et consommation concurrente lors de l’ajout futur du check-in;
 - compatibilité du schéma d’événement et comportement sur message invalide/épuisé.
 
-Ces cas ne sont pas couverts par le code présent. La commande Maven ci-dessus valide le réacteur jusqu’au module; elle ne remplace pas des tests métier ou d’intégration.
+Ces cas ne sont pas tous couverts par le code présent. La commande Maven ci-dessus valide le réacteur jusqu’au module; elle ne remplace pas un test d'intégration Kafka/PostgreSQL avec un vrai producteur Booking.
