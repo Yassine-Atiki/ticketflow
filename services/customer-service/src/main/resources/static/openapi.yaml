@@ -164,18 +164,16 @@ components:
         createdAt: { type: string, format: date-time }
     PreferencesRequest:
       type: object
-      required: [language, notificationChannel, marketingOptIn]
+      required: [language, notificationChannel]
       properties:
         language: { type: string, enum: [fr, en, ar] }
         notificationChannel: { type: string, enum: [EMAIL, TELEGRAM] }
-        marketingOptIn: { type: boolean }
     PreferencesResponse:
       type: object
       properties:
         customerId: { type: integer, format: int64 }
         language: { type: string }
         notificationChannel: { type: string, enum: [EMAIL, TELEGRAM] }
-        marketingOptIn: { type: boolean }
     Problem:
       type: object
       properties:

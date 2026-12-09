@@ -39,8 +39,8 @@ public class PreferencesService {
                 .orElseThrow(() -> new CustomerNotFoundException(customerId));
         CustomerPreferences prefs = repo.findByCustomerId(customerId)
                 .orElseGet(() -> new CustomerPreferences(customer, request.language(),
-                        request.notificationChannel(), request.marketingOptIn()));
-        prefs.update(request.language(), request.notificationChannel(), request.marketingOptIn());
+                        request.notificationChannel()));
+        prefs.update(request.language(), request.notificationChannel());
         return PreferencesResponse.from(repo.save(prefs));
     }
 }

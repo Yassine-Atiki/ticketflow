@@ -36,7 +36,6 @@ class PreferencesServiceTest {
 
         assertThat(r.language()).isEqualTo("fr");
         assertThat(r.notificationChannel()).isEqualTo(NotificationChannel.EMAIL);
-        assertThat(r.marketingOptIn()).isFalse();
     }
 
     @Test
@@ -47,11 +46,10 @@ class PreferencesServiceTest {
         when(repo.save(any(CustomerPreferences.class))).thenAnswer(i -> i.getArgument(0));
 
         PreferencesResponse r = service.put(1L,
-                new PreferencesRequest("ar", NotificationChannel.TELEGRAM, true));
+                new PreferencesRequest("ar", NotificationChannel.TELEGRAM));
 
         assertThat(r.language()).isEqualTo("ar");
         assertThat(r.notificationChannel()).isEqualTo(NotificationChannel.TELEGRAM);
-        assertThat(r.marketingOptIn()).isTrue();
     }
 
     @Test
@@ -66,7 +64,7 @@ class PreferencesServiceTest {
         when(customerRepo.findByIdForUpdate(99L)).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> service.put(99L,
-                new PreferencesRequest("fr", NotificationChannel.EMAIL, false)))
+                new PreferencesRequest("fr", NotificationChannel.EMAIL)))
                 .isInstanceOf(CustomerNotFoundException.class);
     }
 }

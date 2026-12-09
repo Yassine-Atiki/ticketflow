@@ -36,29 +36,23 @@ public class CustomerPreferences {
     @Column(nullable = false)
     private NotificationChannel notificationChannel;
 
-    @Column(nullable = false)
-    private boolean marketingOptIn;
-
     protected CustomerPreferences() {
         // required by JPA
     }
 
     public CustomerPreferences(Customer customer, String language,
-                               NotificationChannel notificationChannel, boolean marketingOptIn) {
+                               NotificationChannel notificationChannel) {
         this.customer = customer;
         this.language = language;
         this.notificationChannel = notificationChannel;
-        this.marketingOptIn = marketingOptIn;
     }
 
-    public void update(String language, NotificationChannel notificationChannel, boolean marketingOptIn) {
+    public void update(String language, NotificationChannel notificationChannel) {
         this.language = language;
         this.notificationChannel = notificationChannel;
-        this.marketingOptIn = marketingOptIn;
     }
 
     public Long getCustomerId() { return customer.getId(); }
     public String getLanguage() { return language; }
     public NotificationChannel getNotificationChannel() { return notificationChannel; }
-    public boolean isMarketingOptIn() { return marketingOptIn; }
 }

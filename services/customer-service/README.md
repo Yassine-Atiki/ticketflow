@@ -64,7 +64,7 @@ L'authentification est déléguée à Keycloak (intégration prévue).
 
 ## Fonctionnalités
 - CRUD client (`/api/customers`), email unique
-- Préférences : langue (fr/en/ar), canal (EMAIL/TELEGRAM), opt-in marketing (`/api/customers/{id}/preferences`)
+- Préférences : langue (fr/en/ar), canal (EMAIL/TELEGRAM) (`/api/customers/{id}/preferences`)
 - Prévu : liaison du compte Telegram (FR-017)
 
 ## Technologies

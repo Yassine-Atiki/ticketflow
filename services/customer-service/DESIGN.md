@@ -8,13 +8,13 @@ DTO (records) séparés des entités JPA. Erreurs en ProblemDetail (RFC 9457) vi
 | Table | Colonnes principales |
 |---|---|
 | `customers` | id, firstName, lastName, email (unique), phone, createdAt |
-| `customer_preferences` | id, customer_id (FK vers customers, unique, ON DELETE CASCADE), language, notificationChannel, marketingOptIn |
+| `customer_preferences` | id, customer_id (FK vers customers, unique, ON DELETE CASCADE), language, notificationChannel |
 
 Le lien préférences -> client est une relation JPA `@OneToOne` côté `CustomerPreferences` uniquement : l'entité `Customer` existante n'est pas modifiée. La colonne `customer_id` et le contrat JSON (`customerId`) sont inchangés.
 
 ## 3. Règles métier
 - Email normalisé (trim, minuscules) et unique : 409 sinon.
-- Préférences absentes : valeurs par défaut `fr`, `EMAIL`, `false` (non persistées).
+- Préférences absentes : valeurs par défaut `fr`, `EMAIL` (non persistées).
 - Langue limitée à fr, en, ar. Client inconnu : 404.
 - Suppression d'un client : ses préférences sont supprimées par la base (cascade).
 - Création concurrente des préférences : verrou pessimiste sur la ligne du client (`SELECT ... FOR UPDATE`), donc une seule ligne et jamais de 500.

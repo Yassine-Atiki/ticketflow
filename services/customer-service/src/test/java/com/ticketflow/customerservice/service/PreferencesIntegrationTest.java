@@ -42,7 +42,7 @@ class PreferencesIntegrationTest {
     @Test
     void deletingCustomerDeletesItsPreferences() {
         Customer c = newCustomer();
-        preferences.put(c.getId(), new PreferencesRequest("ar", NotificationChannel.TELEGRAM, true));
+        preferences.put(c.getId(), new PreferencesRequest("ar", NotificationChannel.TELEGRAM));
         assertThat(countPreferences(c.getId())).isEqualTo(1);
 
         customers.delete(c.getId());
@@ -62,7 +62,7 @@ class PreferencesIntegrationTest {
             results.add(pool.submit((Callable<Object>) () -> {
                 start.await();
                 return preferences.put(id,
-                        new PreferencesRequest("fr", NotificationChannel.EMAIL, false));
+                        new PreferencesRequest("fr", NotificationChannel.EMAIL));
             }));
         }
         start.countDown();
@@ -84,7 +84,7 @@ class PreferencesIntegrationTest {
             Future<Void> put = pool.submit((Callable<Void>) () -> {
                 start.await();
                 try {
-                    preferences.put(id, new PreferencesRequest("en", NotificationChannel.EMAIL, true));
+                    preferences.put(id, new PreferencesRequest("en", NotificationChannel.EMAIL));
                 } catch (CustomerNotFoundException expectedWhenDeleteWins) {
                     // allowed outcome
                 }
