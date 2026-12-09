@@ -197,12 +197,18 @@ Les consommateurs sont **idempotents**, avec reprise bornée et une file d'éche
     "eventId": "e4f5a6b7-c8d9-4e0f-a1b2-c3d4e5f6a7b8",
     "totalAmount": 300.00,
     "currency": "MAD",
-    "lines": [{ "ticketTierId": "f1e2d3c4-b5a6-4978-8695-a4b3c2d1e0f9", "quantity": 2 }]
+    "lines": [{ "bookingLineId": "3f9d7e26-493b-4d05-8506-63e22ec4623a", "ticketTierId": "f1e2d3c4-b5a6-4978-8695-a4b3c2d1e0f9", "quantity": 2 }]
   }
 }
 ```
 
 Clé de partition Kafka : `aggregateId` (ordre garanti par réservation).
+
+`bookingLineId` est l'`id` de la ligne persistée dans Booking (voir §2). Il reste
+identique lors d'une nouvelle publication de la même réservation. Ticket utilise
+`(bookingId, bookingLineId, unitIndex)` pour émettre un billet par unité sans
+doublon. Cet exemple constitue le contrat proposé ; vérifier la sortie du
+producteur Booking lors de son implémentation.
 
 ---
 
