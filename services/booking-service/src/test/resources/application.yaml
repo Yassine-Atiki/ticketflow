@@ -22,7 +22,7 @@ spring:
     enabled: false
   # Désactiver Kafka
   autoconfigure:
-    exclude: org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
+    exclude: org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration
 
 server:
   port: 0
@@ -34,3 +34,9 @@ eureka:
 booking:
   hold-duration: PT15M
   max-quantity-per-order: 10
+  release-retry:
+    enabled: false
+  expiration:
+    enabled: false
+  confirmation-publisher:
+    enabled: false
