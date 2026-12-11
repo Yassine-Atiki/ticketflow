@@ -4,7 +4,8 @@ info:
   version: 0.1.0
   description: >
     Profils clients et préférences de notification.
-    L'authentification est déléguée à Keycloak (non encore intégrée).
+    Les endpoints de préférences exigent un access token Keycloak (realm ticketflow,
+    audience customer-service) ; les autres endpoints ne sont pas encore protégés.
     Les erreurs suivent RFC 9457 (ProblemDetail).
 servers:
   - url: http://localhost:8081
@@ -83,17 +84,23 @@ paths:
       - $ref: '#/components/parameters/Id'
     get:
       tags: [Preferences]
+      security:
+        - bearerAuth: []
       summary: Consulter les préférences (valeurs par défaut si aucune enregistrée)
-      description: Utilisé par Notification Service pour choisir le canal et la langue.
+      description: Réservé au client propriétaire du jeton. Notification Service devra utiliser un autre mécanisme (voir DESIGN §7).
       responses:
         '200':
           description: Préférences
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PreferencesResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [Preferences]
+      security:
+        - bearerAuth: []
       summary: Créer ou remplacer les préférences
       requestBody:
         required: true
@@ -107,6 +114,8 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/PreferencesResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
   /api/config/message:
     get:
@@ -144,6 +153,19 @@ components:
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Jeton absent, invalide, expiré ou sans l'audience customer-service
+    Forbidden:
+      description: Jeton lié à aucun client ou à un autre client (aussi pour un id inexistant)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Access token Keycloak (realm ticketflow, scope customer-api)
   schemas:
     CustomerRequest:
       type: object
