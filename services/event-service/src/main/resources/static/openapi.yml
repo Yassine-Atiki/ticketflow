@@ -6,14 +6,12 @@ info:
   description: |
     Gestion des événements, catégories, lieux et catégories de billets (TicketFlow).
 
-    Ce document présente le contrat API proposé pour Event Service.
-    Les endpoints métier sont documentés mais ne sont pas encore implémentés.
-    Les opérations de réservation et de libération de capacité
-    seront développées ultérieurement.
+    Ce document présente le contrat API d'Event Service.
     Le frontend utilise les API publiques via la Gateway sur le port 8080.
     Les opérations /api/v1/internal/events/** utilisent exclusivement l'accès
     direct à Event Service (Booking via OpenFeign et Eureka), sans passer par
-    la Gateway. Leur protection côté Event Service sera implémentée avec les endpoints.
+    la Gateway. Elles nécessitent un JWT destiné à Event Service et associé
+    au compte de service Booking configuré (claims azp et sub).
   version: 1.0.0
 
 servers:
@@ -296,7 +294,7 @@ paths:
         initiale enregistrée, sans nouvelle décrémentation. Même bookingId avec des
         données différentes, ou déjà RELEASED = 409 IDEMPOTENCY_CONFLICT.
         Les détails de rejeu et de réponse sont confirmés avec Booking
-        selon le retour du responsable Event ; leur implémentation reste à développer.
+        selon le retour du responsable Event.
       parameters:
         - $ref: '#/components/parameters/EventId'
       requestBody:
@@ -350,7 +348,6 @@ paths:
         bookingId inconnu = 404. bookingId connu pour un autre événement = 409
         IDEMPOTENCY_CONFLICT (libération contradictoire), sans effet sur le stock.
         Ces détails sont confirmés avec Booking selon le retour du responsable Event.
-        Leur implémentation reste à développer.
       parameters:
         - $ref: '#/components/parameters/EventId'
         - $ref: '#/components/parameters/BookingId'

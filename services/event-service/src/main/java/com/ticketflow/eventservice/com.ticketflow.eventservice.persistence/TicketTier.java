@@ -80,5 +80,23 @@ public class TicketTier {
     public int getAvailableCapacity() {
         return availableCapacity;
     }
+    public Event getEvent() {
+        return event;
+    }
 
+    public void reserve(int quantity) {
+        if (quantity <= 0 || quantity > availableCapacity) {
+            throw new IllegalArgumentException("Quantité supérieure au stock ou invalide.");
+        }
+
+        availableCapacity -= quantity;
+    }
+
+    public void restore(int quantity) {
+        if (quantity <= 0 || quantity > totalCapacity - availableCapacity) {
+            throw new IllegalArgumentException("Quantité à restituer invalide.");
+        }
+
+        availableCapacity += quantity;
+    }
 }

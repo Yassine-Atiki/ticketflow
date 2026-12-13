@@ -31,7 +31,13 @@ RETURNING id;
 
 Réutiliser ces deux identifiants dans `categoryId` et `venueId`.
 
-L’intégration interne Booking reste documentée dans OpenAPI et sera livrée séparément.
+Les routes internes de réservation et de libération de capacité sont implémentées
+et documentées dans OpenAPI. Leur accès exige un JWT destiné à Event Service,
+dont le client autorisé (claim `azp`) et l'identifiant du compte de service
+(`sub`) correspondent à `EVENT_BOOKING_CLIENT_ID` et `EVENT_BOOKING_SUBJECT`.
+Ces deux valeurs restent vides tant que la configuration du compte de service
+Booking n'est pas confirmée par l'équipe. Les routes internes sont alors refusées.
+Les appels Booking passent directement par Event Service, via Eureka.
 
 ## Technologies
 Java 21, Spring Boot, Spring Data JPA, PostgreSQL 17, Flyway, Kafka,

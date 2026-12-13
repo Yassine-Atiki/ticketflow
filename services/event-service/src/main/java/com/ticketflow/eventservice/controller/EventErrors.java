@@ -11,16 +11,21 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 import org.springframework.http.converter.HttpMessageNotReadableException;
 
 import java.time.Instant;
+import java.util.Set;
 
 @RestControllerAdvice
 public class EventErrors {
+
+    private static final Set<String> CAPACITY_ERROR_CODES =
+            Set.of("INSUFFICIENT_CAPACITY", "IDEMPOTENCY_CONFLICT", "EVENT_NOT_BOOKABLE");
 
     @ExceptionHandler(ResponseStatusException.class)
     ResponseEntity<ErrorResponse> handleStatus(ResponseStatusException error, HttpServletRequest request) {
         HttpStatus status = HttpStatus.valueOf(error.getStatusCode().value());
         String message = error.getReason() == null ? status.getReasonPhrase() : error.getReason();
+        String code = CAPACITY_ERROR_CODES.contains(message) ? message : status.name();
         return ResponseEntity.status(status).headers(error.getHeaders())
-                .body(new ErrorResponse(status.name(), message, Instant.now(), request.getRequestURI()));
+                .body(new ErrorResponse(code, message, Instant.now(), request.getRequestURI()));
     }
 
     @ExceptionHandler({MethodArgumentNotValidException.class, MethodArgumentTypeMismatchException.class,
