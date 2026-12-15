@@ -87,7 +87,7 @@ public class TicketOutboxRelay {
         int delaySeconds = Math.min(300, 5 << Math.min(event.attempts(), 6));
         jdbc.update("""
                 UPDATE public.ticket_outbox SET attempts = attempts + 1,
-                    next_attempt_at = CURRENT_TIMESTAMP + make_interval(secs => ?)
+                    next_attempt_at = clock_timestamp() + make_interval(secs => ?)
                 WHERE event_id = ?
                 """, delaySeconds, event.id());
         log.warn("TicketIssued en attente de reprise : eventId={}, prochain essai dans {} s",
