@@ -47,6 +47,12 @@ public class Ticket {
     @Column(nullable = false)
     private Instant issuedAt;
 
+    @Column(name = "control_code_encrypted")
+    private String encryptedControlCode;
+
+    @Column(name = "control_code_fingerprint", length = 64)
+    private String controlCodeFingerprint;
+
     @Version
     private Long version;
 
@@ -106,5 +112,17 @@ public class Ticket {
 
     public Long getVersion() {
         return version;
+    }
+
+    public String getEncryptedControlCode() {
+        return encryptedControlCode;
+    }
+
+    public void setEncryptedControlCode(String encryptedControlCode) {
+        this.encryptedControlCode = encryptedControlCode;
+    }
+
+    public void setControlCodeFingerprint(String controlCodeFingerprint) {
+        this.controlCodeFingerprint = controlCodeFingerprint;
     }
 }
