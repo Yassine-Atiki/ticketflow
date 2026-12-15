@@ -45,7 +45,7 @@ Depuis la racine, avec un JDK 21 :
 .\mvnw.cmd -B -ntp -pl services/ticket-service -am verify
 ```
 
-Le service importe actuellement le Config Server au démarrage. Il faut donc rendre disponible la configuration `ticket-service` sur le label `main` (ou fournir un profil local approprié) avant de lancer l’application. Une fois cette dépendance satisfaite :
+Avant le premier lancement ou une mise à niveau, appliquez la [procédure PostgreSQL](db/manual/README.md#prepare-postgresql-before-starting-ticket-service). Elle est requise même si le relais est désactivé. Le service importe la configuration `ticket-service` depuis Config Server sur le label `main`. Fournissez la clé `TICKET_CONTROL_CODE_KEY` dans l'environnement selon le guide, puis démarrez le service :
 
 ```powershell
 .\mvnw.cmd -pl services/ticket-service spring-boot:run

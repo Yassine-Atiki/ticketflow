@@ -1,5 +1,25 @@
 # Manual database change
 
+## Prepare PostgreSQL before starting Ticket Service
+
+Create the Ticket database and its application role using the project's PostgreSQL
+provisioning or your database administrator. From the project root, use a migration
+account that can create tables, update existing tables and grant access to the
+application role. For the local Docker database, the account is `postgres`.
+
+```powershell
+docker cp services/ticket-service/db/manual ticketflow-postgres:/tmp/ticket-migrations
+docker exec ticketflow-postgres psql -X -U postgres -d ticket_db -v ticket_role=ticket_user -f /tmp/ticket-migrations/apply.sql
+```
+
+With a local PostgreSQL client, use `psql -X -U <migration_user> -d ticket_db -v ticket_role=ticket_user -f services/ticket-service/db/manual/apply.sql`.
+The script creates the base ticket table on a fresh database, validates the booking
+constraint on an existing database, then applies 002 (outbox), 003 (encrypted code),
+004 (code fingerprint), and 005 (outbox retries) in order. It stops on the first
+error and can be run again. Resolve legacy booking line values as described below
+if 001 fails. Run it even when the relay is disabled because ticket issuance
+always writes to the outbox. Start Ticket Service after the script succeeds.
+
 ## Ticket control codes
 
 On an existing Ticket database, apply `003_ticket_control_code.sql` before running
@@ -11,9 +31,16 @@ stored outside Git. Keep the same key for all instances and restarts that use
 the same database. Stored ciphertext identifies this key as `v1`. Changing the
 key requires migrating existing ciphertext first.
 
-Apply `004_ticket_control_code_fingerprint.sql` before starting the version that
-exposes ticket verification. On startup, it indexes codes already stored as
-ciphertext without changing the original codes or ticket identifiers.
+The service indexes codes already stored as ciphertext at startup without changing
+the original codes or ticket identifiers. In local PowerShell, load the same key
+for each restart from your ignored `.env` file before running Maven:
+
+```powershell
+$keyLine = Get-Content .env | Where-Object { $_ -match '^TICKET_CONTROL_CODE_KEY=' } | Select-Object -First 1
+if (-not $keyLine) { throw 'Set TICKET_CONTROL_CODE_KEY in your local secret configuration.' }
+$env:TICKET_CONTROL_CODE_KEY = $keyLine.Substring('TICKET_CONTROL_CODE_KEY='.Length)
+.\mvnw.cmd -pl services/ticket-service spring-boot:run
+```
 
 `001_ticket_booking_unit.sql` updates an existing `public.tickets` table. It is a manual script, not an automatically run Flyway migration. Coordinate the migration mechanism with the team before shared deployment.
 
@@ -72,9 +99,8 @@ GROUP BY booking_id, booking_line_id, unit_index
 HAVING count(*) > 1;
 ```
 
-On a new database, start Ticket with `spring.jpa.hibernate.ddl-auto=update`.
-Verify that Hibernate created the required named constraint (and repeat this
-check after migrating an existing database):
+After running `apply.sql` on a new or existing database, verify the required
+named constraint:
 
 ```sql
 SELECT conname, pg_get_constraintdef(oid)
@@ -87,12 +113,19 @@ The query must return one `UNIQUE (booking_id, booking_line_id, unit_index)`
 constraint; the native `ON CONFLICT ON CONSTRAINT` insertion depends on it.
 # TicketIssued : préparation de l'outbox
 
-Le contrat `TicketIssued` est une proposition à confirmer avec l'équipe. Avant de lancer
-le service avec cette modification, appliquer `002_ticket_outbox.sql` à la base Ticket.
-La migration ne modifie pas les billets existants ; elle ne crée pas d'événement pour eux.
+Le contrat `TicketIssued` reste à confirmer avec l'équipe. La migration ne crée
+aucun événement pour les billets existants.
 
 Le relais reste désactivé par défaut. Une fois le topic et le contrat validés, définir
 `ticket.outbox.enabled=true` et `ticket.outbox.topic` dans la configuration d'exécution.
 Un événement est enregistré dans la même transaction que chaque nouveau billet. Le relais
 marque l'envoi après confirmation Kafka. Une panne entre confirmation et mise à jour peut
 entraîner une republication : le consommateur doit dédupliquer par `eventId`.
+
+Le relais traite jusqu'à 20 lignes à chaque passage, avec une transaction par ligne.
+Un échec temporaire augmente le délai de reprise de la ligne jusqu'à cinq minutes.
+Les erreurs permanentes propres au message (taille ou sérialisation) renseignent
+`failed_at` et laissent le reste de la file avancer. Surveillez les lignes où
+`failed_at IS NOT NULL`. Après correction de la cause, relancez uniquement la ligne
+concernée en vidant `failed_at`, en remettant `attempts` à zéro et en positionnant
+`next_attempt_at` à l'heure courante. Conservez le même `eventId`.
