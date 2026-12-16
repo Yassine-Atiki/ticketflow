@@ -4,6 +4,10 @@ import com.ticketflow.ticketservice.event.BookingConfirmedEvent;
 import com.ticketflow.ticketservice.event.dto.BookingConfirmedPayload;
 import com.ticketflow.ticketservice.event.dto.BookingLine;
 import com.ticketflow.ticketservice.repository.TicketRepository;
+import com.ticketflow.ticketservice.event.TicketIssuedEvent;
+import com.ticketflow.ticketservice.outbox.TicketOutbox;
+import com.ticketflow.ticketservice.security.ControlCodeCipher;
+import com.ticketflow.ticketservice.security.ControlCodeFingerprint;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -15,13 +19,19 @@ public class BookingConfirmedService {
 
     private final TicketRepository ticketRepository;
     private final BookingConfirmedValidator validator;
+    private final TicketOutbox outbox;
+    private final ControlCodeCipher cipher;
 
     public BookingConfirmedService(
             TicketRepository ticketRepository,
-            BookingConfirmedValidator validator
+            BookingConfirmedValidator validator,
+            TicketOutbox outbox,
+            ControlCodeCipher cipher
     ) {
         this.ticketRepository = ticketRepository;
         this.validator = validator;
+        this.outbox = outbox;
+        this.cipher = cipher;
     }
 
     @Transactional
@@ -33,15 +43,24 @@ public class BookingConfirmedService {
 
         for (BookingLine line : payload.lines()) {
             for (int unitIndex = 1; unitIndex <= line.quantity(); unitIndex++) {
-                ticketRepository.insertTicketIfAbsent(
-                        UUID.randomUUID(),
+                UUID ticketId = UUID.randomUUID();
+                String controlCode = cipher.newCode();
+                int inserted = ticketRepository.insertTicketIfAbsent(
+                        ticketId,
                         payload.bookingId(),
                         line.bookingLineId(),
                         unitIndex,
                         payload.customerId().toString(),
                         payload.eventId(),
-                        issuedAt
+                        issuedAt,
+                        cipher.encrypt(controlCode),
+                        ControlCodeFingerprint.of(controlCode)
                 );
+                if (inserted == 1) {
+                    outbox.add(new TicketIssuedEvent(UUID.randomUUID(), "TicketIssued", 1,
+                            issuedAt, ticketId, event.correlationId(),
+                            new TicketIssuedEvent.Payload(ticketId, payload.bookingId())));
+                }
             }
         }
     }

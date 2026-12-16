@@ -4,7 +4,7 @@
 
 Le Ticket Service est le service propriétaire du domaine de billetterie de TicketFlow. Sa cible est d’émettre les billets après confirmation d’une réservation, de permettre au client authentifié de retrouver ses billets et de fournir une vérification de leur code et de leur statut. Il ne traite pas les paiements et ne réserve pas de capacité.
 
-> **État du dépôt :** l'entité Ticket, son repository et le consommateur de `BookingConfirmed` sont implémentés. Les endpoints REST et la publication de `TicketIssued` décrits ci-dessous restent des fonctionnalités futures.
+> **État du dépôt :** le service consomme `BookingConfirmed`, expose les billets du client et permet à un administrateur de vérifier un code. Le relais `TicketIssued` a été testé sur un topic local et le contrat partagé reste à confirmer.
 
 ## Responsabilités et frontières
 
@@ -29,7 +29,7 @@ Flux cible principal :
 3. Ticket Service consomme l’événement de manière idempotente et crée les billets concernés dans sa propre base.
 4. Ticket Service publie `TicketIssued` et le client retrouve les billets via l’API.
 
-Le consommateur lit `booking.confirmed` et exige un `bookingLineId` stable pour chaque ligne, en plus de `ticketTierId` et `quantity`. La proposition d'événement est documentée dans [`Booking DESIGN.md`](../booking-service/DESIGN.md#54-format-commun-des-événements-proposition) ; elle devra être confirmée par le producteur Booking quand il sera implémenté. L’émission ne dépend pas d’un accès direct à la base d'un autre service. La publication de `TicketIssued` n'est pas encore implémentée.
+Le consommateur lit `booking.confirmed` et exige un `bookingLineId` stable pour chaque ligne, en plus de `ticketTierId` et `quantity`. Le format de cet événement est documenté dans [`Booking DESIGN.md`](../booking-service/DESIGN.md#54-format-commun-des-événements-proposition). L’émission ne dépend pas d’un accès direct à la base d'un autre service. Chaque nouveau billet enregistre un `TicketIssued` dans l'outbox. Le relais est désactivé par défaut et son topic se configure au démarrage.
 
 ## Configuration et ports
 
@@ -45,7 +45,7 @@ Depuis la racine, avec un JDK 21 :
 .\mvnw.cmd -B -ntp -pl services/ticket-service -am verify
 ```
 
-Le service importe actuellement le Config Server au démarrage. Il faut donc rendre disponible la configuration `ticket-service` sur le label `main` (ou fournir un profil local approprié) avant de lancer l’application. Une fois cette dépendance satisfaite :
+Avant le premier lancement ou une mise à niveau, appliquez la [procédure PostgreSQL](db/manual/README.md#prepare-postgresql-before-starting-ticket-service). Elle est requise même si le relais est désactivé. Le service importe la configuration `ticket-service` depuis Config Server sur le label `main`. Fournissez la clé `TICKET_CONTROL_CODE_KEY` dans l'environnement selon le guide, puis démarrez le service :
 
 ```powershell
 .\mvnw.cmd -pl services/ticket-service spring-boot:run
@@ -72,7 +72,9 @@ L'ancien schéma d'une base déjà remplie doit être préparé avant l'applicat
 
 ## Documentation API
 
-Le contrat proposé OpenAPI 3.1 se trouve dans [`src/main/resources/static/openapi.yaml`](src/main/resources/static/openapi.yaml). Ses routes `/api/v1` sont des propositions de conception, pas des routes actuellement exposées. Le contrat définit la consultation des billets du client, la consultation d’un billet autorisée et la vérification en lecture seule d’un code. `POST /api/v1/tickets/verify` ne réalise aucun check-in et ne modifie aucun état. Le check-in et l’état `USED` sont reportés à une évolution future. L’émission asynchrone est décrite par le flux Kafka et n’est pas exposée comme une commande publique permettant de choisir librement une réservation ou un propriétaire.
+Le contrat OpenAPI 3.1 se trouve dans [`src/main/resources/static/openapi.yaml`](src/main/resources/static/openapi.yaml). `GET /api/v1/me/tickets` propose la pagination et un filtre de statut. Les deux routes de consultation filtrent par le `sub` du JWT et exigent l'audience `ticket-service` et le rôle de realm `CUSTOMER`. L'issuer local par défaut est `http://localhost:8180/realms/ticketflow`. Les paramètres `spring.security.oauth2.resourceserver.jwt.issuer-uri` et `ticket.security.audience` peuvent être fournis par Config Server.
+
+`GET /api/v1/me/tickets/{ticketId}` renvoie le code de contrôle au propriétaire. Voir les [migrations et la configuration de la clé](db/manual/README.md#ticket-control-codes). `POST /api/v1/tickets/verify` exige le rôle de realm `ADMIN` et renvoie `ISSUED`, `CANCELLED` ou `UNKNOWN` sans modifier le billet. Le check-in et l'état `USED` sont reportés à une évolution future. L'émission des billets est déclenchée par Kafka.
 
 Swagger UI est fourni par `springdoc-openapi-starter-webmvc-ui` en version `3.0.3`, compatible avec la ligne Spring Boot 4.0.x. La configuration dans `application.properties` lui fait charger le contrat statique `/openapi.yaml` et désactive l’URL de démonstration par défaut. L’interface est servie sur `/swagger-ui/index.html`; sa disponibilité dépend du démarrage du service et du port configuré.
 
