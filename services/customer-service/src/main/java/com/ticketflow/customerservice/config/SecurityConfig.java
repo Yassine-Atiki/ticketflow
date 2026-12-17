@@ -26,6 +26,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/customers/*/preferences").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/customers").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/customers").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.HEAD, "/api/customers").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/customers/*").hasRole("ADMIN")
                         .requestMatchers("/api/customers/*").authenticated()
                         .anyRequest().permitAll())
