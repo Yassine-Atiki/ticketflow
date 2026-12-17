@@ -1,0 +1,121 @@
+package com.ticketflow.bookingservice.service;
+
+import com.ticketflow.bookingservice.client.EventCapacityClient;
+import com.ticketflow.bookingservice.dto.CreateBookingRequest;
+import feign.FeignException;
+import org.springframework.stereotype.Service;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+
+import java.util.UUID;
+
+@Service
+public class BookingCapacity {
+
+    private final EventCapacityClient client;
+    private final ObjectMapper objectMapper;
+
+    public BookingCapacity(EventCapacityClient client, ObjectMapper objectMapper) {
+        this.client = client;
+        this.objectMapper = objectMapper;
+    }
+
+    public void reserve(UUID bookingId, CreateBookingRequest request) {
+        var lines = request.lines().stream()
+                .map(line -> new EventCapacityClient.CapacityLine(
+                        line.ticketTierId(), line.quantity()
+                ))
+                .toList();
+
+        EventCapacityClient.CapacityResponse response;
+
+        try {
+            response = client.reserve(
+                    request.eventId(),
+                    new EventCapacityClient.CapacityRequest(bookingId, lines)
+            );
+        } catch (FeignException exception) {
+            throw translateError(exception);
+        }
+
+        if (response == null
+                || !bookingId.equals(response.bookingId())
+                || !request.eventId().equals(response.eventId())
+                || !"RESERVED".equals(response.status())) {
+            throw new BookingCreationRules.Violation(
+                    "DEPENDENCY_UNAVAILABLE",
+                    "Event Service n’a pas confirmé la retenue des places."
+            );
+        }
+    }
+
+    private BookingCreationRules.Violation translateError(FeignException exception) {
+        return switch (exception.status()) {
+            case 404 -> new BookingCreationRules.Violation(
+                    "EVENT_NOT_FOUND", "L’événement ou une catégorie est introuvable."
+            );
+            case 409 -> translateConflict(exception);
+            case 422 -> new BookingCreationRules.Violation(
+                    "EVENT_NOT_BOOKABLE", "Cet événement n’est plus ouvert à la réservation."
+            );
+            default -> new BookingCreationRules.Violation(
+                    "DEPENDENCY_UNAVAILABLE",
+                    "Event Service n’a pas pu confirmer la retenue des places."
+            );
+        };
+    }
+
+    private BookingCreationRules.Violation translateConflict(FeignException exception) {
+        try {
+            String code = objectMapper.readTree(exception.contentUTF8())
+                    .path("code").asString("");
+
+            return switch (code) {
+                case "INSUFFICIENT_CAPACITY" -> new BookingCreationRules.Violation(
+                        code, "Il ne reste pas assez de places."
+                );
+                case "IDEMPOTENCY_CONFLICT" -> new BookingCreationRules.Violation(
+                        code, "Cette référence de réservation est déjà utilisée."
+                );
+                default -> unknownConflict();
+            };
+        } catch (JacksonException invalidResponse) {
+            return unknownConflict();
+        }
+    }
+
+    private BookingCreationRules.Violation unknownConflict() {
+        return new BookingCreationRules.Violation(
+                "DEPENDENCY_UNAVAILABLE",
+                "Event Service a renvoyé un refus que Booking ne reconnaît pas."
+        );
+    }
+
+    public void release(UUID eventId, UUID bookingId) {
+        EventCapacityClient.CapacityResponse response;
+
+        try {
+            response = client.release(eventId, bookingId);
+        } catch (FeignException exception) {
+            if (exception.status() == 409) {
+                throw translateConflict(exception);
+            }
+
+            throw new BookingCreationRules.Violation(
+                    "DEPENDENCY_UNAVAILABLE",
+                    "Event Service n’a pas confirmé la libération des places."
+            );
+        }
+
+        if (response == null
+                || !bookingId.equals(response.bookingId())
+                || !eventId.equals(response.eventId())
+                || !"RELEASED".equals(response.status())) {
+            throw new BookingCreationRules.Violation(
+                    "DEPENDENCY_UNAVAILABLE",
+                    "Event Service n’a pas confirmé la libération des places."
+            );
+        }
+    }
+
+}

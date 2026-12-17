@@ -2,6 +2,8 @@ package com.ticketflow.bookingservice;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
  * Vérifie que le contexte Spring démarre correctement.
@@ -12,6 +14,9 @@ import org.springframework.boot.test.context.SpringBootTest;
  */
 @SpringBootTest
 class BookingServiceApplicationTests {
+
+    @MockitoBean
+    JwtDecoder jwtDecoder;
 
     @Test
     void contextLoads() {
