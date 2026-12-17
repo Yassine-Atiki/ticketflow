@@ -4,8 +4,9 @@ info:
   version: 0.1.0
   description: >
     Profils clients et préférences de notification.
-    Les endpoints de préférences exigent un access token Keycloak (realm ticketflow,
-    audience customer-service) ; les autres endpoints ne sont pas encore protégés.
+    Tous les endpoints métier /api/customers exigent un access token Keycloak
+    (realm ticketflow, audience customer-service). Les autorisations dépendent
+    du rôle et du propriétaire du profil.
     Les erreurs suivent RFC 9457 (ProblemDetail).
 servers:
   - url: http://localhost:8081
@@ -19,12 +20,17 @@ paths:
     post:
       tags: [Customers]
       summary: Créer un client
+      description: Réservé au rôle ADMIN.
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CustomerRequest' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '201':
           description: Client créé (en-tête Location)
           content:
@@ -35,7 +41,12 @@ paths:
     get:
       tags: [Customers]
       summary: Lister les clients
+      description: Réservé au rôle ADMIN.
+      security:
+        - bearerAuth: []
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Liste des clients
           content:
@@ -49,7 +60,12 @@ paths:
     get:
       tags: [Customers]
       summary: Consulter un client
+      description: Réservé au propriétaire du profil ou au rôle ADMIN.
+      security:
+        - bearerAuth: []
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Client trouvé
           content:
@@ -59,12 +75,17 @@ paths:
     put:
       tags: [Customers]
       summary: Modifier un client
+      description: Réservé au propriétaire du profil ou au rôle ADMIN.
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/CustomerRequest' }
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '200':
           description: Client modifié
           content:
@@ -76,7 +97,12 @@ paths:
     delete:
       tags: [Customers]
       summary: Supprimer un client
+      description: Réservé au rôle ADMIN.
+      security:
+        - bearerAuth: []
       responses:
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '204': { description: Supprimé }
         '404': { $ref: '#/components/responses/NotFound' }
   /api/customers/{id}/preferences:
@@ -102,6 +128,7 @@ paths:
       security:
         - bearerAuth: []
       summary: Créer ou remplacer les préférences
+      description: Réservé au client propriétaire du jeton, même pour le rôle ADMIN.
       requestBody:
         required: true
         content:
@@ -156,7 +183,7 @@ components:
     Unauthorized:
       description: Jeton absent, invalide, expiré ou sans l'audience customer-service
     Forbidden:
-      description: Jeton lié à aucun client ou à un autre client (aussi pour un id inexistant)
+      description: Accès refusé (rôle insuffisant ou utilisateur non propriétaire). Pour un utilisateur non propriétaire, un identifiant inexistant renvoie également 403 afin d'éviter l'énumération des clients.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
