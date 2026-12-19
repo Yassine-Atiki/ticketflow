@@ -13,6 +13,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import java.time.Instant;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClient;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
+import org.springframework.security.oauth2.core.OAuth2AccessToken;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.springframework.security.oauth2.client.ClientAuthorizationException;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -43,6 +50,8 @@ class BookingEventCatalogHttpTest {
 
     private static HttpServer server;
 
+    private static final AtomicBoolean KEYCLOAK_AVAILABLE = new AtomicBoolean(true);
+    private static final AtomicInteger CAPACITY_REQUESTS = new AtomicInteger();
     @Autowired
     private BookingEventCatalog catalog;
 
@@ -51,6 +60,9 @@ class BookingEventCatalogHttpTest {
 
     @Autowired
     private BookingCapacity bookingCapacity;
+
+    @Autowired
+    private OAuth2AuthorizedClientService authorizedClientService;
 
     @DynamicPropertySource
     static void configureEventUrl(
@@ -66,6 +78,12 @@ class BookingEventCatalogHttpTest {
 
         server.createContext("/token", exchange -> {
             try (exchange) {
+                if (!KEYCLOAK_AVAILABLE.get()) {
+                    sendJson(exchange, 503, """
+            {"error":"temporarily_unavailable"}
+            """);
+                    return;
+                }
 
                 String requestBody = new String(
                         exchange.getRequestBody().readAllBytes(),
@@ -151,6 +169,7 @@ class BookingEventCatalogHttpTest {
 
                 exchange -> {
                     try (exchange) {
+                        CAPACITY_REQUESTS.incrementAndGet();
 
                         if (!hasValidAuthorization(exchange)) {
                             exchange.sendResponseHeaders(401, -1);
@@ -209,6 +228,7 @@ class BookingEventCatalogHttpTest {
 
                 exchange -> {
                     try (exchange) {
+                        CAPACITY_REQUESTS.incrementAndGet();
 
                         if (!hasValidAuthorization(exchange)) {
                             exchange.sendResponseHeaders(401, -1);
@@ -268,6 +288,7 @@ class BookingEventCatalogHttpTest {
 
         server.createContext(releasePath, exchange -> {
             try (exchange) {
+                CAPACITY_REQUESTS.incrementAndGet();
 
                 if (!hasValidAuthorization(exchange)) {
                     exchange.sendResponseHeaders(401, -1);
@@ -496,5 +517,131 @@ class BookingEventCatalogHttpTest {
                 TOKEN_REQUESTS.get(),
                 "Le token valide doit etre reutilise"
         );
+    }
+
+    @Test
+    void renouvelleLeTokenM2MApresExpiration() {
+
+        var request = new EventCapacityClient.CapacityRequest(
+                BOOKING_ID,
+                List.of(
+                        new EventCapacityClient.CapacityLine(TIER_ID, 2)
+                )
+        );
+
+        // Recuperer un premier token
+        capacityClient.reserve(EVENT_ID, request);
+
+        var currentClient =
+                authorizedClientService.loadAuthorizedClient(
+                        "booking-m2m",
+                        "booking-service"
+                );
+
+        assertNotNull(currentClient);
+
+        // Simuler un token expire
+        var expiredToken = new OAuth2AccessToken(
+                OAuth2AccessToken.TokenType.BEARER,
+                "expired-test-token",
+                Instant.now().minusSeconds(3600),
+                Instant.now().minusSeconds(60)
+        );
+
+        var expiredClient = new OAuth2AuthorizedClient(
+                currentClient.getClientRegistration(),
+                "booking-service",
+                expiredToken
+        );
+
+        var principal =
+                new UsernamePasswordAuthenticationToken(
+                        "booking-service",
+                        null,
+                        List.of()
+                );
+
+        authorizedClientService.saveAuthorizedClient(
+                expiredClient,
+                principal
+        );
+
+        int requestsBeforeRenewal = TOKEN_REQUESTS.get();
+
+        // Feign doit recuperer automatiquement un nouveau token
+        var response = capacityClient.release(
+                EVENT_ID,
+                BOOKING_ID
+        );
+
+        assertEquals("RELEASED", response.status());
+
+        assertEquals(
+                requestsBeforeRenewal + 1,
+                TOKEN_REQUESTS.get(),
+                "Un token expire doit etre renouvele"
+        );
+
+        var renewedClient =
+                authorizedClientService.loadAuthorizedClient(
+                        "booking-m2m",
+                        "booking-service"
+                );
+
+        assertNotNull(renewedClient);
+
+        assertEquals(
+                TEST_ACCESS_TOKEN,
+                renewedClient.getAccessToken().getTokenValue()
+        );
+
+        assertTrue(
+                renewedClient.getAccessToken()
+                        .getExpiresAt()
+                        .isAfter(Instant.now())
+        );
+    }
+    @Test
+    void bloqueLesAppelsEventQuandKeycloakEstIndisponible() {
+
+        authorizedClientService.removeAuthorizedClient(
+                "booking-m2m",
+                "booking-service"
+        );
+
+        int requestsBefore = CAPACITY_REQUESTS.get();
+
+        KEYCLOAK_AVAILABLE.set(false);
+
+        try {
+            var request = new EventCapacityClient.CapacityRequest(
+                    BOOKING_ID,
+                    List.of(
+                            new EventCapacityClient.CapacityLine(
+                                    TIER_ID, 2
+                            )
+                    )
+            );
+
+            assertThrows(
+                    ClientAuthorizationException.class,
+                    () -> capacityClient.reserve(EVENT_ID, request)
+            );
+
+            assertThrows(
+                    ClientAuthorizationException.class,
+                    () -> capacityClient.release(EVENT_ID, BOOKING_ID)
+            );
+
+            assertEquals(
+                    requestsBefore,
+                    CAPACITY_REQUESTS.get(),
+                    "Aucun appel interne ne doit atteindre Event "
+                            + "sans authentification valide"
+            );
+
+        } finally {
+            KEYCLOAK_AVAILABLE.set(true);
+        }
     }
 }
