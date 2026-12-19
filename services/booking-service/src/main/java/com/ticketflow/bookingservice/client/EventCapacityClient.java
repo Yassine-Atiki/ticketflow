@@ -9,7 +9,11 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import java.util.List;
 import java.util.UUID;
 
-@FeignClient(name = "event-service", contextId = "eventCapacityClient")
+@FeignClient(
+        name = "event-service",
+        contextId = "eventCapacityClient",
+        configuration = EventFeignOAuth2Config.class
+)
 public interface EventCapacityClient {
 
     @PostMapping("/api/v1/internal/events/{id}/capacity/reservations")

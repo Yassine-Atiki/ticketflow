@@ -1,29 +1,28 @@
 package com.ticketflow.bookingservice.service;
 
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.ticketflow.bookingservice.client.EventCapacityClient;
+import com.ticketflow.bookingservice.dto.CreateBookingRequest;
+
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-import com.ticketflow.bookingservice.dto.CreateBookingRequest;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
-
-import com.ticketflow.bookingservice.client.EventCapacityClient;
-import java.util.List;
-
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE)
 class BookingEventCatalogHttpTest {
@@ -32,155 +31,361 @@ class BookingEventCatalogHttpTest {
     private static final UUID TIER_ID = UUID.randomUUID();
     private static final UUID BOOKING_ID = UUID.randomUUID();
 
+    private static final UUID CONFLICT_EVENT_ID = UUID.randomUUID();
+    private static final UUID INSUFFICIENT_BOOKING_ID = UUID.randomUUID();
+    private static final UUID CONFLICT_BOOKING_ID = UUID.randomUUID();
+
+    private static final String TEST_ACCESS_TOKEN =
+            "booking-m2m-test-token";
+
+    private static final AtomicInteger TOKEN_REQUESTS =
+            new AtomicInteger();
+
     private static HttpServer server;
 
+    @Autowired
+    private BookingEventCatalog catalog;
+
+    @Autowired
+    private EventCapacityClient capacityClient;
+
+    @Autowired
+    private BookingCapacity bookingCapacity;
+
     @DynamicPropertySource
-    static void configureEventUrl(DynamicPropertyRegistry registry) throws IOException {
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/api/v1/events/", exchange -> {
+    static void configureEventUrl(
+            DynamicPropertyRegistry registry) throws IOException {
+
+        server = HttpServer.create(
+                new InetSocketAddress("127.0.0.1", 0), 0
+        );
+
+        // ==========================================
+        // 1. Simulation du serveur OAuth2 Keycloak
+        // ==========================================
+
+        server.createContext("/token", exchange -> {
             try (exchange) {
-                String path = "/api/v1/events/" + EVENT_ID;
-                if (!"GET".equals(exchange.getRequestMethod())
-                        || !path.equals(exchange.getRequestURI().getPath())) {
-                    exchange.sendResponseHeaders(404, -1);
+
+                String requestBody = new String(
+                        exchange.getRequestBody().readAllBytes(),
+                        StandardCharsets.UTF_8
+                );
+
+                if (!"POST".equals(exchange.getRequestMethod())
+                        || !"/token".equals(
+                        exchange.getRequestURI().getPath())
+                        || !requestBody.contains(
+                        "grant_type=client_credentials")
+                        || !requestBody.contains(
+                        "client_id=booking-service-m2m")
+                        || !requestBody.contains(
+                        "client_secret=test-secret")) {
+
+                    sendJson(exchange, 400, """
+                            {"error":"invalid_request"}
+                            """);
                     return;
                 }
 
-                byte[] body = """
-                        {
-                          "status": "PUBLISHED",
-                          "tiers": [
-                            {"id": "%s", "price": 150.00, "currency": "MAD"}
-                          ]
-                        }
-                        """.formatted(TIER_ID).getBytes(StandardCharsets.UTF_8);
+                TOKEN_REQUESTS.incrementAndGet();
 
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, body.length);
-                exchange.getResponseBody().write(body);
+                sendJson(exchange, 200, """
+                        {
+                          "access_token": "%s",
+                          "token_type": "Bearer",
+                          "expires_in": 3600
+                        }
+                        """.formatted(TEST_ACCESS_TOKEN));
             }
         });
 
-        server.createContext("/api/v1/internal/events/" + EVENT_ID + "/capacity/reservations",
-                exchange -> {
-                    try (exchange) {
-                        String expectedPath =
-                                "/api/v1/internal/events/" + EVENT_ID + "/capacity/reservations";
-                        String body = new String(
-                                exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8
-                        ).replaceAll("\\s+", "");
+        // ==========================================
+        // 2. Simulation du catalogue public Event
+        // ==========================================
 
-                        if (!"POST".equals(exchange.getRequestMethod())
-                                || !expectedPath.equals(exchange.getRequestURI().getPath())
-                                || !body.contains("\"bookingId\":\"" + BOOKING_ID + "\"")
-                                || !body.contains("\"ticketTierId\":\"" + TIER_ID + "\"")
-                                || !body.contains("\"quantity\":2")) {
-                            exchange.sendResponseHeaders(400, -1);
-                            return;
-                        }
-
-                        byte[] response = """
-                        {
-                          "bookingId": "%s",
-                          "eventId": "%s",
-                          "status": "RESERVED",
-                          "lines": [
-                            {"ticketTierId": "%s", "quantity": 2, "availableCapacity": 8}
-                          ]
-                        }
-                        """.formatted(BOOKING_ID, EVENT_ID, TIER_ID)
-                                .getBytes(StandardCharsets.UTF_8);
-
-                        exchange.getResponseHeaders().set("Content-Type", "application/json");
-                        exchange.sendResponseHeaders(201, response.length);
-                        exchange.getResponseBody().write(response);
-                    }
-                });
-
-        server.createContext("/api/v1/internal/events/" + CONFLICT_EVENT_ID + "/capacity/reservations",
-                exchange -> {
-                    try (exchange) {
-                        String requestBody = new String(
-                                exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8
-                        ).replaceAll("\\s+", "");
-
-                        String code = requestBody.contains(INSUFFICIENT_BOOKING_ID.toString())
-                                ? "INSUFFICIENT_CAPACITY"
-                                : "IDEMPOTENCY_CONFLICT";
-
-                        byte[] response = """
-                        {"code": "%s"}
-                        """.formatted(code).getBytes(StandardCharsets.UTF_8);
-
-                        exchange.getResponseHeaders().set("Content-Type", "application/json");
-                        exchange.sendResponseHeaders(409, response.length);
-                        exchange.getResponseBody().write(response);
-                    }
-                });
-
-        String releasePath = "/api/v1/internal/events/" + EVENT_ID
-                + "/capacity/reservations/" + BOOKING_ID;
-
-        server.createContext(releasePath, exchange -> {
+        server.createContext("/api/v1/events/", exchange -> {
             try (exchange) {
-                if (!"DELETE".equals(exchange.getRequestMethod())
-                        || !releasePath.equals(exchange.getRequestURI().getPath())
-                        || exchange.getRequestBody().read() != -1) {
+
+                // Le catalogue public ne doit pas recevoir
+                // le jeton M2M de Booking.
+                if (exchange.getRequestHeaders()
+                        .getFirst("Authorization") != null) {
+
                     exchange.sendResponseHeaders(400, -1);
                     return;
                 }
 
-                byte[] response = """
-                {
-                  "bookingId": "%s",
-                  "eventId": "%s",
-                  "status": "RELEASED",
-                  "lines": [
-                    {"ticketTierId": "%s", "quantity": 2, "availableCapacity": 10}
-                  ]
-                }
-                """.formatted(BOOKING_ID, EVENT_ID, TIER_ID)
-                        .getBytes(StandardCharsets.UTF_8);
+                String path = "/api/v1/events/" + EVENT_ID;
 
-                exchange.getResponseHeaders().set("Content-Type", "application/json");
-                exchange.sendResponseHeaders(200, response.length);
-                exchange.getResponseBody().write(response);
+                if (!"GET".equals(exchange.getRequestMethod())
+                        || !path.equals(
+                        exchange.getRequestURI().getPath())) {
+
+                    exchange.sendResponseHeaders(404, -1);
+                    return;
+                }
+
+                sendJson(exchange, 200, """
+                        {
+                          "status": "PUBLISHED",
+                          "tiers": [
+                            {
+                              "id": "%s",
+                              "price": 150.00,
+                              "currency": "MAD"
+                            }
+                          ]
+                        }
+                        """.formatted(TIER_ID));
             }
         });
 
+        // ==========================================
+        // 3. Simulation de la reservation des places
+        // ==========================================
+
+        server.createContext(
+                "/api/v1/internal/events/" + EVENT_ID
+                        + "/capacity/reservations",
+
+                exchange -> {
+                    try (exchange) {
+
+                        if (!hasValidAuthorization(exchange)) {
+                            exchange.sendResponseHeaders(401, -1);
+                            return;
+                        }
+
+                        String expectedPath =
+                                "/api/v1/internal/events/" + EVENT_ID
+                                        + "/capacity/reservations";
+
+                        String body = new String(
+                                exchange.getRequestBody().readAllBytes(),
+                                StandardCharsets.UTF_8
+                        ).replaceAll("\\s+", "");
+
+                        if (!"POST".equals(exchange.getRequestMethod())
+                                || !expectedPath.equals(
+                                exchange.getRequestURI().getPath())
+                                || !body.contains(
+                                "\"bookingId\":\"" + BOOKING_ID + "\"")
+                                || !body.contains(
+                                "\"ticketTierId\":\"" + TIER_ID + "\"")
+                                || !body.contains("\"quantity\":2")) {
+
+                            exchange.sendResponseHeaders(400, -1);
+                            return;
+                        }
+
+                        sendJson(exchange, 201, """
+                                {
+                                  "bookingId": "%s",
+                                  "eventId": "%s",
+                                  "status": "RESERVED",
+                                  "lines": [
+                                    {
+                                      "ticketTierId": "%s",
+                                      "quantity": 2,
+                                      "availableCapacity": 8
+                                    }
+                                  ]
+                                }
+                                """.formatted(
+                                BOOKING_ID, EVENT_ID, TIER_ID
+                        ));
+                    }
+                }
+        );
+
+        // ==========================================
+        // 4. Simulation des conflits de reservation
+        // ==========================================
+
+        server.createContext(
+                "/api/v1/internal/events/" + CONFLICT_EVENT_ID
+                        + "/capacity/reservations",
+
+                exchange -> {
+                    try (exchange) {
+
+                        if (!hasValidAuthorization(exchange)) {
+                            exchange.sendResponseHeaders(401, -1);
+                            return;
+                        }
+
+                        String expectedPath =
+                                "/api/v1/internal/events/"
+                                        + CONFLICT_EVENT_ID
+                                        + "/capacity/reservations";
+
+                        if (!"POST".equals(exchange.getRequestMethod())
+                                || !expectedPath.equals(
+                                exchange.getRequestURI().getPath())) {
+
+                            exchange.sendResponseHeaders(400, -1);
+                            return;
+                        }
+
+                        String requestBody = new String(
+                                exchange.getRequestBody().readAllBytes(),
+                                StandardCharsets.UTF_8
+                        ).replaceAll("\\s+", "");
+
+                        String code;
+
+                        if (requestBody.contains(
+                                INSUFFICIENT_BOOKING_ID.toString())) {
+
+                            code = "INSUFFICIENT_CAPACITY";
+
+                        } else if (requestBody.contains(
+                                CONFLICT_BOOKING_ID.toString())) {
+
+                            code = "IDEMPOTENCY_CONFLICT";
+
+                        } else {
+
+                            exchange.sendResponseHeaders(400, -1);
+                            return;
+                        }
+
+                        sendJson(exchange, 409, """
+                                {"code": "%s"}
+                                """.formatted(code));
+                    }
+                }
+        );
+
+        // ==========================================
+        // 5. Simulation de la liberation des places
+        // ==========================================
+
+        String releasePath =
+                "/api/v1/internal/events/" + EVENT_ID
+                        + "/capacity/reservations/" + BOOKING_ID;
+
+        server.createContext(releasePath, exchange -> {
+            try (exchange) {
+
+                if (!hasValidAuthorization(exchange)) {
+                    exchange.sendResponseHeaders(401, -1);
+                    return;
+                }
+
+                if (!"DELETE".equals(exchange.getRequestMethod())
+                        || !releasePath.equals(
+                        exchange.getRequestURI().getPath())
+                        || exchange.getRequestBody().read() != -1) {
+
+                    exchange.sendResponseHeaders(400, -1);
+                    return;
+                }
+
+                sendJson(exchange, 200, """
+                        {
+                          "bookingId": "%s",
+                          "eventId": "%s",
+                          "status": "RELEASED",
+                          "lines": [
+                            {
+                              "ticketTierId": "%s",
+                              "quantity": 2,
+                              "availableCapacity": 10
+                            }
+                          ]
+                        }
+                        """.formatted(
+                        BOOKING_ID, EVENT_ID, TIER_ID
+                ));
+            }
+        });
 
         server.start();
 
+        // ==========================================
+        // 6. Configuration dynamique des URL
+        // ==========================================
+
+        String baseUrl =
+                "http://127.0.0.1:" + server.getAddress().getPort();
+
         registry.add(
                 "spring.cloud.openfeign.client.config.eventCatalogClient.url",
-                () -> "http://127.0.0.1:" + server.getAddress().getPort()
+                () -> baseUrl
         );
 
         registry.add(
                 "spring.cloud.openfeign.client.config.eventCapacityClient.url",
-                () -> "http://127.0.0.1:" + server.getAddress().getPort()
+                () -> baseUrl
         );
+
+        registry.add(
+                "spring.security.oauth2.client.provider.keycloak-m2m.token-uri",
+                () -> baseUrl + "/token"
+        );
+    }
+
+    // ==========================================
+    // Methodes utilitaires
+    // ==========================================
+
+    private static boolean hasValidAuthorization(
+            HttpExchange exchange) {
+
+        return List.of("Bearer " + TEST_ACCESS_TOKEN).equals(
+                exchange.getRequestHeaders().get("Authorization")
+        );
+    }
+
+    private static void sendJson(
+            HttpExchange exchange,
+            int status,
+            String json) throws IOException {
+
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+
+        exchange.getResponseHeaders().set(
+                "Content-Type", "application/json"
+        );
+
+        exchange.sendResponseHeaders(status, body.length);
+        exchange.getResponseBody().write(body);
     }
 
     @AfterAll
     static void stopServer() {
+
         if (server != null) {
             server.stop(0);
         }
     }
 
-    @Autowired
-    private BookingEventCatalog catalog;
+    // ==========================================
+    // TEST 1 : Lecture du tarif
+    // ==========================================
 
     @Test
     void litLeTarifRenvoyeParHttp() {
+
         var price = catalog.getPrices(EVENT_ID).get(TIER_ID);
 
-        assertEquals(new BookingPricing.TierPrice(new BigDecimal("150.00"), "MAD"), price);
+        assertEquals(
+                new BookingPricing.TierPrice(
+                        new BigDecimal("150.00"), "MAD"
+                ),
+                price
+        );
     }
+
+    // ==========================================
+    // TEST 2 : Evenement introuvable
+    // ==========================================
 
     @Test
     void traduitUn404EnEvenementIntrouvable() {
+
         var error = assertThrows(
                 BookingCreationRules.Violation.class,
                 () -> catalog.getPrices(UUID.randomUUID())
@@ -189,14 +394,18 @@ class BookingEventCatalogHttpTest {
         assertEquals("EVENT_NOT_FOUND", error.code());
     }
 
-    @Autowired
-    private EventCapacityClient capacityClient;
+    // ==========================================
+    // TEST 3 : Reservation avec authentification
+    // ==========================================
 
     @Test
     void envoieLaDemandeDeRetenueEtLitLaConfirmation() {
+
         var request = new EventCapacityClient.CapacityRequest(
                 BOOKING_ID,
-                List.of(new EventCapacityClient.CapacityLine(TIER_ID, 2))
+                List.of(
+                        new EventCapacityClient.CapacityLine(TIER_ID, 2)
+                )
         );
 
         var response = capacityClient.reserve(EVENT_ID, request);
@@ -204,29 +413,36 @@ class BookingEventCatalogHttpTest {
         assertEquals(BOOKING_ID, response.bookingId());
         assertEquals(EVENT_ID, response.eventId());
         assertEquals("RESERVED", response.status());
+
         assertEquals(
-                List.of(new EventCapacityClient.ReservedLine(TIER_ID, 2, 8)),
+                List.of(
+                        new EventCapacityClient.ReservedLine(TIER_ID, 2, 8)
+                ),
                 response.lines()
         );
     }
 
-    private static final UUID CONFLICT_EVENT_ID = UUID.randomUUID();
-    private static final UUID INSUFFICIENT_BOOKING_ID = UUID.randomUUID();
-    private static final UUID CONFLICT_BOOKING_ID = UUID.randomUUID();
-
-    @Autowired
-    private BookingCapacity bookingCapacity;
+    // ==========================================
+    // TESTS 4 et 5 : Refus de reservation
+    // ==========================================
 
     @ParameterizedTest
-    @ValueSource(strings = {"INSUFFICIENT_CAPACITY", "IDEMPOTENCY_CONFLICT"})
+    @ValueSource(strings = {
+            "INSUFFICIENT_CAPACITY",
+            "IDEMPOTENCY_CONFLICT"
+    })
     void distingueLesDeuxRefusDeRetenue(String expectedCode) {
-        UUID bookingId = "INSUFFICIENT_CAPACITY".equals(expectedCode)
-                ? INSUFFICIENT_BOOKING_ID
-                : CONFLICT_BOOKING_ID;
+
+        UUID bookingId =
+                "INSUFFICIENT_CAPACITY".equals(expectedCode)
+                        ? INSUFFICIENT_BOOKING_ID
+                        : CONFLICT_BOOKING_ID;
 
         var request = new CreateBookingRequest(
                 CONFLICT_EVENT_ID,
-                List.of(new CreateBookingRequest.Line(TIER_ID, 2))
+                List.of(
+                        new CreateBookingRequest.Line(TIER_ID, 2)
+                )
         );
 
         var error = assertThrows(
@@ -237,9 +453,48 @@ class BookingEventCatalogHttpTest {
         assertEquals(expectedCode, error.code());
     }
 
+    // ==========================================
+    // TEST 6 : Liberation avec authentification
+    // ==========================================
+
     @Test
     void libereLesPlacesAvecLesIdentifiantsDeLaRetenue() {
-        assertDoesNotThrow(() -> bookingCapacity.release(EVENT_ID, BOOKING_ID));
+
+        assertDoesNotThrow(
+                () -> bookingCapacity.release(EVENT_ID, BOOKING_ID)
+        );
     }
 
+    // ==========================================
+    // TEST 7 : Recuperation et reutilisation du token
+    // ==========================================
+
+    @Test
+    void reutiliseLeTokenM2MTantQuIlEstValide() {
+
+        var request = new EventCapacityClient.CapacityRequest(
+                BOOKING_ID,
+                List.of(
+                        new EventCapacityClient.CapacityLine(TIER_ID, 2)
+                )
+        );
+
+        var reservation = capacityClient.reserve(EVENT_ID, request);
+
+        assertEquals("RESERVED", reservation.status());
+
+        int tokenRequestsAfterReservation = TOKEN_REQUESTS.get();
+
+        assertTrue(tokenRequestsAfterReservation > 0);
+
+        var release = capacityClient.release(EVENT_ID, BOOKING_ID);
+
+        assertEquals("RELEASED", release.status());
+
+        assertEquals(
+                tokenRequestsAfterReservation,
+                TOKEN_REQUESTS.get(),
+                "Le token valide doit etre reutilise"
+        );
+    }
 }
