@@ -7,6 +7,7 @@ import com.ticketflow.ticketservice.entity.TicketStatus;
 import com.ticketflow.ticketservice.repository.TicketRepository;
 import com.ticketflow.ticketservice.security.ControlCodeCipher;
 import com.ticketflow.ticketservice.security.ControlCodeFingerprint;
+import com.ticketflow.ticketservice.security.TicketVerificationRateLimit;
 import com.ticketflow.ticketservice.service.TicketQueryService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -62,9 +63,36 @@ class TicketControllerSecurityTests {
     @MockitoBean
     private JwtDecoder jwtDecoder;
 
+    @MockitoBean
+    private TicketVerificationRateLimit rateLimit;
+
     private static final String VERIFY_PATH = "/api/v1/tickets/verify";
     private static final String CODE = "tkt_test_code_123456789012345678901234567890";
     private static final String VERIFY_BODY = "{\"controlCode\":\"" + CODE + "\"}";
+
+    @Test
+    void internalErrorsDoNotExposeSensitiveValues() throws Exception {
+        when(repository.findByControlCodeFingerprint(ControlCodeFingerprint.of(CODE)))
+                .thenThrow(new IllegalStateException("sensitive-test-value"));
+        mvc.perform(post(VERIFY_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY)
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isInternalServerError())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.detail").value("Erreur interne"))
+                .andExpect(jsonPath("$.trace").doesNotExist());
+    }
+
+    @Test
+    void adminGets429AndRetryAfterWhenLimitIsReached() throws Exception {
+        when(rateLimit.retryAfterSeconds("admin-a")).thenReturn(12);
+        mvc.perform(post(VERIFY_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY)
+                        .with(jwt().jwt(token -> token.subject("admin-a"))
+                                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "12"))
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(429));
+    }
 
     @Test
     void adminCanVerifyACancelledTicketWithoutGettingItsCode() throws Exception {
@@ -122,7 +150,9 @@ class TicketControllerSecurityTests {
     void rejectsInvalidToken() throws Exception {
         when(jwtDecoder.decode("invalid")).thenThrow(new BadJwtException("invalid"));
         mvc.perform(get("/api/v1/me/tickets").header("Authorization", "Bearer invalid"))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(401));
     }
 
     @Test
@@ -181,7 +211,9 @@ class TicketControllerSecurityTests {
         mvc.perform(get("/api/v1/me/tickets/{ticketId}", ticketId)
                         .with(jwt().jwt(token -> token.subject("customer-a"))
                                 .authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"))))
-                .andExpect(status().isNotFound());
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(404));
 
         verify(queryService).findMine(ticketId, "customer-a");
     }

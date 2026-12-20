@@ -76,6 +76,11 @@ Le contrat OpenAPI 3.1 se trouve dans [`src/main/resources/static/openapi.yaml`]
 
 `GET /api/v1/me/tickets/{ticketId}` renvoie le code de contrôle au propriétaire. Voir les [migrations et la configuration de la clé](db/manual/README.md#ticket-control-codes). `POST /api/v1/tickets/verify` exige le rôle de realm `ADMIN` et renvoie `ISSUED`, `CANCELLED` ou `UNKNOWN` sans modifier le billet. Le check-in et l'état `USED` sont reportés à une évolution future. L'émission des billets est déclenchée par Kafka.
 
+La vérification applique une limite configurable de 60 demandes valides par minute
+et par sujet ADMIN (`ticket.verification.max-attempts-per-minute`). Le compteur
+PostgreSQL est partagé entre les instances du service. Une fois la limite atteinte,
+l'API répond 429 avec `Retry-After` jusqu'à la prochaine minute.
+
 Swagger UI est fourni par `springdoc-openapi-starter-webmvc-ui` en version `3.0.3`, compatible avec la ligne Spring Boot 4.0.x. La configuration dans `application.properties` lui fait charger le contrat statique `/openapi.yaml` et désactive l’URL de démonstration par défaut. L’interface est servie sur `/swagger-ui/index.html`; sa disponibilité dépend du démarrage du service et du port configuré.
 
 ## Tests

@@ -15,7 +15,8 @@ docker exec ticketflow-postgres psql -X -U postgres -d ticket_db -v ticket_role=
 With a local PostgreSQL client, use `psql -X -U <migration_user> -d ticket_db -v ticket_role=ticket_user -f services/ticket-service/db/manual/apply.sql`.
 The script creates the base ticket table on a fresh database, validates the booking
 constraint on an existing database, then applies 002 (outbox), 003 (encrypted code),
-004 (code fingerprint), and 005 (outbox retries) in order. It stops on the first
+004 (code fingerprint), 005 (outbox retries), and 006 (verification rate limit)
+in order. It stops on the first
 error and can be run again. Resolve legacy booking line values as described below
 if 001 fails. Run it even when the relay is disabled because ticket issuance
 always writes to the outbox. Start Ticket Service after the script succeeds.

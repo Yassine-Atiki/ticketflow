@@ -26,6 +26,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.AuthenticationEntryPoint;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -37,6 +38,10 @@ import tools.jackson.databind.json.JsonMapper;
 public class TicketSecurityConfiguration {
     @Bean
     SecurityFilterChain ticketSecurityFilterChain(HttpSecurity http, JsonMapper mapper) throws Exception {
+        AuthenticationEntryPoint unauthorized = (request, response, exception) -> {
+            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+            writeProblem(response, HttpStatus.UNAUTHORIZED, "Jeton absent ou invalide", mapper);
+        };
         http.csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(authorize -> authorize
@@ -49,12 +54,11 @@ public class TicketSecurityConfiguration {
                         ).hasRole("CUSTOMER")
                         .requestMatchers(HttpMethod.POST, "/api/v1/tickets/verify").hasRole("ADMIN")
                         .anyRequest().denyAll())
-                .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter())))
+                .oauth2ResourceServer(oauth -> oauth
+                        .authenticationEntryPoint(unauthorized)
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtConverter())))
                 .exceptionHandling(errors -> errors
-                        .authenticationEntryPoint((request, response, exception) -> {
-                            response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
-                            writeProblem(response, HttpStatus.UNAUTHORIZED, "Jeton absent ou invalide", mapper);
-                        })
+                        .authenticationEntryPoint(unauthorized)
                         .accessDeniedHandler((request, response, exception) ->
                                 writeProblem(response, HttpStatus.FORBIDDEN, "Accès refusé", mapper)));
         return http.build();
@@ -79,11 +83,15 @@ public class TicketSecurityConfiguration {
 
     static OAuth2TokenValidator<Jwt> ticketJwtValidator(String issuer, String audience) {
         OAuth2TokenValidator<Jwt> issuerAndExpiry = JwtValidators.createDefaultWithIssuer(issuer);
-        OAuth2TokenValidator<Jwt> requiredAudience = jwt -> jwt.getAudience().contains(audience)
+        OAuth2TokenValidator<Jwt> requiredAudience = jwt -> jwt.getAudience() != null && jwt.getAudience().contains(audience)
                 ? OAuth2TokenValidatorResult.success()
                 : OAuth2TokenValidatorResult.failure(
                         new OAuth2Error("invalid_token", "Audience Ticket absente", null));
-        return new DelegatingOAuth2TokenValidator<>(issuerAndExpiry, requiredAudience);
+        OAuth2TokenValidator<Jwt> requiredSubject = jwt -> jwt.getSubject() != null && !jwt.getSubject().isBlank()
+                ? OAuth2TokenValidatorResult.success()
+                : OAuth2TokenValidatorResult.failure(
+                        new OAuth2Error("invalid_token", "Identité du sujet absente", null));
+        return new DelegatingOAuth2TokenValidator<>(issuerAndExpiry, requiredAudience, requiredSubject);
     }
 
     private JwtAuthenticationConverter jwtConverter() {
