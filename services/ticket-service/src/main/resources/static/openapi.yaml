@@ -6,7 +6,7 @@ info:
   version: 1.0.0
   description: >
     Contrat REST proposé pour consulter les tickets du client authentifié
-    et vérifier un code de contrôle. L'émission est déclenchée par
+    et vérifier ou utiliser un billet avec son code de contrôle. L'émission est déclenchée par
     BookingConfirmed sur Kafka; elle n'est pas une commande publique.
 
 servers:
@@ -170,7 +170,7 @@ paths:
         à un ticket existant. recognized=true ne signifie pas que le ticket
         autorise automatiquement une admission ou un accès physique.
 
-        Un ticket reconnu peut être ISSUED ou CANCELLED.
+        Un ticket reconnu peut être ISSUED, CANCELLED ou USED.
         UNKNOWN est uniquement un résultat de vérification et non un état
         persistant du ticket.
 
@@ -236,6 +236,49 @@ paths:
           $ref: '#/components/responses/ServerError'
 
 
+  /api/v1/tickets/check-in:
+    post:
+      tags:
+        - Ticket verification
+      operationId: checkInTicket
+      summary: Enregistrer le passage d'un billet
+      description: >
+        Réservé au rôle ADMIN avec l'audience ticket-service. Le premier passage
+        transforme atomiquement ISSUED en USED. Un passage ultérieur ou un billet
+        annulé produit 409. Le code n'est jamais retourné.
+        La limite de tentatives est partagée avec verify par administrateur.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VerifyTicketRequest'
+      responses:
+        '200':
+          description: Passage enregistré.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketCheckIn'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Billet déjà utilisé ou annulé.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '500':
+          $ref: '#/components/responses/ServerError'
+
 components:
 
   securitySchemes:
@@ -256,10 +299,26 @@ components:
         Valeurs proposées. Le cahier des charges exige la vérification
         du statut mais ne fixe pas les libellés ni les transitions.
         CANCELLED dépend de l'état de réservation communiqué par Booking.
-        USED ne fait pas partie de ce contrat; le check-in est reporté à une évolution future.
+        USED indique que le passage a été enregistré par le check-in.
       enum:
         - ISSUED
         - CANCELLED
+        - USED
+
+    TicketCheckIn:
+      type: object
+      required: [ticketId, status, usedAt]
+      properties:
+        ticketId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          const: USED
+        usedAt:
+          type: string
+          format: date-time
+      additionalProperties: false
 
     TicketSummary:
       type: object

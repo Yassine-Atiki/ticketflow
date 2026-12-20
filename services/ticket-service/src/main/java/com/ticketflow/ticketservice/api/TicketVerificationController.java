@@ -1,6 +1,7 @@
 package com.ticketflow.ticketservice.api;
 
 import com.ticketflow.ticketservice.service.TicketVerificationService;
+import com.ticketflow.ticketservice.service.TicketCheckInService;
 import com.ticketflow.ticketservice.security.TicketVerificationRateLimit;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -20,25 +21,42 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class TicketVerificationController {
     private final TicketVerificationService service;
+    private final TicketCheckInService checkInService;
     private final TicketVerificationRateLimit rateLimit;
 
-    public TicketVerificationController(TicketVerificationService service, TicketVerificationRateLimit rateLimit) {
+    public TicketVerificationController(TicketVerificationService service, TicketVerificationRateLimit rateLimit,
+                                        TicketCheckInService checkInService) {
         this.service = service;
         this.rateLimit = rateLimit;
+        this.checkInService = checkInService;
     }
 
     @PostMapping("/api/v1/tickets/verify")
     public ResponseEntity<?> verify(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody VerifyTicketRequest request) {
         int retryAfter = rateLimit.retryAfterSeconds(jwt.getSubject());
         if (retryAfter > 0) {
-            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
-                    .contentType(MediaType.APPLICATION_PROBLEM_JSON)
-                    .header(HttpHeaders.RETRY_AFTER, Integer.toString(retryAfter))
-                    .cacheControl(CacheControl.noStore())
-                    .body(ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, "Limite de vérifications atteinte"));
+            return tooManyRequests(retryAfter);
         }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .body(service.verify(request.controlCode()));
+    }
+
+    @PostMapping("/api/v1/tickets/check-in")
+    public ResponseEntity<?> checkIn(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody VerifyTicketRequest request) {
+        int retryAfter = rateLimit.retryAfterSeconds(jwt.getSubject());
+        if (retryAfter > 0) {
+            return tooManyRequests(retryAfter);
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(checkInService.checkIn(request.controlCode()));
+    }
+
+    private ResponseEntity<ProblemDetail> tooManyRequests(int retryAfter) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .header(HttpHeaders.RETRY_AFTER, Integer.toString(retryAfter))
+                .cacheControl(CacheControl.noStore())
+                .body(ProblemDetail.forStatusAndDetail(HttpStatus.TOO_MANY_REQUESTS, "Limite de vérifications atteinte"));
     }
 
     public record VerifyTicketRequest(@NotBlank @Size(min = 32, max = 256) String controlCode) {

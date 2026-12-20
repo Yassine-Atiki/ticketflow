@@ -20,7 +20,7 @@ Le cahier des charges TicketFlow est la référence fonctionnelle. Les mentions 
 Découpage logique recommandé, à matérialiser lorsque l’implémentation Java commencera :
 
 - adaptateur Kafka entrant pour `BookingConfirmed`;
-- cas d’usage d’émission, consultation et vérification; la consommation est reportée au futur check-in;
+- cas d’usage d’émission, consultation, vérification et check-in;
 - modèle et règles métier Ticket;
 - ports de persistance, d’horloge et de génération aléatoire;
 - adaptateur JPA/PostgreSQL et adaptateurs Kafka sortants;
@@ -43,7 +43,7 @@ Une ligne `Ticket` représente une unité d’accès. Si une ligne confirmée a 
 | `controlCodeKeyVersion` | Identifiant/version de la clé de chiffrement nécessaire à la restitution et à la rotation |
 | `status` | État du billet selon le cycle de vie défini ci-dessous |
 | `issuedAt` | Horodatage UTC d’émission |
-| `usedAt` | Champ futur si le check-in et l’état `USED` sont ajoutés |
+| `usedAt` | Date du premier check-in, nulle avant celui-ci |
 | `version` | Version optimiste éventuelle pour les transitions concurrentes |
 
 L’identifiant d’événement et le libellé affiché ne doivent être stockés que si nécessaires au billet et à sa consultation. Pas de relation ORM vers les entités d’autres services. La base dédiée et PostgreSQL sont la cible; aucun datasource ni migration n’est présent à ce jour.
@@ -56,9 +56,10 @@ Le cahier des charges impose une vérification de statut, mais ne fixe pas la li
 |---|---|---|
 | absent | réservation confirmée admissible | `ISSUED` |
 | `ISSUED` | annulation confirmée par le domaine propriétaire | `CANCELLED` (à confirmer) |
-| `ISSUED`, `CANCELLED` | vérification du code | même état (opération sans mutation) |
+| `ISSUED` | check-in autorisé | `USED` |
+| `ISSUED`, `CANCELLED`, `USED` | vérification du code | même état (opération sans mutation) |
 
-Le check-in et l’état `USED` sont reportés à une évolution future; aucun endpoint décrit ici ne consomme un billet. Ne pas traiter un événement de paiement réussi comme équivalent à `BookingConfirmed`. Les transitions terminales, l’impact d’un remboursement et les cas de réémission doivent être arbitrés avec Booking/Payment.
+Le check-in enregistre atomiquement la transition `ISSUED` vers `USED` et `usedAt`. Ne pas traiter un événement de paiement réussi comme équivalent à `BookingConfirmed`. L’impact d’un remboursement et les cas de réémission doivent être arbitrés avec Booking/Payment.
 
 ## Émission, code et idempotence
 
@@ -94,13 +95,13 @@ Le préfixe `/api/v1` suit la convention du cahier des charges (section 7.2). Le
 - `GET /api/v1/me/tickets/{ticketId}` : consultation réservée au propriétaire authentifié; le service vérifie l’appartenance au sujet JWT et ne permet pas à un autre client de consulter le billet.
 - `POST /api/v1/tickets/verify` : vérifie le code et le statut sans mutation; cette opération ne réalise pas le check-in.
 
-Le check-in, l’opération de consommation et l’état `USED` ne font pas partie du contrat actuel; ils nécessitent une décision produit et une mise à jour coordonnée du contrat et du Gateway avant leur implémentation.
+- `POST /api/v1/tickets/check-in` : première version locale, rôle `ADMIN`, corps `controlCode`, 200 au premier passage, 404 si inconnu, 409 si déjà utilisé ou annulé. Un verrou sur la ligne PostgreSQL sérialise les passages concurrents. Les restrictions d’horaire et de périmètre par événement nécessitent une décision produit. Le déploiement partagé doit être coordonné avec le Gateway et l’équipe.
 
 Réponses d’erreur structurées et statuts HTTP cohérents sont décrits dans OpenAPI. Ne pas révéler si un ticket appartenant à un autre client existe; les politiques 403/404 doivent être choisies en cohérence avec le modèle de menace.
 
 ## Sécurité et autorisations
 
-OIDC/JWT est prévu par le cahier des charges. Le service doit valider lui-même signature, expiration, issuer et audience selon le realm et le contrat convenus, même si le Gateway filtre les appels. Il doit dériver le propriétaire d’un claim stable validé. L’autorisation opérateur pour vérifier un billet doit reprendre les rôles/scopes établis par le produit; une autorisation distincte pour le futur check-in restera à définir. Le PDF ne nomme pas ces rôles, donc aucun nom n’est imposé ici.
+OIDC/JWT est prévu par le cahier des charges. Le service doit valider lui-même signature, expiration, issuer et audience selon le realm et le contrat convenus, même si le Gateway filtre les appels. Il doit dériver le propriétaire d’un claim stable validé. Le check-in local reprend le rôle `ADMIN` et la limite de tentatives de la vérification existante.
 
 Ne jamais journaliser le bearer token ni le code de contrôle. Limiter les données de réponse aux champs nécessaires. La vérification d’un code ne doit pas constituer une autorisation de consulter un profil ou une réservation complète.
 
@@ -110,12 +111,12 @@ Ne jamais journaliser le bearer token ni le code de contrôle. Limiter les donn�
 - rejeu déjà traité : succès idempotent sans émission supplémentaire;
 - dépendance Kafka/base indisponible : ne pas acquitter prématurément; reprise bornée avec traitement d’échec;
 - code inconnu : réponse générique de vérification invalide;
-- ticket annulé : le résultat de vérification restitue `CANCELLED` sans mutation. L’état `USED` et les conflits de consommation ne s’appliquent qu’après l’ajout futur du check-in;
+- ticket annulé : le résultat de vérification restitue `CANCELLED` sans mutation. Le check-in refuse les billets `CANCELLED` et `USED` avec 409;
 - erreur interne : réponse structurée sans stack trace ni secret.
 
 ## Vérifications à ajouter à l’implémentation
 
-Tests de contrat HTTP et validation, accès propriétaire et refus sans/avec jeton invalide, redélivrance Kafka, contrainte concurrente d’émission, outbox lors d’une panne entre commit et publication, et traitement des messages invalides/épuisés. L’atomicité de consommation ne s’ajoutera qu’avec le futur check-in. Aucun de ces scénarios métier n’est actuellement testé par le seul `contextLoads`; celui-ci utilise le profil `test` et n’exige pas Config Server, Eureka ou PostgreSQL.
+Tests de contrat HTTP et validation, accès propriétaire et refus sans/avec jeton invalide, redélivrance Kafka, contrainte concurrente d’émission, outbox lors d’une panne entre commit et publication, et traitement des messages invalides/épuisés. L’atomicité de consommation est exigée pour le check-in. Le test `contextLoads` utilise le profil `test` et n’exige pas Config Server, Eureka ou PostgreSQL.
 
 ## Points à confirmer
 

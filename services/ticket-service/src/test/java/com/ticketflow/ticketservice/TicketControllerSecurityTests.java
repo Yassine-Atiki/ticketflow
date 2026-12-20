@@ -67,8 +67,65 @@ class TicketControllerSecurityTests {
     private TicketVerificationRateLimit rateLimit;
 
     private static final String VERIFY_PATH = "/api/v1/tickets/verify";
+    private static final String CHECK_IN_PATH = "/api/v1/tickets/check-in";
     private static final String CODE = "tkt_test_code_123456789012345678901234567890";
     private static final String VERIFY_BODY = "{\"controlCode\":\"" + CODE + "\"}";
+
+    @Test
+    void checkInConsumesOnceAndVerificationShowsUsed() throws Exception {
+        var ticket = new Ticket(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                1, "customer-a", UUID.randomUUID(), TicketStatus.ISSUED, Instant.now());
+        when(repository.findForCheckIn(ControlCodeFingerprint.of(CODE))).thenReturn(Optional.of(ticket));
+        when(repository.findByControlCodeFingerprint(ControlCodeFingerprint.of(CODE))).thenReturn(Optional.of(ticket));
+        var admin = jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"));
+        mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY).with(admin))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ticketId").value(ticket.getId().toString()))
+                .andExpect(jsonPath("$.status").value("USED"))
+                .andExpect(jsonPath("$.usedAt").isNotEmpty())
+                .andExpect(jsonPath("$.controlCode").doesNotExist());
+        var firstUse = ticket.getUsedAt();
+        mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY).with(admin))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.status").value(409));
+        org.junit.jupiter.api.Assertions.assertEquals(firstUse, ticket.getUsedAt());
+        mvc.perform(post(VERIFY_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY).with(admin))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("USED"));
+    }
+
+    @Test
+    void checkInRejectsUnknownAndCancelledTickets() throws Exception {
+        var admin = jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"));
+        mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY).with(admin))
+                .andExpect(status().isNotFound());
+        var cancelled = new Ticket(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                1, "customer-a", UUID.randomUUID(), TicketStatus.CANCELLED, Instant.now());
+        when(repository.findForCheckIn(ControlCodeFingerprint.of(CODE))).thenReturn(Optional.of(cancelled));
+        mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY).with(admin))
+                .andExpect(status().isConflict());
+        org.junit.jupiter.api.Assertions.assertEquals(TicketStatus.CANCELLED, cancelled.getStatus());
+        org.junit.jupiter.api.Assertions.assertNull(cancelled.getUsedAt());
+    }
+
+    @Test
+    void checkInRejectsUnauthorizedInvalidAndRateLimitedAttempts() throws Exception {
+        mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY))
+                .andExpect(status().isUnauthorized());
+        when(jwtDecoder.decode("invalid")).thenThrow(new BadJwtException("invalid"));
+        mvc.perform(post(CHECK_IN_PATH).header("Authorization", "Bearer invalid")
+                        .contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY)
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"))))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content("{\"controlCode\":\"short\"}")
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isBadRequest());
+        when(rateLimit.retryAfterSeconds("admin-a")).thenReturn(12);
+        mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY)
+                        .with(jwt().jwt(t -> t.subject("admin-a")).authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isTooManyRequests()).andExpect(header().string("Retry-After", "12"));
+        org.mockito.Mockito.verifyNoInteractions(repository);
+    }
 
     @Test
     void internalErrorsDoNotExposeSensitiveValues() throws Exception {

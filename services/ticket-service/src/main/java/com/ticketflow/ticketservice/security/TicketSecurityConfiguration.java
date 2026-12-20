@@ -52,7 +52,7 @@ public class TicketSecurityConfiguration {
                                 "/api/v1/me/tickets",
                                 "/api/v1/me/tickets/{ticketId}"
                         ).hasRole("CUSTOMER")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/tickets/verify").hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/tickets/verify", "/api/v1/tickets/check-in").hasRole("ADMIN")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(oauth -> oauth
                         .authenticationEntryPoint(unauthorized)
