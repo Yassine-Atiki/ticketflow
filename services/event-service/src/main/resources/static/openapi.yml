@@ -94,7 +94,8 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [Events]
-      summary: Modifier un événement
+      summary: "[Prévu] Modifier un événement"
+      x-implementation-status: planned
       requestBody:
         required: true
         content:
@@ -116,7 +117,8 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
     delete:
       tags: [Events]
-      summary: Supprimer un événement (DRAFT uniquement)
+      summary: "[Prévu] Supprimer un événement (DRAFT uniquement)"
+      x-implementation-status: planned
       responses:
         '204':
           description: Supprimé
@@ -183,7 +185,8 @@ paths:
   /api/v1/events/{id}/tiers:
     post:
       tags: [Ticket tiers]
-      summary: Ajouter une catégorie de billet
+      summary: "[Prévu] Ajouter une catégorie de billet"
+      x-implementation-status: planned
       parameters:
         - $ref: '#/components/parameters/EventId'
       requestBody:
@@ -208,7 +211,8 @@ paths:
   /api/v1/categories:
     get:
       tags: [Categories]
-      summary: Lister les catégories
+      summary: "[Prévu] Lister les catégories"
+      x-implementation-status: planned
       security: []
       responses:
         '200':
@@ -221,7 +225,8 @@ paths:
                   $ref: '#/components/schemas/CategoryResponse'
     post:
       tags: [Categories]
-      summary: Créer une catégorie
+      summary: "[Prévu] Créer une catégorie"
+      x-implementation-status: planned
       requestBody:
         required: true
         content:
@@ -243,7 +248,8 @@ paths:
   /api/v1/venues:
     get:
       tags: [Venues]
-      summary: Lister les lieux
+      summary: "[Prévu] Lister les lieux"
+      x-implementation-status: planned
       security: []
       responses:
         '200':
@@ -256,7 +262,8 @@ paths:
                   $ref: '#/components/schemas/VenueResponse'
     post:
       tags: [Venues]
-      summary: Créer un lieu
+      summary: "[Prévu] Créer un lieu"
+      x-implementation-status: planned
       requestBody:
         required: true
         content:
