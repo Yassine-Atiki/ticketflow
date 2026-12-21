@@ -32,7 +32,7 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 - Tests d'intégration sur H2 (contrainte unique, FK, verrou) ; pas de Testcontainers à ce stade.
 
 ## 6. Points à discuter
-- Sécurité : l'authentification JWT et les règles d'autorisation CUSTOMER/ADMIN et propriétaire sont implémentées. Le rattachement sub -> client reste manuel. L'accès de Notification aux préférences reste à définir.
+- Sécurité : l'authentification JWT et les règles d'autorisation CUSTOMER/ADMIN et propriétaire sont implémentées. Le rattachement sub -> client se fait via `/api/customers/me`. L'accès de Notification aux préférences reste à définir.
 - Endpoints internes `/internal/...` non exposés par le Gateway ?
 - Contrat avec Booking : identifiant numérique côté Customer contre UUID prévu côté Booking, et endpoint d'éligibilité à définir.
 - Migrations versionnées (Flyway) à la place de `ddl-auto: update` ?
@@ -55,6 +55,7 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 |---|---|
 | `POST /api/customers` | `ADMIN` uniquement |
 | `GET /api/customers` | `ADMIN` uniquement |
+| `GET /api/customers/me` | Rôle `CUSTOMER` |
 | `GET /api/customers/{id}` | Propriétaire ou `ADMIN` |
 | `PUT /api/customers/{id}` | Propriétaire ou `ADMIN` |
 | `DELETE /api/customers/{id}` | `ADMIN` uniquement |
@@ -65,7 +66,9 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 - `CustomerAccess` vérifie le lien entre le claim `sub` du JWT et le client demandé, grâce à la table `customer_identities`.
 - Un administrateur peut consulter et modifier les profils, mais ne peut pas consulter ou modifier les préférences d'un autre client.
 - Pour les accès soumis au contrôle de propriété, un utilisateur non propriétaire reçoit 403. Le contrôle effectué avant la vérification d'existence évite de révéler les identifiants des clients.
-- Le lien Keycloak-client est créé manuellement par SQL pour le moment. Aucun rattachement automatique par e-mail n'est réalisé.
+- `GET /api/customers/me` (rôle `CUSTOMER`) crée le profil au premier appel, à partir des claims `email`, `given_name`, `family_name`. Il rattache un client existant de même email seulement si `email_verified` vaut `true` et si ce client n'est pas déjà lié (409 sinon).
+- Premiers appels simultanés : les contraintes uniques rejettent le second, qui est rejoué une fois dans une nouvelle transaction. À confirmer sur PostgreSQL réel.
+- Limites : un profil créé avec un email non vérifié réserve cet email (l'inscription libre est désactivée dans le realm). Après suppression d'un client par ADMIN, un nouvel appel à `/me` recrée un profil : à traiter avec la fermeture de compte.
 
 ### Gestion des accès
 - 401 : jeton absent, invalide ou expiré.
@@ -77,4 +80,4 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 Notification ne peut pas lire les préférences d'un client sans son identité. Deux solutions restent à discuter : un jeton de service (client credentials) avec un rôle dédié, ou un endpoint interne non exposé par le Gateway.
 
 ### Tests
-Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 29 tests, sans échec.
+Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 43 tests, sans échec.
