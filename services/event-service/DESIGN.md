@@ -183,3 +183,13 @@ Cette vérification utilise Config Server sur 18888 en profil native avec le dé
 local ticketflow-config et un bootstrap Gateway temporaire hors dépôt. Aucun code
 Gateway/Eureka n'est modifié. Le déploiement Git distant de la configuration reste
 nécessaire pour reproduire le chargement hors de ce poste.
+
+
+## Kafka lifecycle : choix provisoires a confirmer
+
+- Topics configurables : event.kafka.topics.published (defaut event.published) et event.kafka.topics.closed (defaut event.closed). Leurs noms, la separation en deux topics et la cle aggregateId restent a valider avec l equipe.
+ - Enveloppe EventLifecycleMessage des exemples : eventId UUID, eventType, schemaVersion 1, occurredAt, aggregateId, correlationId, payload.status. Les champs et la version restent a confirmer.
+ - X-Correlation-Id est propage dans correlationId ; un UUID est genere si le header est absent ou vide. Confirmer le header et ce fallback.
+ - Le polling est active par defaut (event.outbox.publisher.enabled), delai event.outbox.publisher.delay=PT5S ; attente broker 5 secondes. Configurer le producteur avec des acknowledgements (acks=all, jamais 0).
+ - Livraison au moins une fois : un timeout ou un crash apres confirmation peut produire un doublon. Les consommateurs doivent dedupliquer par eventId. Les envois en attente pour un aggregate sont envoyes dans l ordre, mais aucun ordre de consommation entre topics distincts n est garanti.
+ - Le test EventOutboxIntegrationTest est opt-in (EVENT_OUTBOX_IT=true, EVENT_IT_JDBC sans parametres, EVENT_IT_USER, EVENT_IT_PASSWORD et EVENT_IT_BROKER). Il cree puis supprime un schema PostgreSQL et deux topics uniques de test.
