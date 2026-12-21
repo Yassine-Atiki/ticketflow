@@ -82,8 +82,8 @@ class EventServiceTest {
                 startDate, startDate.minus(1, ChronoUnit.HOURS),
                 null, "organisateur-test"
         ))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("La date de fin doit être après le début.");
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class,
+                        error -> assertThat(error.getStatusCode().value()).isEqualTo(422));
     }
     @Test
     void enregistreUnTarifAvecLeBrouillon() {
@@ -154,6 +154,7 @@ class EventServiceTest {
                 debut, debut.plus(2, ChronoUnit.HOURS),
                 null, "organisateur-test"
         );
+        ajouterTarif(eventId, "80");
         entityManager.flush();
         entityManager.clear();
 
@@ -185,6 +186,7 @@ class EventServiceTest {
                 debut, debut.plus(2, ChronoUnit.HOURS),
                 null, "organisateur-test"
         );
+        ajouterTarif(eventId, "80");
         entityManager.flush();
         entityManager.clear();
 
@@ -239,6 +241,7 @@ class EventServiceTest {
                 debut, debut.plus(2, ChronoUnit.HOURS),
                 null, "organisateur-test"
         );
+        ajouterTarif(eventId, "80");
         entityManager.flush();
         entityManager.clear();
 
@@ -281,6 +284,7 @@ class EventServiceTest {
                 debut, debut.plus(2, ChronoUnit.HOURS),
                 null, "organisateur-test"
         );
+        ajouterTarif(eventId, "80");
         entityManager.flush();
         entityManager.clear();
 
@@ -379,6 +383,8 @@ class EventServiceTest {
                 null, "organisateur-test"
         );
 
+        ajouterTarif(concertId, "80");
+        ajouterTarif(expositionId, "80");
         eventService.publish(concertId, "organisateur-test", false);
         eventService.publish(expositionId, "organisateur-test", false);
         entityManager.flush();
@@ -427,6 +433,14 @@ class EventServiceTest {
                 .standaloneSetup(new EventController(eventService))
                 .build();
 
+        mvc.perform(get("/api/v1/events").param("minPrice", "70").param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.content[0].availability").value("AVAILABLE"))
+                .andExpect(jsonPath("$.content[0].category.name").value("Musique"));
+        mvc.perform(get("/api/v1/events").param("minPrice", "90").param("maxPrice", "80"))
+                .andExpect(status().isBadRequest());
+
         for (int page = 0; page < 2; page++) {
             var idAttendu = page == 0 ? soirId : matinId;
 
@@ -453,7 +467,71 @@ class EventServiceTest {
                 titre, null, category.getId(), venue.getId(),
                 debut, debut.plus(2, ChronoUnit.HOURS), null, "organisateur-test"
         );
+        ajouterTarif(id, titre.contains("matin") ? "40" : "80");
         eventService.publish(id, "organisateur-test", false);
         return id;
+    }
+    private void ajouterTarif(UUID eventId, String price) {
+        entityManager.persist(new TicketTier(
+                eventRepository.findById(eventId).orElseThrow(), "Standard",
+                new BigDecimal(price), "MAD", 50
+        ));
+    }
+
+    @Test
+    void refuseLaPublicationSansTarifEtGardeLeBrouillon() throws Exception {
+        var category = new Category("Musique", "Concerts");
+        var venue = new Venue("Atlas", "Avenue des FAR", "Casablanca", 200);
+        entityManager.persist(category);
+        entityManager.persist(venue);
+        var start = Instant.now().plus(7, ChronoUnit.DAYS);
+        var id = eventService.createDraft("Concert Jazz", null, category.getId(), venue.getId(),
+                start, start.plus(2, ChronoUnit.HOURS), null, "organisateur-test");
+        entityManager.flush();
+        entityManager.clear();
+
+        var mvc = MockMvcBuilders.standaloneSetup(new EventController(eventService)).build();
+        mvc.perform(patch("/api/v1/events/{id}/publish", id)
+                        .principal(() -> "organisateur-test")
+                        .with(request -> {
+                            request.addUserRole("ORGANIZER");
+                            return request;
+                        }))
+                .andExpect(status().is(422));
+
+        assertThat(eventRepository.findById(id).orElseThrow().getStatus()).isEqualTo("DRAFT");
+        mvc.perform(get("/api/v1/events").param("q", "Jazz"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+    }
+
+    @Test
+    void creationRenvoieLesErreursDuContrat() throws Exception {
+        var mvc = MockMvcBuilders.standaloneSetup(new EventController(eventService))
+                .setControllerAdvice(new com.ticketflow.eventservice.controller.EventErrors())
+                .build();
+        var start = Instant.now().plus(7, ChronoUnit.DAYS);
+        String json = """
+                {"title":"Concert Jazz","categoryId":999999,"venueId":999999,
+                 "startDate":"%s","endDate":"%s"}
+                """;
+
+        for (boolean invalidDates : List.of(false, true)) {
+            var end = invalidDates ? start.minus(1, ChronoUnit.HOURS) : start.plus(2, ChronoUnit.HOURS);
+            mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                            .post("/api/v1/events")
+                            .principal(() -> "organisateur-test")
+                            .with(request -> {
+                                request.addUserRole("ORGANIZER");
+                                return request;
+                            })
+                            .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                            .content(json.formatted(start, end)))
+                    .andExpect(status().is(invalidDates ? 422 : 404))
+                    .andExpect(jsonPath("$.code").isNotEmpty())
+                    .andExpect(jsonPath("$.message").isNotEmpty())
+                    .andExpect(jsonPath("$.timestamp").isNotEmpty())
+                    .andExpect(jsonPath("$.path").value("/api/v1/events"));
+        }
     }
 }

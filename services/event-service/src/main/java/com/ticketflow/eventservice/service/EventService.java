@@ -1,10 +1,10 @@
 package com.ticketflow.eventservice.service;
-import com.ticketflow.eventservice.messaging.EventOutboxWriter;
 
 import com.ticketflow.eventservice.dto.CreateEventRequest;
 import com.ticketflow.eventservice.dto.EventResponse;
 import com.ticketflow.eventservice.dto.EventSummaryResponse;
 import com.ticketflow.eventservice.dto.PageEventSummary;
+import com.ticketflow.eventservice.messaging.EventOutboxWriter;
 import com.ticketflow.eventservice.persistence.Category;
 import com.ticketflow.eventservice.persistence.Event;
 import com.ticketflow.eventservice.persistence.EventCatalogSpecification;
@@ -12,15 +12,14 @@ import com.ticketflow.eventservice.persistence.EventRepository;
 import com.ticketflow.eventservice.persistence.TicketTier;
 import com.ticketflow.eventservice.persistence.Venue;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import jakarta.persistence.Tuple;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import jakarta.persistence.LockModeType;
-import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
-import java.util.function.Consumer;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -31,6 +30,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @Service
 public class EventService {
@@ -39,7 +39,11 @@ public class EventService {
     private final EntityManager entityManager;
     private final EventOutboxWriter outbox;
 
-    public EventService(EventRepository eventRepository, EntityManager entityManager, EventOutboxWriter outbox) {
+    public EventService(
+            EventRepository eventRepository,
+            EntityManager entityManager,
+            EventOutboxWriter outbox
+    ) {
         this.eventRepository = eventRepository;
         this.entityManager = entityManager;
         this.outbox = outbox;
@@ -69,11 +73,17 @@ public class EventService {
         }
 
         if (startDate == null || !startDate.isAfter(Instant.now())) {
-            throw new IllegalArgumentException("La date de début doit être dans le futur.");
+            throw new ResponseStatusException(
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    "La date de début doit être dans le futur."
+            );
         }
 
         if (endDate == null || !endDate.isAfter(startDate)) {
-            throw new IllegalArgumentException("La date de fin doit être après le début.");
+            throw new ResponseStatusException(
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    "La date de fin doit être après le début."
+            );
         }
 
         if (categoryId == null || venueId == null) {
@@ -82,12 +92,12 @@ public class EventService {
 
         Category category = entityManager.find(Category.class, categoryId);
         if (category == null) {
-            throw new IllegalArgumentException("Catégorie introuvable.");
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Catégorie introuvable.");
         }
 
         Venue venue = entityManager.find(Venue.class, venueId);
         if (venue == null) {
-            throw new IllegalArgumentException("Lieu introuvable.");
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Lieu introuvable.");
         }
 
         Event event = new Event(
@@ -105,18 +115,22 @@ public class EventService {
 
     @Transactional
     public EventResponse createDraftResponse(CreateEventRequest request, String createdBy) {
-        Event event = saveDraft(request.title(), request.description(), request.categoryId(),
-                request.venueId(), request.startDate(), request.endDate(), request.imageUrl(), createdBy);
+        Event event = saveDraft(
+                request.title(), request.description(), request.categoryId(), request.venueId(),
+                request.startDate(), request.endDate(), request.imageUrl(), createdBy
+        );
 
         List<EventResponse.TicketTierResponse> tiers = new ArrayList<>();
         if (request.tiers() != null) {
             for (CreateEventRequest.TicketTierRequest input : request.tiers()) {
-                TicketTier tier = new TicketTier(event, input.name(), input.price(),
-                        input.currency(), input.totalCapacity());
+                TicketTier tier = new TicketTier(
+                        event, input.name(), input.price(), input.currency(), input.totalCapacity()
+                );
                 entityManager.persist(tier);
-                tiers.add(new EventResponse.TicketTierResponse(tier.getId(), tier.getName(),
-                        tier.getPrice(), tier.getCurrency(), tier.getTotalCapacity(),
-                        tier.getAvailableCapacity()));
+                tiers.add(new EventResponse.TicketTierResponse(
+                        tier.getId(), tier.getName(), tier.getPrice(), tier.getCurrency(),
+                        tier.getTotalCapacity(), tier.getAvailableCapacity()
+                ));
             }
         }
 
@@ -150,17 +164,21 @@ public class EventService {
     }
 
     @Transactional
-    public EventResponse close(UUID eventId, String username, boolean admin) {
-        return close(eventId, username, admin, null);
-    }
-    @Transactional
-    public EventResponse cancel(UUID eventId, String username, boolean admin) {
-        return changeStatus(eventId, username, admin, Event::cancel, null, null);
+    public EventResponse publish(UUID eventId, String username, boolean admin, String correlationId) {
+        return changeStatus(eventId, username, admin, event -> {
+            if ("DRAFT".equals(event.getStatus()) && findTierResponses(eventId).isEmpty()) {
+                throw new ResponseStatusException(
+                        HttpStatus.UNPROCESSABLE_CONTENT,
+                        "Ajoutez au moins un tarif avant la publication."
+                );
+            }
+            event.publish();
+        }, "EventPublished", correlationId);
     }
 
     @Transactional
-    public EventResponse publish(UUID eventId, String username, boolean admin, String correlationId) {
-        return changeStatus(eventId, username, admin, Event::publish, "EventPublished", correlationId);
+    public EventResponse close(UUID eventId, String username, boolean admin) {
+        return close(eventId, username, admin, null);
     }
 
     @Transactional
@@ -168,11 +186,18 @@ public class EventService {
         return changeStatus(eventId, username, admin, Event::close, "EventClosed", correlationId);
     }
 
+    @Transactional
+    public EventResponse cancel(UUID eventId, String username, boolean admin) {
+        return changeStatus(eventId, username, admin, Event::cancel, null, null);
+    }
+
     private EventResponse changeStatus(
             UUID eventId,
             String username,
             boolean admin,
-            Consumer<Event> transition, String eventType, String correlationId
+            Consumer<Event> transition,
+            String eventType,
+            String correlationId
     ) {
         Event event = entityManager.find(
                 Event.class, eventId, LockModeType.PESSIMISTIC_WRITE
@@ -193,14 +218,13 @@ public class EventService {
         try {
             transition.accept(event);
         } catch (IllegalStateException e) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, e.getMessage(), e
-            );
+            throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage(), e);
         }
 
         if (eventType != null) {
             outbox.append(eventId, eventType, event.getStatus(), correlationId);
         }
+
         return toResponse(event, findTierResponses(eventId));
     }
 
@@ -236,6 +260,7 @@ public class EventService {
     public PageEventSummary searchPublished(
             String q, Long categoryId, String city,
             LocalDate dateFrom, LocalDate dateTo,
+            BigDecimal minPrice, BigDecimal maxPrice,
             int page, int size, String sort
     ) {
         if (page < 0 || size < 1
@@ -243,6 +268,12 @@ public class EventService {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, "Pagination ou période invalide."
             );
+        }
+
+        if ((minPrice != null && minPrice.signum() < 0)
+                || (maxPrice != null && maxPrice.signum() < 0)
+                || (minPrice != null && maxPrice != null && minPrice.compareTo(maxPrice) > 0)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Bornes de prix invalides.");
         }
 
         ZoneId zone = ZoneId.of("Africa/Casablanca");
@@ -254,17 +285,32 @@ public class EventService {
         var specification = EventCatalogSpecification.publishedMatching(
                 q, categoryId, city, startFrom, startBefore
         );
+        if (minPrice != null || maxPrice != null) {
+            specification = specification.and(
+                    EventCatalogSpecification.minimumPriceBetween(minPrice, maxPrice)
+            );
+        }
+
         var events = eventRepository.findAll(
                 specification, PageRequest.of(page, size, catalogSort(sort))
         );
-
         var ids = events.getContent().stream().map(Event::getId).toList();
-        var minimumPrices = findMinimumPrices(ids);
+        var pricesAndStock = findPricesAndStock(ids);
 
-        var summaries = events.map(event -> new EventSummaryResponse(
-                event.getId(), event.getTitle(), event.getVenue().getCity(),
-                event.getStartDate(), minimumPrices.get(event.getId()), event.getStatus()
-        ));
+        var summaries = events.map(event -> {
+            Category category = event.getCategory();
+            CatalogStock stock = pricesAndStock.get(event.getId());
+
+            return new EventSummaryResponse(
+                    event.getId(), event.getTitle(), event.getVenue().getCity(),
+                    event.getStartDate(), stock == null ? null : stock.minimumPrice(),
+                    event.getStatus(),
+                    new EventResponse.CategoryResponse(
+                            category.getId(), category.getName(), category.getDescription()
+                    ),
+                    stock != null && stock.available() > 0 ? "AVAILABLE" : "SOLD_OUT"
+            );
+        });
 
         return new PageEventSummary(
                 summaries.getContent(), summaries.getNumber(), summaries.getSize(),
@@ -285,14 +331,15 @@ public class EventService {
         return Sort.by(direction, "startDate").and(Sort.by("id"));
     }
 
-    private Map<UUID, BigDecimal> findMinimumPrices(List<UUID> eventIds) {
-        Map<UUID, BigDecimal> prices = new HashMap<>();
+    private Map<UUID, CatalogStock> findPricesAndStock(List<UUID> eventIds) {
+        Map<UUID, CatalogStock> prices = new HashMap<>();
         if (eventIds.isEmpty()) {
             return prices;
         }
 
         var rows = entityManager.createQuery("""
-                select tier.event.id as eventId, min(tier.price) as minimumPrice
+                select tier.event.id as eventId, min(tier.price) as minimumPrice,
+                       sum(tier.availableCapacity) as available
                 from TicketTier tier
                 where tier.event.id in :eventIds
                 group by tier.event.id
@@ -303,10 +350,16 @@ public class EventService {
         for (Tuple row : rows) {
             prices.put(
                     row.get("eventId", UUID.class),
-                    row.get("minimumPrice", BigDecimal.class)
+                    new CatalogStock(
+                            row.get("minimumPrice", BigDecimal.class),
+                            row.get("available", Long.class)
+                    )
             );
         }
 
         return prices;
+    }
+
+    private record CatalogStock(BigDecimal minimumPrice, long available) {
     }
 }
