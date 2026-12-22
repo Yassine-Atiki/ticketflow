@@ -96,8 +96,8 @@ Java 21, Spring Boot 4, Spring Data JPA, Spring Cloud Config, Eureka, springdoc-
 
 Les tests (`.\mvnw.cmd -pl services/customer-service -am verify`) utilisent H2 et ne nécessitent ni Config Server ni Eureka.
 
-## Contrat avec Booking (à convenir)
-`GET /api/customers/{id}` est documenté avec un identifiant numérique (`Long`). Le design de Booking prévoit un endpoint d'éligibilité avec un UUID. Le contrat n'est pas encore aligné : à décider en réunion entre les deux services (type de l'identifiant, endpoint d'éligibilité côté Customer, statut éventuel). Rien n'est implémenté côté Customer pour l'instant.
+## Contrat avec Booking
+`GET /api/v1/internal/customers/{customerId}/eligibility` (`customerId` = `sub` Keycloak) répond `{"customerId": "...", "eligible": true}`, ou 404 si aucun profil n'est lié à ce `sub` (appeler d'abord `/api/customers/me`). Accès réservé au rôle realm `customer:eligibility:read` avec l'audience `customer-service`. Le rôle et le client `booking-service-m2m` sont à valider puis à ajouter au realm commun.
 
 ## Sécurité (Keycloak)
 
