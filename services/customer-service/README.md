@@ -14,7 +14,8 @@ data (name, email, phone). Authentication is delegated to Keycloak; all business
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/customers` | Create a customer (ADMIN only, 201 + Location) |
-| GET | `/api/customers/me` | Own profile, created or linked on first call (CUSTOMER) |
+| GET | `/api/customers/me` | Read own profile, 404 if not initialized (CUSTOMER) |
+| PUT | `/api/customers/me` | Create or link own profile, idempotent (CUSTOMER, verified email) |
 | GET | `/api/customers/{id}` | Get one customer (owner or ADMIN) |
 | GET | `/api/customers` | List customers (ADMIN only) |
 | PUT | `/api/customers/{id}` | Update a customer (owner or ADMIN) |
@@ -108,6 +109,7 @@ Tous les endpoints métier `/api/customers` et `/api/customers/{id}/preferences`
 | `POST /api/customers` | `ADMIN` uniquement |
 | `GET /api/customers` | `ADMIN` uniquement |
 | `GET /api/customers/me` | Rôle `CUSTOMER` |
+| `PUT /api/customers/me` | Rôle `CUSTOMER` et email vérifié |
 | `GET /api/customers/{id}` | Propriétaire du client ou `ADMIN` |
 | `PUT /api/customers/{id}` | Propriétaire du client ou `ADMIN` |
 | `DELETE /api/customers/{id}` | `ADMIN` uniquement |
@@ -136,7 +138,7 @@ Ne jamais committer les valeurs réelles des secrets.
 
 ### Lier un compte Keycloak à un client
 
-Au premier `GET /api/customers/me`, le profil est créé à partir du jeton. Si un client a déjà le même email, il est rattaché seulement si `email_verified` vaut `true` et s'il n'est pas déjà lié (sinon 409). En local, `email_verified` se coche dans la console Keycloak, sur la fiche de l'utilisateur. Le lien SQL manuel reste possible.
+`PUT /api/customers/me` crée le profil à partir du jeton, ou rattache le client de même email s'il n'est pas déjà lié. L'email doit être vérifié (sinon 403). `GET /api/customers/me` lit seulement. Un client supprimé par un administrateur n'est pas recréé (409) ; s'il le recrée lui-même, le rattachement redevient possible. En local, `email_verified` se coche dans la console Keycloak. Le lien SQL manuel reste possible.
 
 Le lien est stocké dans `customer_identities` (`subject` = claim `sub`, unique ; `customer_id` unique, `ON DELETE CASCADE`). Hibernate crée la table (`ddl-auto: update`). Les `sub` sont propres à chaque instance Keycloak : chaque membre crée ses comptes (`docs/keycloak-setup.md`, section 9), puis les lie par SQL avec l'ID affiché dans la console d'administration :
 

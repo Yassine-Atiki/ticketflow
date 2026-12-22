@@ -6,6 +6,7 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -63,44 +64,76 @@ class CurrentCustomerTest {
     }
 
     @Test
-    void firstCallCreatesTheProfileOnlyOnce() throws Exception {
+    void putCreatesTheProfileOnlyOnceAndGetReadsIt() throws Exception {
         for (int i = 0; i < 2; i++) {
-            mvc.perform(get("/api/customers/me").with(token(subject, email.toUpperCase(), false)))
+            mvc.perform(put("/api/customers/me").with(token(subject, email.toUpperCase(), true)))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.email").value(email))
-                    .andExpect(jsonPath("$.firstName").value("Sara"));
+                    .andExpect(jsonPath("$.email").value(email));
         }
-        assertThat(customersWithEmail()).isEqualTo(1);
-        assertThat(identities.findCustomerBySubject(subject)).isPresent();
-    }
-
-    @Test
-    void verifiedEmailLinksTheExistingProfile() throws Exception {
-        Customer sara = existingCustomer();
         mvc.perform(get("/api/customers/me").with(token(subject, email, true)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(sara.getId()))
-                .andExpect(jsonPath("$.lastName").value("Existing"));
+                .andExpect(jsonPath("$.firstName").value("Sara"));
+        assertThat(customersWithEmail()).isEqualTo(1);
     }
 
     @Test
-    void unverifiedEmailDoesNotTakeAnExistingProfile() throws Exception {
+    void getNeverCreatesAProfile() throws Exception {
+        mvc.perform(get("/api/customers/me").with(token(subject, email, true)))
+                .andExpect(status().isNotFound());
+        assertThat(customersWithEmail()).isZero();
+    }
+
+    @Test
+    void putLinksTheExistingProfile() throws Exception {
+        Customer sara = existingCustomer();
+        mvc.perform(put("/api/customers/me").with(token(subject, email, true)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(sara.getId()));
+    }
+
+    @Test
+    void unverifiedEmailNeitherCreatesNorLinks() throws Exception {
+        mvc.perform(put("/api/customers/me").with(token(subject, email, false)))
+                .andExpect(status().isForbidden());
+        assertThat(customersWithEmail()).isZero();
         existingCustomer();
-        mvc.perform(get("/api/customers/me").with(token(subject, email, false)))
-                .andExpect(status().isConflict());
+        mvc.perform(put("/api/customers/me").with(token(subject, email, false)))
+                .andExpect(status().isForbidden());
         assertThat(identities.findCustomerBySubject(subject)).isEmpty();
     }
 
     @Test
     void profileLinkedToAnotherSubjectIsNotShared() throws Exception {
         identities.save(new CustomerIdentity(UUID.randomUUID().toString(), existingCustomer()));
-        mvc.perform(get("/api/customers/me").with(token(subject, email, true)))
+        mvc.perform(put("/api/customers/me").with(token(subject, email, true)))
                 .andExpect(status().isConflict());
     }
 
     @Test
+    void deletedCustomerIsNotRecreated() throws Exception {
+        mvc.perform(put("/api/customers/me").with(token(subject, email, true))).andExpect(status().isOk());
+        customers.delete(identities.findCustomerBySubject(subject).orElseThrow().getId());
+
+        // same account, even with another email, and another account with the same email
+        mvc.perform(put("/api/customers/me").with(token(subject, "new-" + email, true)))
+                .andExpect(status().isConflict());
+        mvc.perform(put("/api/customers/me").with(token(UUID.randomUUID().toString(), email, true)))
+                .andExpect(status().isConflict());
+        assertThat(customersWithEmail()).isZero();
+    }
+
+    @Test
+    void customerRecreatedByAnAdminCanBeLinkedAgain() throws Exception {
+        customers.delete(existingCustomer().getId());
+        Customer again = existingCustomer();
+        mvc.perform(put("/api/customers/me").with(token(subject, email, true)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(again.getId()));
+    }
+
+    @Test
     void tokenWithoutEmailIs422() throws Exception {
-        mvc.perform(get("/api/customers/me").with(jwt().jwt(j -> j.subject(subject))
+        mvc.perform(put("/api/customers/me").with(jwt().jwt(j -> j.subject(subject))
                         .authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"))))
                 .andExpect(status().is(422));
     }
@@ -109,6 +142,7 @@ class CurrentCustomerTest {
     void meRequiresTheCustomerRole() throws Exception {
         mvc.perform(get("/api/customers/me")).andExpect(status().isUnauthorized());
         mvc.perform(head("/api/customers/me")).andExpect(status().isUnauthorized());
+        mvc.perform(put("/api/customers/me")).andExpect(status().isUnauthorized());
         for (String role : new String[] {"ROLE_ADMIN", "ROLE_ORGANIZER"}) {
             mvc.perform(get("/api/customers/me").with(jwt().jwt(j -> j.subject(subject).claim("email", email))
                             .authorities(new SimpleGrantedAuthority(role))))

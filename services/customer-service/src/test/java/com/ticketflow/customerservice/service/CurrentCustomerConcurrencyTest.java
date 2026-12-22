@@ -44,7 +44,7 @@ class CurrentCustomerConcurrencyTest {
             for (int i = 0; i < 2; i++) {
                 calls.add(pool.submit(() -> {
                     start.await();
-                    return current.getOrCreate(jwt);
+                    return current.initialize(jwt);
                 }));
             }
             start.countDown();
