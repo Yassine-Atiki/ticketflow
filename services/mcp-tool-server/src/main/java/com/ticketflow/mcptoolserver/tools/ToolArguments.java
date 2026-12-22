@@ -117,6 +117,18 @@ public final class ToolArguments {
         return boundedInt(name, minimum, maximum);
     }
 
+    public Long optionalLong(String name, long minimum, long maximum) {
+        if (!arguments.containsKey(name) || arguments.get(name) == null) {
+            return null;
+        }
+        long value = requiredLong(name);
+        if (value < minimum || value > maximum) {
+            throw new ToolFailureException(ToolFailure.invalid(
+                    name + " must be between " + minimum + " and " + maximum + "."));
+        }
+        return value;
+    }
+
     public String requiredIdempotencyKey() {
         String value = readText("idempotencyKey", true, BOOKING_IDEMPOTENCY_LIMIT);
         if (!IDEMPOTENCY_KEY.matcher(value).matches()) {
@@ -257,6 +269,26 @@ public final class ToolArguments {
                     name + " must be between " + minimum + " and " + maximum + "."));
         }
         return value;
+    }
+
+    private long requiredLong(String name) {
+        Object value = arguments.get(name);
+        if (value == null) {
+            throw new ToolFailureException(ToolFailure.invalid(name + " is required."));
+        }
+        if (value instanceof Integer integer) {
+            return integer.longValue();
+        }
+        if (value instanceof Long number) {
+            return number;
+        }
+        if (value instanceof Double number) {
+            if (!Double.isFinite(number) || number % 1 != 0 || number > Long.MAX_VALUE || number < Long.MIN_VALUE) {
+                throw new ToolFailureException(ToolFailure.invalid(name + " must be an integer."));
+            }
+            return number.longValue();
+        }
+        throw new ToolFailureException(ToolFailure.invalid(name + " must be an integer."));
     }
 
     private int requiredInt(String name) {

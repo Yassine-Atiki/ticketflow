@@ -145,6 +145,18 @@ class ToolArgumentsTest {
     }
 
     @Test
+    void categoryIdAcceptsAPositiveLongAboveIntegerMaxValue() {
+        long categoryId = 2147483648L;
+        ToolArguments accepted = new ToolArguments(Map.of("categoryId", categoryId));
+        ToolArguments rejected = new ToolArguments(Map.of("categoryId", 0));
+
+        assertThat(accepted.optionalLong("categoryId", 1L, Long.MAX_VALUE)).isEqualTo(categoryId);
+        assertThatThrownBy(() -> rejected.optionalLong("categoryId", 1L, Long.MAX_VALUE))
+                .isInstanceOf(ToolFailureException.class)
+                .hasMessageContaining("between 1 and");
+    }
+
+    @Test
     void bookingStatusFilterRejectsUnknownValues() {
         ToolArguments valid = new ToolArguments(Map.of("status", "CONFIRMED"));
         ToolArguments invalid = new ToolArguments(Map.of("status", "ISSUED"));

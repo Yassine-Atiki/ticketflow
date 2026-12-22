@@ -19,7 +19,7 @@ public class EventIntegrationService {
     public Object search(ToolArguments arguments, CallerContext caller) {
         Map<String, Object> filters = new LinkedHashMap<>();
         putIfPresent(filters, "q", arguments.optionalText("q"));
-        Integer categoryId = arguments.optionalInt("categoryId", 1, Integer.MAX_VALUE);
+        Long categoryId = arguments.optionalLong("categoryId", 1L, Long.MAX_VALUE);
         if (categoryId != null) {
             filters.put("categoryId", categoryId);
         }
@@ -39,7 +39,7 @@ public class EventIntegrationService {
     }
 
     public Object details(ToolArguments arguments, CallerContext caller) {
-        return events.details(arguments.requiredId("eventId"), caller);
+        return events.details(arguments.requiredUuid("eventId"), caller);
     }
 
     private static void putIfPresent(Map<String, Object> target, String name, String value) {

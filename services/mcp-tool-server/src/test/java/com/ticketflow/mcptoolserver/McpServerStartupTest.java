@@ -223,4 +223,22 @@ class McpServerStartupTest {
         Map<String, Object> eventId = (Map<String, Object>) properties.get("eventId");
         assertThat(eventId).containsEntry("pattern", com.ticketflow.mcptoolserver.tools.ToolDefinitions.UUID_PATTERN);
     }
+
+    @Test
+    void eventDetailsRequireAUuidAndCategoryIdAcceptsInt64() {
+        var details = McpTestClient.toolNamed(tools, "get_event_details").definition().inputSchema();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> detailProperties = (Map<String, Object>) details.get("properties");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> eventId = (Map<String, Object>) detailProperties.get("eventId");
+        assertThat(eventId).containsEntry("pattern", com.ticketflow.mcptoolserver.tools.ToolDefinitions.UUID_PATTERN);
+
+        var search = McpTestClient.toolNamed(tools, "search_events").definition().inputSchema();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> searchProperties = (Map<String, Object>) search.get("properties");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> categoryId = (Map<String, Object>) searchProperties.get("categoryId");
+        assertThat(categoryId).containsEntry("type", "integer").containsEntry("format", "int64");
+        assertThat(categoryId).containsEntry("minimum", 1L).containsEntry("maximum", Long.MAX_VALUE);
+    }
 }

@@ -44,6 +44,15 @@ public final class ToolSchemas {
                 "maximum", maximum);
     }
 
+    public static Map<String, Object> longProperty(String description, long minimum, long maximum) {
+        return Map.of(
+                "type", "integer",
+                "format", "int64",
+                "description", description,
+                "minimum", minimum,
+                "maximum", maximum);
+    }
+
     public static Map<String, Object> booleanProperty(String description) {
         return Map.of("type", "boolean", "description", description);
     }

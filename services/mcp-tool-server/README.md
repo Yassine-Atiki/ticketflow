@@ -112,7 +112,7 @@ Consequential tools (`create_booking`, `cancel_booking`, `initiate_payment`, `up
 
 Mutating calls are not retried. `create_booking` and `initiate_payment` require `idempotencyKey` and send it as `Idempotency-Key`. Booking accepts at most 100 characters. Payment accepts at most 255.
 
-Booking `eventId`, `ticketTierId` and `bookingId`, and payment `bookingId` and `paymentId`, must be UUIDs. `customerId` on the profile tool must be the positive numeric id Customer Service already uses. A booking line quantity is 1..10, which is the cap in the booking contract. Event details keep the identifier accepted by `GET /api/v1/events/{id}`.
+Booking `eventId`, `ticketTierId` and `bookingId`, payment `bookingId` and `paymentId`, and `get_event_details` `eventId` must be UUIDs. `search_events` `categoryId` is a positive 64-bit integer, so a value such as `2147483648` is accepted. `customerId` on the profile tool must be the positive numeric id Customer Service already uses. A booking line quantity is 1..10, which is the cap in the booking contract.
 
 | Tool | Required arguments | Optional arguments | Downstream |
 |---|---|---|---|
@@ -239,7 +239,7 @@ The assistant should:
 |---|---|
 | Verified caller identity | Re-enable `get_customer_profile` only after the token subject is checked against `customerId` |
 | Customer #7 merges | Set preferences ops `contract-confirmed: true`; run against real Customer Service |
-| Event controllers land | Enable `search_events` / `get_event_details`; tighten `eventId` to integer if Event keeps int64 |
+| Event controllers land | Enable `search_events` / `get_event_details`. `eventId` is already a UUID and `categoryId` already accepts a positive int64 |
 | Booking controllers land | Enable create/status/cancel/`list_my_bookings` |
 | Ticket controllers land | Enable `get_my_tickets` / `get_my_ticket` |
 | Payment controllers land | Enable initiate/status/`get_payments_by_booking` |

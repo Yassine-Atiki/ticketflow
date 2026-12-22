@@ -18,7 +18,7 @@ Il n'existe pas de Notification Service. Les outils de notification ont été re
 | Booking | `POST /api/v1/bookings`, `GET /api/v1/me/bookings`, `GET /api/v1/bookings/{id}`, `POST /api/v1/bookings/{id}/cancel` | Le propriétaire est le sujet du jeton Bearer. `eventId`, `ticketTierId` et `bookingId` sont des UUID. `Idempotency-Key` de création : 100 caractères |
 | Ticket | `GET /api/v1/me/tickets`, `GET /api/v1/me/tickets/{ticketId}` | Même règle d'identité. `controlCode` est rédigé avant le retour à l'assistant. Pas d'endpoint de disponibilité publié |
 | Payment | `POST /api/payments`, `GET /api/payments/{id}`, `GET /api/payments/booking/{bookingId}` | Corps `bookingId` UUID et `provider` optionnel. `Idempotency-Key` obligatoire, 255 caractères |
-| Event | `GET /api/v1/events`, `GET /api/v1/events/{id}` | Paramètres `q`, `categoryId`, `city`, `dateFrom`, `dateTo`, `page`, `size`, `sort`. L'identifiant d'événement du contrat Event est un entier |
+| Event | `GET /api/v1/events`, `GET /api/v1/events/{id}` | Paramètres `q`, `categoryId`, `city`, `dateFrom`, `dateTo`, `page`, `size`, `sort`. `eventId` est un UUID. `categoryId` est un entier positif sur 64 bits |
 
 `create_booking`, `cancel_booking`, `initiate_payment` et `update_customer_preferences` ne partent pas tant que `userConfirmed` n'est pas `true`.
 
@@ -36,7 +36,7 @@ Booking et Ticket exigent un en-tête `Authorization: Bearer ...` avant l'appel.
 |---|---|
 | Verified caller identity | Re-enable `get_customer_profile` only after the token subject is checked against `customerId` |
 | Customer #7 merges | Set preferences ops `contract-confirmed: true`; run against real Customer Service |
-| Event controllers land | Enable `search_events` / `get_event_details`; tighten `eventId` to integer if Event keeps int64 |
+| Event controllers land | Enable `search_events` / `get_event_details`. `eventId` is already a UUID and `categoryId` already accepts a positive int64 |
 | Booking controllers land | Enable create/status/cancel/`list_my_bookings`; drop optional cancel `Idempotency-Key` if still unspecified |
 | Ticket controllers land | Enable `get_my_tickets` / `get_my_ticket` |
 | Payment controllers land | Enable initiate/status/`get_payments_by_booking` |

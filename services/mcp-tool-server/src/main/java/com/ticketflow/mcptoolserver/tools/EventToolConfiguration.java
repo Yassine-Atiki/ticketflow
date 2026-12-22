@@ -1,8 +1,9 @@
 package com.ticketflow.mcptoolserver.tools;
 
 import static com.ticketflow.mcptoolserver.tools.ToolDefinitions.DATE_PATTERN;
-import static com.ticketflow.mcptoolserver.tools.ToolDefinitions.ID_PATTERN;
+import static com.ticketflow.mcptoolserver.tools.ToolDefinitions.UUID_PATTERN;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.integerProperty;
+import static com.ticketflow.mcptoolserver.tools.ToolSchemas.longProperty;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.objectSchema;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.properties;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.stringProperty;
@@ -28,7 +29,9 @@ public class EventToolConfiguration {
                         + DISABLED,
                 objectSchema(properties(
                         "q", stringProperty("Keyword matched by Event Service query parameter q."),
-                        "categoryId", integerProperty("Category id.", 1, Integer.MAX_VALUE),
+                        "categoryId", longProperty(
+                                "Category id. Event Service declares this field as a positive int64.",
+                                1, Long.MAX_VALUE),
                         "city", stringProperty("City filter."),
                         "dateFrom", stringProperty("Inclusive start date in YYYY-MM-DD form.", DATE_PATTERN),
                         "dateTo", stringProperty("Inclusive end date in YYYY-MM-DD form.", DATE_PATTERN),
@@ -46,7 +49,7 @@ public class EventToolConfiguration {
                 "Retrieve one event from GET /api/v1/events/{id}."
                         + DISABLED,
                 objectSchema(properties(
-                        "eventId", stringProperty("Event identifier.", ID_PATTERN)),
+                        "eventId", stringProperty("Event identifier. Event Service requires a UUID.", UUID_PATTERN)),
                         List.of("eventId")),
                 true, false, true), 20);
     }
