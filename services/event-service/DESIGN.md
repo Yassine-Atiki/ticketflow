@@ -37,7 +37,12 @@ Toute autre transition est refusée (409).
 - `POST /api/v1/internal/events/{id}/capacity/reservations` : réserve toutes les lignes
 - `DELETE /api/v1/internal/events/{id}/capacity/reservations/{bookingId}` : libère toutes les lignes
 
-**Kafka publié** : EventPublished, EventClosed, EventCancelled, EventUpdated.
+**Kafka publié** : `EventPublished` et `EventClosed`, via l’outbox transactionnelle.
+
+L’annulation passe l’événement à `CANCELLED` et bloque les nouvelles retenues de places.
+Cette opération ne déclenche actuellement aucun traitement des réservations, paiements
+ou billets existants. Le contrat `EventCancelled` et les traitements associés restent
+à définir avec Meriem et Yahya. `EventUpdated` reste également prévu.
 **Kafka consommé** : aucun pour l'instant (à rediscuter selon le choix de gestion de capacité).
 
 ## Choix techniques et points à discuter
