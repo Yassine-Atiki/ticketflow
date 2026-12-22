@@ -65,7 +65,7 @@ public class BookingController {
         HttpStatus status = switch (error.code()) {
             case "VALIDATION_ERROR" -> HttpStatus.BAD_REQUEST;
             case "EVENT_NOT_FOUND" -> HttpStatus.NOT_FOUND;
-            case "INSUFFICIENT_CAPACITY", "IDEMPOTENCY_CONFLICT" -> HttpStatus.CONFLICT;
+            case "INSUFFICIENT_CAPACITY", "IDEMPOTENCY_CONFLICT", "RESERVATION_ALREADY_RELEASED" -> HttpStatus.CONFLICT;
             case "EVENT_NOT_BOOKABLE", "QUANTITY_LIMIT_EXCEEDED" -> HttpStatus.UNPROCESSABLE_CONTENT;
             case "DEPENDENCY_UNAVAILABLE" -> HttpStatus.SERVICE_UNAVAILABLE;
             default -> HttpStatus.INTERNAL_SERVER_ERROR;

@@ -152,8 +152,10 @@ Tous les appels ont des **timeouts explicites**, un **circuit breaker** et des *
 | Appel | Usage |
 |---|---|
 | `GET /api/v1/events/{id}` | Statut de l'événement, catégories de billets, prix, limites |
-| `POST /api/v1/internal/events/{id}/capacity/reservations` | Réserver la capacité (atomique) : corps `{bookingId, lines[{ticketTierId, quantity}]}` ; 201 ou 409 si insuffisant |
-| `DELETE /api/v1/internal/events/{id}/capacity/reservations/{bookingId}` | Libérer la capacité (expiration, annulation) |
+| `POST /api/v1/internal/events/{id}/capacity/reservations` | Réserver la capacité (atomique) : corps `{bookingId, lines[{ticketTierId, quantity}]}` ; 201, ou 409 `INSUFFICIENT_CAPACITY` / `IDEMPOTENCY_CONFLICT` / `RESERVATION_ALREADY_RELEASED` |
+| `DELETE /api/v1/internal/events/{id}/capacity/reservations/{bookingId}` | Libérer la capacité (expiration, annulation) ; 204 sans corps ou 200 avec une confirmation `RELEASED` cohérente |
+
+> **Sémantique de libération convenue avec Event :** une libération arrivée avant la retenue est enregistrée durablement pour le couple `eventId / bookingId` et confirmée par un HTTP 204 sans corps. Une retenue ultérieure avec les mêmes identifiants est refusée par un HTTP 409 `RESERVATION_ALREADY_RELEASED`, que Booking traite comme un refus définitif : la tentative est clôturée (`release_event_id`, `released_at`), aucune nouvelle retenue n'est tentée avec ce `bookingId`, et aucun appel de libération n'est rejoué. Les libérations répétées ne restituent les places qu'une seule fois côté Event. Seuls un HTTP 204 ou un HTTP 200 porteur d'une confirmation `RELEASED` confirment une libération ; tout autre statut (404, 409, 5xx, timeout) la laisse en attente et rejouée par le planificateur de résilience.
 
 **Customer Service** *(contrat proposé, à valider avec le responsable du service)*
 
@@ -225,6 +227,12 @@ Clé de partition Kafka : `aggregateId` (ordre garanti par réservation).
 ```
 Si l'étape 5 réussit mais que la transaction (étape 6) échoue, la capacité est libérée par compensation.
 
+> **Clôture des tentatives refusées :** seul le refus HTTP 409 `RESERVATION_ALREADY_RELEASED` sur une retenue prouve, par enregistrement durable côté Event, qu'aucune retenue ne peut exister ni réapparaître pour ce `bookingId`. Booking clôture alors la ligne `booking_attempt` dans une transaction distincte de celle, annulée, qui porte l'erreur métier : `release_event_id` et `released_at` sont renseignés. Cette clôture interdit toute nouvelle retenue avec le même `bookingId` et retire la tentative des recoveries du planificateur.
+>
+> Les autres refus définitifs d'Event (`INSUFFICIENT_CAPACITY`, `EVENT_NOT_BOOKABLE`, `EVENT_NOT_FOUND`) ne clôturent rien : une demande antérieure ayant subi un timeout peut encore être en cours côté Event, et une clôture hâtive supprimerait la libération compensatoire. La tentative reste donc éligible à la récupération des tentatives abandonnées, et la libération compensatoire est rejouée jusqu'à la confirmation durable d'Event par HTTP 204 (une retenue tardive étant de toute façon refusée par `RESERVATION_ALREADY_RELEASED`). Il en va de même pour `DEPENDENCY_UNAVAILABLE` (timeout, indisponibilité).
+>
+> **Concurrence rollback / clôture :** la création et la clôture se sérialisent sur le verrou `FOR UPDATE` de la ligne `booking_attempt`. La clôture reverrouille la tentative puis revérifie l'absence de réservation (`markDefinitivelyClosed` porte en plus une clause SQL `NOT EXISTS` sur `booking`). Une réservation créée par une demande concurrente entre le rollback de la création et la clôture n'est donc jamais clôturée à tort ; réciproquement, une tentative clôturée ne peut plus servir à une nouvelle retenue.
+
 > **Fiabilité de la publication Kafka :** les étapes 6a et 6b sont dans la même transaction PostgreSQL (pattern Outbox). Le relayeur lit la table outbox et publie sur Kafka ; en cas de panne entre la persistance et la publication, le relayeur reprend sans perte. Les consommateurs sont idempotents (déduplication par `event_id` dans `processed_event`). Cette mécanique s'applique à tous les événements publiés (`BookingConfirmed`, `BookingExpired`, `BookingCancelled`). L'implémentation du relayeur est prévue dans une PR dédiée.
 
 ### Confirmation
@@ -264,6 +272,7 @@ Format `ErrorResponse` : `code`, `message`, `timestamp`, `path`, `details[]` (er
 | `BOOKING_NOT_FOUND` / `EVENT_NOT_FOUND` | 404 | Ressource inconnue |
 | `INSUFFICIENT_CAPACITY` | 409 | Stock insuffisant |
 | `IDEMPOTENCY_CONFLICT` | 409 | Même clé, corps différent |
+| `RESERVATION_ALREADY_RELEASED` | 409 | Tentative déjà libérée durablement côté Event |
 | `INVALID_STATE_TRANSITION` | 409 | Transition interdite |
 | `EVENT_NOT_BOOKABLE` / `QUANTITY_LIMIT_EXCEEDED` | 422 | Règle de vente non respectée |
 | `DEPENDENCY_UNAVAILABLE` | 503 | Event/Customer Service indisponible |

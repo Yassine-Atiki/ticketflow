@@ -72,6 +72,7 @@ public class BookingAttemptRepository {
             UPDATE booking_attempt
             SET release_event_id = ?
             WHERE booking_id = ? AND release_event_id IS NULL
+              AND NOT EXISTS (SELECT 1 FROM booking b WHERE b.id = booking_attempt.booking_id)
             """, eventId, bookingId);
     }
 
@@ -135,5 +136,28 @@ public class BookingAttemptRepository {
               AND created_at < CURRENT_TIMESTAMP - INTERVAL '1 minute'
               AND NOT EXISTS (SELECT 1 FROM booking b WHERE b.id = a.booking_id)
             """, bookingId);
+    }
+
+    /**
+     * Clôture définitive d’une tentative dont Event a enregistré durablement
+     * la libération (HTTP 409 RESERVATION_ALREADY_RELEASED sur une retenue).
+     * Les colonnes release_event_id et released_at sont réutilisées : la
+     * tentative n’apparaît plus ni dans les libérations en attente, ni dans
+     * les tentatives abandonnées à récupérer, et toute nouvelle retenue avec
+     * ce bookingId est refusée.
+     *
+     * La clause NOT EXISTS rejoue au niveau SQL le verrou applicatif : une
+     * tentative dont la réservation existe déjà (création concurrente terminée
+     * entre le rollback de la création et la clôture) n’est jamais clôturée,
+     * ce qui éviterait de libérer une retenue vivante.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void markDefinitivelyClosed(UUID bookingId, UUID eventId) {
+        jdbc.update("""
+            UPDATE booking_attempt
+            SET release_event_id = ?, released_at = CURRENT_TIMESTAMP
+            WHERE booking_id = ? AND released_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM booking b WHERE b.id = booking_attempt.booking_id)
+            """, eventId, bookingId);
     }
 }

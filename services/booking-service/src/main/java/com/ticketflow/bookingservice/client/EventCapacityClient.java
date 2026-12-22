@@ -1,6 +1,7 @@
 package com.ticketflow.bookingservice.client;
 
 import org.springframework.cloud.openfeign.FeignClient;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -22,8 +23,13 @@ public interface EventCapacityClient {
             @RequestBody CapacityRequest request
     );
 
+    /**
+     * ResponseEntity distingue une libération confirmée sans corps
+     * (HTTP 204 No Content) d'une confirmation porteuse d'un corps
+     * HTTP 200 RELEASED.
+     */
     @DeleteMapping("/api/v1/internal/events/{id}/capacity/reservations/{bookingId}")
-    CapacityResponse release(
+    ResponseEntity<CapacityResponse> release(
             @PathVariable("id") UUID eventId,
             @PathVariable("bookingId") UUID bookingId
     );

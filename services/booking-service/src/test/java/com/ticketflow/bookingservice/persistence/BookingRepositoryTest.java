@@ -2,6 +2,9 @@ package com.ticketflow.bookingservice.persistence;
 
 import com.ticketflow.bookingservice.client.EventCapacityClient;
 import com.ticketflow.bookingservice.client.EventCatalogClient;
+import feign.FeignException;
+import feign.Request;
+import org.springframework.http.ResponseEntity;
 import com.ticketflow.bookingservice.dto.CreateBookingRequest;
 import com.ticketflow.bookingservice.service.BookingCapacity;
 import com.ticketflow.bookingservice.service.BookingCreationRules;
@@ -39,6 +42,7 @@ import com.ticketflow.bookingservice.service.BookingConfirmedPublisher;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 import org.apache.kafka.clients.producer.ProducerConfig;
@@ -266,7 +270,7 @@ class BookingRepositoryTest {
             }
 
             @Override
-            public CapacityResponse release(UUID requestedEventId, UUID bookingId) {
+            public ResponseEntity<CapacityResponse> release(UUID requestedEventId, UUID bookingId) {
                 throw new AssertionError("Une création réussie ne doit pas libérer les places.");
             }
         };
@@ -374,7 +378,7 @@ class BookingRepositoryTest {
             }
 
             @Override
-            public CapacityResponse release(UUID requestedEventId, UUID bookingId) {
+            public ResponseEntity<CapacityResponse> release(UUID requestedEventId, UUID bookingId) {
                 throw new AssertionError("La retenue doit rester disponible pour le rejeu.");
             }
         };
@@ -432,7 +436,7 @@ class BookingRepositoryTest {
             }
 
             @Override
-            public CapacityResponse release(UUID requestedEventId, UUID bookingId) {
+            public ResponseEntity<CapacityResponse> release(UUID requestedEventId, UUID bookingId) {
                 assertEquals(eventId, requestedEventId);
                 assertEquals(heldBookingId.get(), bookingId);
 
@@ -441,10 +445,10 @@ class BookingRepositoryTest {
                     return null;
                 }
 
-                return new CapacityResponse(
+                return ResponseEntity.ok(new CapacityResponse(
                         bookingId, requestedEventId, "RELEASED",
                         List.of(new ReservedLine(tierId, 1, 9))
-                );
+                ));
             }
         };
 
@@ -493,6 +497,348 @@ class BookingRepositoryTest {
     }
 
     @Test
+    void clotureDefinitivementUneTentativeDejaLibereeCoteEvent() {
+        var customerId = UUID.randomUUID();
+        var eventId = UUID.randomUUID();
+        var tierId = UUID.randomUUID();
+        var key = "test-refus-definitif-" + UUID.randomUUID();
+        var unitPrice = new BigDecimal("150.00");
+        var heldBookingId = new AtomicReference<UUID>();
+        var reservationCalls = new AtomicInteger();
+        var releaseCallsForAttempt = new AtomicInteger();
+
+        var request = new CreateBookingRequest(
+                eventId, List.of(new CreateBookingRequest.Line(tierId, 2))
+        );
+
+        EventCapacityClient eventCapacity = new EventCapacityClient() {
+            @Override
+            public CapacityResponse reserve(UUID requestedEventId, CapacityRequest hold) {
+                assertEquals(eventId, requestedEventId);
+                reservationCalls.incrementAndGet();
+                heldBookingId.set(hold.bookingId());
+
+                throw new FeignException.Conflict(
+                        "Event a refuse la retenue",
+                        Request.create(
+                                Request.HttpMethod.POST,
+                                "http://event-service/reservations",
+                                Map.of(),
+                                null,
+                                StandardCharsets.UTF_8
+                        ),
+                        "{\"code\":\"RESERVATION_ALREADY_RELEASED\"}"
+                                .getBytes(StandardCharsets.UTF_8),
+                        Map.of()
+                );
+            }
+
+            @Override
+            public ResponseEntity<CapacityResponse> release(
+                    UUID requestedEventId, UUID bookingId
+            ) {
+                if (heldBookingId.get() != null
+                        && bookingId.equals(heldBookingId.get())) {
+                    releaseCallsForAttempt.incrementAndGet();
+                    throw new AssertionError(
+                            "Aucune liberation ne doit etre tentee pour une "
+                                    + "tentative definitivement cloturee."
+                    );
+                }
+
+                return ResponseEntity.noContent().build();
+            }
+        };
+
+        var creation = creationService(eventId, tierId, unitPrice, eventCapacity);
+
+        var refusal = assertThrows(
+                BookingCreationRules.Violation.class,
+                () -> creation.create(customerId, key, request)
+        );
+        assertEquals("RESERVATION_ALREADY_RELEASED", refusal.code());
+
+        var bookingId = heldBookingId.get();
+        assertNotNull(bookingId, "Event doit avoir ete sollicite pour la retenue.");
+        assertTrue(repository.findById(bookingId).isEmpty());
+
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("""
+            SELECT release_event_id IS NOT NULL AND released_at IS NOT NULL
+            FROM booking_attempt
+            WHERE booking_id = ?
+            """, Boolean.class, bookingId));
+        assertEquals(eventId, jdbc.queryForObject("""
+            SELECT release_event_id
+            FROM booking_attempt
+            WHERE booking_id = ?
+            """, UUID.class, bookingId));
+
+        var replay = assertThrows(
+                BookingCreationRules.Violation.class,
+                () -> creation.create(customerId, key, request)
+        );
+        assertEquals("IDEMPOTENCY_CONFLICT", replay.code());
+        assertEquals(1, reservationCalls.get());
+
+        var scheduler = new BookingReleaseScheduler(attemptRepository, creation);
+        scheduler.retryPendingReleases();
+        scheduler.retryPendingReleases();
+
+        assertEquals(0, releaseCallsForAttempt.get());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void conserveLaLiberationCompensatoireApresUnRefusDeStock() {
+        var customerId = UUID.randomUUID();
+        var eventId = UUID.randomUUID();
+        var tierId = UUID.randomUUID();
+        var key = "test-refus-stock-" + UUID.randomUUID();
+        var unitPrice = new BigDecimal("150.00");
+        var heldBookingId = new AtomicReference<UUID>();
+        var reservationCalls = new AtomicInteger();
+        var releaseCallsForAttempt = new AtomicInteger();
+
+        var request = new CreateBookingRequest(
+                eventId, List.of(new CreateBookingRequest.Line(tierId, 2))
+        );
+
+        EventCapacityClient eventCapacity = new EventCapacityClient() {
+            @Override
+            public CapacityResponse reserve(UUID requestedEventId, CapacityRequest hold) {
+                assertEquals(eventId, requestedEventId);
+                reservationCalls.incrementAndGet();
+                heldBookingId.set(hold.bookingId());
+
+                throw new FeignException.Conflict(
+                        "Event a refuse la retenue",
+                        Request.create(
+                                Request.HttpMethod.POST,
+                                "http://event-service/reservations",
+                                Map.of(),
+                                null,
+                                StandardCharsets.UTF_8
+                        ),
+                        "{\"code\":\"INSUFFICIENT_CAPACITY\"}"
+                                .getBytes(StandardCharsets.UTF_8),
+                        Map.of()
+                );
+            }
+
+            @Override
+            public ResponseEntity<CapacityResponse> release(
+                    UUID requestedEventId, UUID bookingId
+            ) {
+                if (bookingId.equals(heldBookingId.get())) {
+                    releaseCallsForAttempt.incrementAndGet();
+                }
+
+                return ResponseEntity.noContent().build();
+            }
+        };
+
+        var creation = creationService(eventId, tierId, unitPrice, eventCapacity);
+
+        var refusal = assertThrows(
+                BookingCreationRules.Violation.class,
+                () -> creation.create(customerId, key, request)
+        );
+        assertEquals("INSUFFICIENT_CAPACITY", refusal.code());
+
+        var bookingId = heldBookingId.get();
+        assertNotNull(bookingId);
+        assertTrue(repository.findById(bookingId).isEmpty());
+
+        // Aucune cloture prematuree : la liberation compensatoire reste possible.
+        assertEquals(Boolean.FALSE, jdbc.queryForObject("""
+            SELECT release_event_id IS NOT NULL OR released_at IS NOT NULL
+            FROM booking_attempt
+            WHERE booking_id = ?
+            """, Boolean.class, bookingId));
+
+        // Le rejeu de la meme cle peut tenter a nouveau la retenue.
+        var retry = assertThrows(
+                BookingCreationRules.Violation.class,
+                () -> creation.create(customerId, key, request)
+        );
+        assertEquals("INSUFFICIENT_CAPACITY", retry.code());
+        assertEquals(2, reservationCalls.get());
+
+        jdbc.update("""
+            UPDATE booking_attempt
+            SET created_at = CURRENT_TIMESTAMP - INTERVAL '2 minutes'
+            WHERE booking_id = ?
+            """, bookingId);
+
+        var scheduler = new BookingReleaseScheduler(attemptRepository, creation);
+        scheduler.retryPendingReleases();
+
+        assertEquals(1, releaseCallsForAttempt.get());
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("""
+            SELECT released_at IS NOT NULL
+            FROM booking_attempt
+            WHERE booking_id = ?
+            """, Boolean.class, bookingId));
+
+        scheduler.retryPendingReleases();
+        assertEquals(1, releaseCallsForAttempt.get());
+
+        var replay = assertThrows(
+                BookingCreationRules.Violation.class,
+                () -> creation.create(customerId, key, request)
+        );
+        assertEquals("IDEMPOTENCY_CONFLICT", replay.code());
+        assertEquals(2, reservationCalls.get());
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    void neCloturePasUneTentativeDontLaReservationExiste() throws Exception {
+        var customerId = UUID.randomUUID();
+        var eventId = UUID.randomUUID();
+        var tierId = UUID.randomUUID();
+        var key = "test-cloture-concurrente-" + UUID.randomUUID();
+        var unitPrice = new BigDecimal("150.00");
+        var held = new AtomicReference<UUID>();
+        var reservationCalls = new AtomicInteger();
+        var refusalEntered = new CountDownLatch(1);
+        var allowRefusal = new CountDownLatch(1);
+
+        var request = new CreateBookingRequest(
+                eventId, List.of(new CreateBookingRequest.Line(tierId, 2))
+        );
+
+        EventCapacityClient eventCapacity = new EventCapacityClient() {
+            @Override
+            public CapacityResponse reserve(UUID requestedEventId, CapacityRequest hold) {
+                assertEquals(eventId, requestedEventId);
+                reservationCalls.incrementAndGet();
+
+                if (held.compareAndSet(null, hold.bookingId())) {
+                    refusalEntered.countDown();
+
+                    try {
+                        assertTrue(allowRefusal.await(10, TimeUnit.SECONDS),
+                                "Le test doit debloquer le refus d'Event.");
+                    } catch (InterruptedException error) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError("Attente interrompue.", error);
+                    }
+
+                    throw new FeignException.Conflict(
+                            "Event a deja libere cette tentative",
+                            Request.create(
+                                    Request.HttpMethod.POST,
+                                    "http://event-service/reservations",
+                                    Map.of(),
+                                    null,
+                                    StandardCharsets.UTF_8
+                            ),
+                            "{\"code\":\"RESERVATION_ALREADY_RELEASED\"}"
+                                    .getBytes(StandardCharsets.UTF_8),
+                            Map.of()
+                    );
+                }
+
+                return new CapacityResponse(
+                        hold.bookingId(), requestedEventId, "RESERVED",
+                        List.of(new ReservedLine(tierId, 2, 8))
+                );
+            }
+
+            @Override
+            public ResponseEntity<CapacityResponse> release(
+                    UUID requestedEventId, UUID bookingId
+            ) {
+                throw new AssertionError(
+                        "Aucune liberation ne doit etre tentee pour une "
+                                + "reservation vivante."
+                );
+            }
+        };
+
+        var creation = creationService(eventId, tierId, unitPrice, eventCapacity);
+        var executor = Executors.newFixedThreadPool(2);
+
+        try {
+            var refused = executor.submit(() -> creation.create(customerId, key, request));
+
+            assertTrue(refusalEntered.await(10, TimeUnit.SECONDS),
+                    "La premiere demande doit atteindre Event.");
+
+            var concurrent = executor.submit(() -> creation.create(customerId, key, request));
+
+            allowRefusal.countDown();
+
+            var refusal = assertThrows(
+                    java.util.concurrent.ExecutionException.class,
+                    () -> refused.get(10, TimeUnit.SECONDS)
+            );
+            assertTrue(refusal.getCause() instanceof BookingCreationRules.Violation);
+            assertEquals("RESERVATION_ALREADY_RELEASED",
+                    ((BookingCreationRules.Violation) refusal.getCause()).code());
+
+            boolean bookingCreated;
+            try {
+                bookingCreated = concurrent.get(10, TimeUnit.SECONDS).created();
+            } catch (java.util.concurrent.ExecutionException conflict) {
+                assertTrue(conflict.getCause() instanceof BookingCreationRules.Violation);
+                assertEquals("IDEMPOTENCY_CONFLICT",
+                        ((BookingCreationRules.Violation) conflict.getCause()).code());
+                bookingCreated = false;
+            }
+
+            var bookingId = held.get();
+            assertNotNull(bookingId);
+            boolean bookingExists = repository.existsById(bookingId);
+            boolean attemptClosed = attemptRepository.isReleaseRequested(bookingId);
+
+            // Invariant de concurrence : une reservation vivante n'est jamais cloturee.
+            assertFalse(bookingExists && attemptClosed,
+                    "Une tentative avec reservation enregistree ne doit pas etre cloturee.");
+
+            if (bookingExists) {
+                assertTrue(bookingCreated);
+                assertEquals(Boolean.FALSE, jdbc.queryForObject("""
+                    SELECT release_event_id IS NOT NULL OR released_at IS NOT NULL
+                    FROM booking_attempt
+                    WHERE booking_id = ?
+                    """, Boolean.class, bookingId));
+
+                // Le garde-fou SQL doit rester inoperant tant que la reservation existe.
+                new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                    attemptRepository.lock(bookingId);
+                    attemptRepository.markDefinitivelyClosed(bookingId, eventId);
+                });
+
+                assertEquals(Boolean.FALSE, jdbc.queryForObject("""
+                    SELECT release_event_id IS NOT NULL OR released_at IS NOT NULL
+                    FROM booking_attempt
+                    WHERE booking_id = ?
+                    """, Boolean.class, bookingId));
+
+                // Issue « réservation d'abord » : la retenue concurrente a eu lieu.
+                assertEquals(2, reservationCalls.get());
+
+                var replay = creation.create(customerId, key, request);
+                assertFalse(replay.created());
+                assertEquals(bookingId, replay.booking().getId());
+            } else {
+                assertFalse(bookingCreated);
+                assertTrue(attemptClosed);
+
+                // Issue « clôture d'abord » : la demande concurrente est
+                // refusée avant toute nouvelle retenue.
+                assertEquals(1, reservationCalls.get());
+            }
+        } finally {
+            allowRefusal.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+
+    @Test
     void deuxDemandesSimultaneesAvecLaMemeCleNeRetiennentLesPlacesQuUneFois()
             throws Exception {
         var customerId = UUID.randomUUID();
@@ -536,7 +882,7 @@ class BookingRepositoryTest {
             }
 
             @Override
-            public CapacityResponse release(UUID requestedEventId, UUID bookingId) {
+            public ResponseEntity<CapacityResponse> release(UUID requestedEventId, UUID bookingId) {
                 throw new AssertionError("Une création réussie doit conserver les places.");
             }
         };
@@ -622,7 +968,7 @@ class BookingRepositoryTest {
             }
 
             @Override
-            public CapacityResponse release(UUID requestedEventId, UUID bookingId) {
+            public ResponseEntity<CapacityResponse> release(UUID requestedEventId, UUID bookingId) {
                 throw new AssertionError("Une création réussie doit conserver les places.");
             }
         };
@@ -984,7 +1330,7 @@ class BookingRepositoryTest {
             }
 
             @Override
-            public CapacityResponse release(UUID requestedEventId, UUID requestedBookingId) {
+            public ResponseEntity<CapacityResponse> release(UUID requestedEventId, UUID requestedBookingId) {
                 assertEquals(eventId, requestedEventId);
                 assertEquals(bookingId, requestedBookingId);
 
@@ -992,10 +1338,10 @@ class BookingRepositoryTest {
                     return null;
                 }
 
-                return new CapacityResponse(
+                return ResponseEntity.ok(new CapacityResponse(
                         bookingId, eventId, "RELEASED",
                         List.of(new ReservedLine(tierId, 1, 9))
-                );
+                ));
             }
         };
 
@@ -1031,6 +1377,64 @@ class BookingRepositoryTest {
         scheduler.runCycle(cutoff);
 
         assertEquals(2, releaseCalls.get());
+    }
+
+    @Test
+    void confirmeUneLiberation204EtNeRejouePlusAucunAppel() {
+        var bookingId = UUID.randomUUID();
+        var eventId = UUID.randomUUID();
+        var tierId = UUID.randomUUID();
+        var cutoff = Instant.parse("2026-12-06T10:00:00Z");
+        var price = new BigDecimal("150.00");
+        var releaseCalls = new AtomicInteger();
+
+        var quote = new BookingPricing.Quote(
+                List.of(new BookingPricing.PricedLine(tierId, 1, price)),
+                price, "MAD"
+        );
+
+        repository.saveAndFlush(new Booking(
+                bookingId, UUID.randomUUID(), eventId, "test-liberation-204",
+                quote, cutoff.minusSeconds(900), cutoff
+        ));
+
+        EventCapacityClient eventCapacity = new EventCapacityClient() {
+            @Override
+            public CapacityResponse reserve(UUID requestedEventId, CapacityRequest hold) {
+                throw new AssertionError("L'expiration doit uniquement libérer les places.");
+            }
+
+            @Override
+            public ResponseEntity<CapacityResponse> release(
+                    UUID requestedEventId, UUID requestedBookingId
+            ) {
+                assertEquals(eventId, requestedEventId);
+                assertEquals(bookingId, requestedBookingId);
+                releaseCalls.incrementAndGet();
+
+                return ResponseEntity.noContent().build();
+            }
+        };
+
+        assertTrue(expiration.expire(bookingId, cutoff));
+
+        var service = new BookingExpirationService(
+                repository, jdbc, new BookingCapacity(eventCapacity, objectMapper)
+        );
+        var scheduler = new BookingExpirationScheduler(repository, service);
+
+        scheduler.runCycle(cutoff);
+
+        assertEquals(1, releaseCalls.get());
+        assertEquals(Boolean.TRUE, jdbc.queryForObject("""
+            SELECT released_at IS NOT NULL
+            FROM booking_capacity_release
+            WHERE booking_id = ?
+            """, Boolean.class, bookingId));
+
+        scheduler.runCycle(cutoff);
+
+        assertEquals(1, releaseCalls.get());
     }
 
 
@@ -1434,15 +1838,15 @@ class BookingRepositoryTest {
             }
 
             @Override
-            public CapacityResponse release(UUID requestedEventId, UUID requestedBookingId) {
+            public ResponseEntity<CapacityResponse> release(UUID requestedEventId, UUID requestedBookingId) {
                 assertEquals(eventId, requestedEventId);
                 assertEquals(bookingId, requestedBookingId);
                 releaseCalls.incrementAndGet();
 
-                return new CapacityResponse(
+                return ResponseEntity.ok(new CapacityResponse(
                         bookingId, eventId, "RELEASED",
                         List.of(new ReservedLine(line.getTicketTierId(), line.getQuantity(), 9))
-                );
+                ));
             }
         };
 
@@ -1490,11 +1894,11 @@ class BookingRepositoryTest {
                 throw timeout;
             }
             @Override
-            public CapacityResponse release(UUID id, UUID bookingId) {
+            public ResponseEntity<CapacityResponse> release(UUID id, UUID bookingId) {
                 assertEquals(eventId, id);
                 assertEquals(held.get(), bookingId);
                 releases.incrementAndGet();
-                return new CapacityResponse(bookingId, id, "RELEASED", List.of());
+                return ResponseEntity.ok(new CapacityResponse(bookingId, id, "RELEASED", List.of()));
             }
         };
         var creation = creationService(eventId, tierId, new BigDecimal("150.00"), eventCapacity);

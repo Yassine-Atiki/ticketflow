@@ -87,7 +87,8 @@ public class BookingCreationService {
                 if (attempts.isReleaseRequested(attempt.bookingId())) {
                     throw new BookingCreationRules.Violation(
                             "IDEMPOTENCY_CONFLICT",
-                            "Cette tentative a été abandonnée. Utilise une nouvelle clé pour une nouvelle demande."
+                            "Cette tentative est définitivement clôturée. "
+                                    + "Utilise une nouvelle clé pour une nouvelle demande."
                     );
                 }
 
@@ -125,6 +126,51 @@ public class BookingCreationService {
             }
 
             throw originalError;
+        } catch (BookingCreationRules.Violation refusal) {
+            closeRefusedAttempt(attempt.bookingId(), request.eventId(), refusal);
+            throw refusal;
+        }
+    }
+
+    /**
+     * Seul un refus HTTP 409 RESERVATION_ALREADY_RELEASED prouve, par
+     * enregistrement durable côté Event, qu’aucune retenue ne peut exister
+     * ni réapparaître pour ce bookingId : il autorise la clôture définitive
+     * de la tentative, dans une transaction distincte de celle, annulée, qui
+     * porte l’erreur métier.
+     *
+     * Les autres refus (INSUFFICIENT_CAPACITY, EVENT_NOT_BOOKABLE,
+     * EVENT_NOT_FOUND) ne clôturent rien : une demande antérieure ayant subi
+     * un timeout peut encore être en cours côté Event. La libération
+     * compensatoire reste donc enregistrée et rejouée jusqu’à la
+     * confirmation durable d’Event par HTTP 204. DEPENDENCY_UNAVAILABLE et
+     * le refus de rejeu d’une clé connue (IDEMPOTENCY_CONFLICT) suivent la
+     * même reprise.
+     *
+     * Concurrence : la création et la clôture se sérialisent sur le verrou
+     * de ligne FOR UPDATE de booking_attempt. La clôture reverrouille la
+     * tentative et revérifie l’absence de réservation avant de s’appliquer :
+     * une réservation créée entre le rollback de la création et la clôture
+     * n’est jamais clôturée à tort, et une tentative clôturée ne peut plus
+     * servir à une nouvelle retenue.
+     */
+    private void closeRefusedAttempt(UUID bookingId, UUID eventId, BookingCreationRules.Violation refusal) {
+        if (!BookingCapacity.ALREADY_RELEASED_CODE.equals(refusal.code())) {
+            return;
+        }
+
+        try {
+            transaction.executeWithoutResult(status -> {
+                attempts.lock(bookingId);
+
+                if (bookings.existsById(bookingId)) {
+                    return;
+                }
+
+                attempts.markDefinitivelyClosed(bookingId, eventId);
+            });
+        } catch (RuntimeException closureError) {
+            refusal.addSuppressed(closureError);
         }
     }
 
