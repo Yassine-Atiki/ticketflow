@@ -37,6 +37,30 @@ services:
       SPRING_CLOUD_CONFIG_LABEL: ${SPRING_CLOUD_CONFIG_LABEL:-main}
       SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://host.docker.internal:8761/eureka/"}}}}'
 
+  mcp-tool-server:
+    build:
+      context: ..
+      dockerfile: services/mcp-tool-server/Dockerfile
+    container_name: mcp-tool-server
+    ports:
+      - "127.0.0.1:8090:8090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      SERVER_PORT: "8090"
+      # Config Server runs on the host (IntelliJ, port 8888). localhost inside the
+      # container is the container itself, so the import uses the host gateway.
+      CONFIG_SERVER_URL: http://host.docker.internal:8888
+      # Ports are the ones published by each service contract. Inside Compose, two
+      # services may both listen on 8082 because each container has its own port space.
+      # event-service, payment-service and ticket-service are not
+      # defined in this file yet; these URLs are ready for when those services are added.
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+      EVENT_SERVICE_URL: http://event-service:8082
+      PAYMENT_SERVICE_URL: http://payment-service:8082
+      BOOKING_SERVICE_URL: http://booking-service:8083
+      TICKET_SERVICE_URL: http://ticket-service:8083
+
   postgres:
     image: postgres:17
     container_name: ticketflow-postgres
