@@ -3,23 +3,21 @@ package com.ticketflow.eventservice.service;
 import com.ticketflow.eventservice.dto.CapacityRequest;
 import com.ticketflow.eventservice.dto.CapacityResponse;
 import com.ticketflow.eventservice.persistence.CapacityReservation;
-import org.hibernate.exception.ConstraintViolationException;
-
-import java.util.HashMap;
-import java.util.Map;
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
+import com.ticketflow.eventservice.persistence.Event;
 import com.ticketflow.eventservice.persistence.TicketTier;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
-import com.ticketflow.eventservice.persistence.Event;
+import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.ArrayList;
-import java.util.List;
-
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -53,7 +51,8 @@ public class CapacityService {
             TicketTier tier = entityManager.find(TicketTier.class, line.ticketTierId());
             if (tier == null || !eventId.equals(tier.getEvent().getId())) {
                 throw new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Tarif introuvable pour cet événement."
+                        HttpStatus.NOT_FOUND,
+                        "Tarif introuvable pour cet événement."
                 );
             }
 
@@ -69,7 +68,8 @@ public class CapacityService {
         }
         if (!"PUBLISHED".equals(event.getStatus())) {
             throw new ResponseStatusException(
-                    HttpStatus.UNPROCESSABLE_CONTENT, "EVENT_NOT_BOOKABLE"
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    "EVENT_NOT_BOOKABLE"
             );
         }
 
@@ -94,19 +94,34 @@ public class CapacityService {
     @Transactional
     public ReservationResult reserve(UUID eventId, CapacityRequest request) {
         validateDistinctTiers(request);
+
         Event event = entityManager.find(Event.class, eventId, LockModeType.PESSIMISTIC_WRITE);
         var existing = entityManager.find(CapacityReservation.class, request.bookingId());
 
         if (existing != null) {
+            if (!eventId.equals(existing.getEventId())) {
+                throw conflict();
+            }
+
+            if (existing.isReleased()) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "RESERVATION_ALREADY_RELEASED"
+                );
+            }
+
             var snapshot = existing.response();
             Map<UUID, Integer> quantities = new HashMap<>();
             snapshot.lines().forEach(line -> quantities.put(line.ticketTierId(), line.quantity()));
+
             boolean sameLines = quantities.size() == request.lines().size()
                     && request.lines().stream().allMatch(line ->
-                            line.quantity().equals(quantities.get(line.ticketTierId())));
-            if (!eventId.equals(existing.getEventId()) || existing.isReleased() || !sameLines) {
+                    line.quantity().equals(quantities.get(line.ticketTierId())));
+
+            if (!sameLines) {
                 throw conflict();
             }
+
             return new ReservationResult(snapshot, false);
         }
 
@@ -122,25 +137,45 @@ public class CapacityService {
             }
             throw error;
         }
+
         return new ReservationResult(reservation.response(), true);
     }
 
     @Transactional
     public CapacityResponse release(UUID eventId, UUID bookingId) {
-        entityManager.find(Event.class, eventId, LockModeType.PESSIMISTIC_WRITE);
+        Event event = entityManager.find(Event.class, eventId, LockModeType.PESSIMISTIC_WRITE);
+        if (event == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Événement introuvable.");
+        }
+
         var reservation = entityManager.find(CapacityReservation.class, bookingId);
         if (reservation == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Réservation introuvable.");
+            reservation = CapacityReservation.releasedWithoutHold(bookingId, eventId);
+            try {
+                entityManager.persist(reservation);
+                entityManager.flush();
+            } catch (ConstraintViolationException error) {
+                if ("23505".equals(error.getSQLState())) {
+                    throw conflict();
+                }
+                throw error;
+            }
+
+            return reservation.response();
         }
+
         if (!eventId.equals(reservation.getEventId())) {
             throw conflict();
         }
+
         if (!reservation.isReleased()) {
             var lines = reservation.response().lines().stream()
                     .map(line -> new CapacityRequest.CapacityLine(line.ticketTierId(), line.quantity()))
                     .toList();
+
             reservation.release(loadTiersForEvent(eventId, new CapacityRequest(bookingId, lines)));
         }
+
         return reservation.response();
     }
 

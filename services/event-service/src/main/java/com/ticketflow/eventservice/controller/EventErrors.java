@@ -16,9 +16,12 @@ import java.util.Set;
 @RestControllerAdvice
 public class EventErrors {
 
-    private static final Set<String> CAPACITY_ERROR_CODES =
-            Set.of("INSUFFICIENT_CAPACITY", "IDEMPOTENCY_CONFLICT", "EVENT_NOT_BOOKABLE");
-
+    private static final Set<String> CAPACITY_ERROR_CODES = Set.of(
+            "INSUFFICIENT_CAPACITY",
+            "IDEMPOTENCY_CONFLICT",
+            "EVENT_NOT_BOOKABLE",
+            "RESERVATION_ALREADY_RELEASED"
+    );
     @ExceptionHandler(ResponseStatusException.class)
     ResponseEntity<ErrorResponse> handleStatus(ResponseStatusException error, HttpServletRequest request) {
         HttpStatus status = HttpStatus.valueOf(error.getStatusCode().value());

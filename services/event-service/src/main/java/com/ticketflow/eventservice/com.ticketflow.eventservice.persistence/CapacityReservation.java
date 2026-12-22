@@ -46,6 +46,12 @@ public class CapacityReservation {
         }
     }
 
+    public static CapacityReservation releasedWithoutHold(UUID bookingId, UUID eventId) {
+        var reservation = new CapacityReservation(bookingId, eventId, List.of());
+        reservation.released = true;
+        return reservation;
+    }
+
     public UUID getEventId() {
         return eventId;
     }
@@ -74,6 +80,7 @@ public class CapacityReservation {
 
     @Embeddable
     public static class ReservedLine {
+
         @Column(name = "ticket_tier_id", nullable = false)
         private UUID ticketTierId;
 

@@ -36,10 +36,11 @@ public class CapacityController {
     }
 
     @DeleteMapping("/{bookingId}")
-    public CapacityResponse release(
+    public ResponseEntity<Void> release(
             @PathVariable("id") UUID eventId,
             @PathVariable("bookingId") UUID bookingId
     ) {
-        return capacityService.release(eventId, bookingId);
+        capacityService.release(eventId, bookingId);
+        return ResponseEntity.noContent().build();
     }
 }
