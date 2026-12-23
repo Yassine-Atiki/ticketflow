@@ -2,8 +2,6 @@ package com.ticketflow.notificationservice.client;
 
 import feign.RequestInterceptor;
 import org.springframework.context.annotation.Bean;
-import org.springframework.security.oauth2.client.AuthorizedClientServiceOAuth2AuthorizedClientManager;
-import org.springframework.security.oauth2.client.OAuth2AuthorizedClientProviderBuilder;
 import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 
@@ -14,8 +12,8 @@ import org.springframework.security.oauth2.client.registration.ClientRegistratio
  */
 public class CustomerFeignOAuth2Config {
 
-    static final String REGISTRATION_ID = "notification-m2m";
-    static final String PRINCIPAL = "notification-service";
+    public static final String REGISTRATION_ID = "notification-m2m";
+    public static final String PRINCIPAL = "notification-service";
 
     CustomerFeignOAuth2Config() {
     }
@@ -25,12 +23,10 @@ public class CustomerFeignOAuth2Config {
             ClientRegistrationRepository registrations,
             OAuth2AuthorizedClientService clientService
     ) {
-        var manager = new AuthorizedClientServiceOAuth2AuthorizedClientManager(
-                registrations, clientService);
-        manager.setAuthorizedClientProvider(
-                OAuth2AuthorizedClientProviderBuilder.builder()
-                        .clientCredentials()
-                        .build());
-        return new CustomerOAuth2RequestInterceptor(manager);
+        return new NotificationOAuth2RequestInterceptor(
+                NotificationAuthorizedClientManagers.clientCredentials(registrations, clientService),
+                REGISTRATION_ID,
+                PRINCIPAL
+        );
     }
 }

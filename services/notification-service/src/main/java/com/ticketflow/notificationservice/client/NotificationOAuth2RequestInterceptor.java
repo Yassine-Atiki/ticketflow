@@ -8,24 +8,35 @@ import org.springframework.security.oauth2.client.OAuth2AuthorizedClientManager;
 import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
 import org.springframework.security.oauth2.core.OAuth2Error;
 
-/** Attaches the notification-service-m2m bearer token to Customer Service calls. */
-public final class CustomerOAuth2RequestInterceptor implements RequestInterceptor {
+/**
+ * Shared OAuth2 client-credentials interceptor for Notification Service outbound calls.
+ * The token is fetched per request for the given registration (Customer or Booking) and must
+ * fail closed: no downstream call is issued without a bearer token.
+ */
+public final class NotificationOAuth2RequestInterceptor implements RequestInterceptor {
+
+    static final String TOKEN_ERROR_CODE = "notification_m2m_token_unavailable";
 
     private final OAuth2AuthorizedClientManager manager;
+    private final String registrationId;
+    private final String principal;
 
-    public CustomerOAuth2RequestInterceptor(OAuth2AuthorizedClientManager manager) {
+    public NotificationOAuth2RequestInterceptor(
+            OAuth2AuthorizedClientManager manager, String registrationId, String principal
+    ) {
         this.manager = manager;
+        this.registrationId = registrationId;
+        this.principal = principal;
     }
 
     @Override
     public void apply(RequestTemplate template) {
         OAuth2AuthorizedClient client = manager.authorize(OAuth2AuthorizeRequest
-                .withClientRegistrationId(CustomerFeignOAuth2Config.REGISTRATION_ID)
-                .principal(CustomerFeignOAuth2Config.PRINCIPAL)
+                .withClientRegistrationId(registrationId)
+                .principal(principal)
                 .build());
         if (client == null || client.getAccessToken() == null) {
-            throw new OAuth2AuthorizationException(
-                    new OAuth2Error("notification_m2m_token_unavailable"));
+            throw new OAuth2AuthorizationException(new OAuth2Error(TOKEN_ERROR_CODE));
         }
         template.removeHeader("Authorization");
         template.header("Authorization", "Bearer " + client.getAccessToken().getTokenValue());

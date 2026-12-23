@@ -43,6 +43,9 @@ class CustomerIntegrationContextTests {
         assertThat(context.getBean(CustomerClient.class)).isNotNull();
         assertThat(context.getBean(CustomerRecipientLookup.class))
                 .isInstanceOf(BookingConfirmationEmailPreparer.RecipientLookup.class);
+        assertThatThrownBy(() -> context.getBean(
+                        com.ticketflow.notificationservice.client.BookingNotificationClient.class))
+                .isInstanceOf(Exception.class);
     }
 
     @Test

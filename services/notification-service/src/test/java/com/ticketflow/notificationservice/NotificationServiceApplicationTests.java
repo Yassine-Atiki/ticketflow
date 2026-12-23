@@ -35,6 +35,26 @@ class NotificationServiceApplicationTests {
     }
 
     @Test
+    void bootsWithoutAnyInternalIntegrationAndTheirFeignClients() {
+        var context = new org.springframework.boot.SpringApplication(
+                NotificationServiceApplication.class).run(new String[]{
+                "--spring.cloud.config.enabled=false",
+                "--eureka.client.enabled=false",
+                "--server.port=0"
+        });
+        try {
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                            context.getBean(com.ticketflow.notificationservice.client.BookingNotificationClient.class))
+                    .isInstanceOf(Exception.class);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                            context.getBean(com.ticketflow.notificationservice.client.CustomerClient.class))
+                    .isInstanceOf(Exception.class);
+        } finally {
+            context.close();
+        }
+    }
+
+    @Test
     void deniesUnrecognizedHttpPathsWhenTheIntegrationIsDisabled() throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/internal/customers/x"))
                 .GET()
