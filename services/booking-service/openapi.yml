@@ -65,7 +65,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Stock insuffisant (`INSUFFICIENT_CAPACITY`), conflit d'idempotence (`IDEMPOTENCY_CONFLICT`) ou tentative d�j� lib�r�e c�t� Event (`RESERVATION_ALREADY_RELEASED`)
+          description: Stock insuffisant (`INSUFFICIENT_CAPACITY`), conflit d'idempotence (`IDEMPOTENCY_CONFLICT`) ou tentative d�j� lib�r�e c�t� Event (`RESERVATION_ALREADY_RELEASED`)
           content:
             application/json:
               schema:
@@ -183,6 +183,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/internal/bookings/{bookingId}/notification-snapshot:
+    get:
+      tags: [Bookings]
+      summary: Instantané de réservation pour Notification Service (M2M)
+      description: |
+        Réservé au client OAuth2 `notification-service-m2m` (client credentials, audience `booking-api`)
+        porteur du rôle realm `booking:notification:read`. Retourne uniquement les identifiants et le
+        statut de la réservation : aucun montant, référence de paiement, motif d'annulation ni ligne
+        de réservation n'est exposé. Cet endpoint interne n'est pas routé par la Gateway.
+      operationId: getBookingNotificationSnapshot
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          description: Identifiant de la réservation
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Instantané minimal de la réservation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationSnapshotResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
 components:
   securitySchemes:
@@ -326,6 +358,25 @@ components:
           format: int64
         totalPages:
           type: integer
+
+    NotificationSnapshotResponse:
+      type: object
+      required: [bookingId, customerId, eventId, status]
+      description: |
+        Instantané minimal consommé par Notification Service via le contrat interne M2M.
+        Ne jamais y ajouter de montants, données de paiement ou lignes de réservation.
+      properties:
+        bookingId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/BookingStatus'
 
     ErrorResponse:
       type: object
