@@ -176,3 +176,63 @@ Les scopes, audiences et permissions Customer seront définis
 
 après coordination avec le responsable de Customer Service.
 
+## Intégration Booking → Customer
+
+
+
+Le client technique booking-service-m2m est réutilisé pour
+
+la vérification d'éligibilité Customer.
+
+
+
+\### Mise à jour d'un realm existant
+
+
+
+Sans supprimer le realm ni les données existantes :
+
+
+
+1\. Créer le rôle realm customer:eligibility:read.
+
+2\. Attribuer ce rôle au compte de service booking-service-m2m.
+
+3\. Ajouter ce rôle aux scope mappings du client.
+
+4\. Associer customer-api et roles comme scopes optionnels.
+
+5\. Conserver event-api et fullScopeAllowed=false.
+
+
+
+\### Scopes OAuth2
+
+
+
+\- Event : event-api.
+
+\- Customer : customer-api roles.
+
+
+
+Les deux registrations utilisent le même client technique
+
+et le même secret d'environnement, sans partager leur jeton.
+
+
+
+Le jeton Customer doit contenir l'audience customer-service
+
+et le rôle customer:eligibility:read.
+
+
+
+Le jeton Event conserve l'audience event-service et ne doit
+
+pas contenir le rôle Customer.
+
+
+
+Aucun secret ne doit être committé.
+

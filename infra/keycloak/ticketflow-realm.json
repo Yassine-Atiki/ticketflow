@@ -1,4 +1,5 @@
 {
+  "users": [{"username": "service-account-booking-service-m2m", "enabled": true, "serviceAccountClientId": "booking-service-m2m", "realmRoles": ["customer:eligibility:read"]}],
   "id" : "2517d6b8-0c5c-4034-b62a-62fa6da5adf6",
   "realm" : "ticketflow",
   "displayName" : "",
@@ -103,7 +104,8 @@
       "clientRole" : false,
       "containerId" : "2517d6b8-0c5c-4034-b62a-62fa6da5adf6",
       "attributes" : { }
-    } ],
+    },
+    {"name": "customer:eligibility:read", "description": "Allows Booking Service to check customer eligibility", "composite": false, "clientRole": false} ],
     "client" : {
       "realm-management" : [ {
         "id" : "aa2c7f50-f530-4fc9-8cbf-be289ac6593d",
@@ -444,7 +446,8 @@
   "scopeMappings" : [ {
     "clientScope" : "offline_access",
     "roles" : [ "offline_access" ]
-  } ],
+  },
+    {"client": "booking-service-m2m", "roles": ["customer:eligibility:read"]} ],
   "clientScopeMappings" : {
     "account" : [ {
       "client" : "account-console",
@@ -466,7 +469,9 @@
     "authorizationServicesEnabled" : false,
     "fullScopeAllowed" : false,
     "defaultClientScopes" : [ "basic" ],
-    "optionalClientScopes" : [ "event-api" ],
+    "optionalClientScopes" : [ "event-api",
+    "customer-api",
+    "roles" ],
     "attributes" : {
       "oauth2.device.authorization.grant.enabled" : "false",
       "oidc.ciba.grant.enabled" : "false"
