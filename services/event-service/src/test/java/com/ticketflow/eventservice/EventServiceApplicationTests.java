@@ -25,6 +25,22 @@ class EventServiceApplicationTests {
     }
 
     @Test
+    void endpointsInternesRefusentLesAppelsSansJeton() throws Exception {
+        var path = "http://localhost:" + port
+                + "/api/v1/internal/events/00000000-0000-0000-0000-000000000001/capacity/reservations";
+        try (var client = HttpClient.newHttpClient()) {
+            var reserve = client.send(HttpRequest.newBuilder(URI.create(path))
+                    .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.discarding());
+            assertThat(reserve.statusCode()).isEqualTo(401);
+            var release = client.send(HttpRequest.newBuilder(URI.create(path
+                            + "/00000000-0000-0000-0000-000000000002"))
+                    .DELETE().build(), HttpResponse.BodyHandlers.discarding());
+            assertThat(release.statusCode()).isEqualTo(401);
+        }
+    }
+
+    @Test
     void swaggerServesTheEventContractWithoutExternalServices() throws Exception {
         try (var client = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NORMAL).build()) {

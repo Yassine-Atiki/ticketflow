@@ -37,7 +37,12 @@ Toute autre transition est refusée (409).
 - `POST /api/v1/internal/events/{id}/capacity/reservations` : réserve toutes les lignes
 - `DELETE /api/v1/internal/events/{id}/capacity/reservations/{bookingId}` : libère toutes les lignes
 
-**Kafka publié** : EventPublished, EventClosed, EventCancelled, EventUpdated.
+**Kafka publié** : `EventPublished` et `EventClosed`, via l’outbox transactionnelle.
+
+L’annulation passe l’événement à `CANCELLED` et bloque les nouvelles retenues de places.
+Cette opération ne déclenche actuellement aucun traitement des réservations, paiements
+ou billets existants. Le contrat `EventCancelled` et les traitements associés restent
+à définir avec Meriem et Yahya. `EventUpdated` reste également prévu.
 **Kafka consommé** : aucun pour l'instant (à rediscuter selon le choix de gestion de capacité).
 
 ## Choix techniques et points à discuter
@@ -50,76 +55,65 @@ Toute autre transition est refusée (409).
 
 ## Alignement du contrat avec Booking
 
-Référence consultée : `feature/booking-service`, commit
-`cb47e4a440b81d71a2af4a0ced2fad4b8d9078ae`, DESIGN §5.1 et Swagger.
-Les deux services sont au stade squelette/contrat ; les endpoints métier ne sont
-pas encore implémentés. Les choix de contrat ci-dessous (atomicité, clé de
-déduplication, réponses et rejeux) sont confirmés avec Meriem, selon la confirmation
-rapportée par Oumaima dans cet échange.
-
-- Event et TicketTier : UUID dans les paramètres et réponses, comme les références
-  `eventId` et `ticketTierId` de Booking. `bookingId` est aussi un UUID.
-- Category (classification de l'événement) et Venue restent int64 dans ce contrat ;
-  Category est distinct de TicketTier (catégorie de billet).
-- POST sur le chemin indiqué plus haut, corps
-  `{bookingId, lines: [{ticketTierId, quantity}]}` ; première réussite : 201.
-- DELETE sur le chemin indiqué plus haut, sans corps ; les lignes et quantités
-  proviennent de la réservation persistée ; première réussite : 200.
-- Réponse proposée pour les deux :
-  `{bookingId, eventId, status, lines: [{ticketTierId, quantity, availableCapacity}]}`,
-  avec `status` RESERVED ou RELEASED. Les capacités sont un instantané enregistré,
-  pas une disponibilité temps réel lors d'un rejeu.
-- Chaque ligne doit avoir une quantité positive et un ticketTierId distinct (400
-  sinon), appartenant au même événement (404 sinon).
-- Réservation multi-catégories **globale atomique** dans Event : si une seule ligne
-  manque de places, 409 INSUFFICIENT_CAPACITY et aucune modification du stock ni
-  réservation persistée. Pas de compensation des catégories partiellement réservées.
-- Événement non réservable : 422 EVENT_NOT_BOOKABLE. L'authentification et les droits
-  sont documentés en 401/403 ; la sécurité reste à implémenter.
-- La transaction Event ne couvre pas Booking : si Booking échoue après le POST,
-  sa compensation prévue appelle DELETE pour libérer toutes les lignes.
+- `eventId`, `ticketTierId` et `bookingId` sont des UUID. Les identifiants de
+  catégorie et de lieu restent des entiers 64 bits.
+- La retenue de places utilise
+  `POST /api/v1/internal/events/{id}/capacity/reservations` avec le corps
+  `{bookingId, lines: [{ticketTierId, quantity}]}`. Le premier succès renvoie
+  `201 Created`. Le rejeu identique d'une retenue active renvoie `200 OK`.
+  Les deux réponses contiennent `CapacityResponse` avec le statut `RESERVED`.
+  La disponibilité renvoyée lors d'un rejeu correspond à l'instantané initial.
+- Chaque ligne doit avoir une quantité positive et un `ticketTierId` distinct.
+  Une requête invalide renvoie `400`. Un tarif introuvable ou rattaché à un autre
+  événement renvoie `404`.
+- La retenue est atomique pour toutes les lignes. Si une ligne manque de places,
+  Event renvoie `409 INSUFFICIENT_CAPACITY` sans modifier le stock ni enregistrer
+  de réservation. Une nouvelle retenue pour un événement non réservable renvoie
+  `422 EVENT_NOT_BOOKABLE`.
+- La libération utilise
+  `DELETE /api/v1/internal/events/{id}/capacity/reservations/{bookingId}`
+  sans corps de requête. Toute libération réussie ou répétée renvoie
+  `204 No Content`. Pour une retenue existante, Event restitue toutes les places
+  une seule fois, y compris si l'événement est fermé ou annulé.
+- Si l'événement existe et que le `bookingId` est inconnu, Event enregistre
+  une compensation persistante à l'état `RELEASED`, sans ligne et sans modifier
+  le stock. Le `DELETE` renvoie `204 No Content`. Un événement introuvable
+  renvoie `404`.
+- La transaction d'Event couvre ses propres données. Après un timeout ou un
+  échec côté Booking, Booking peut appeler le `DELETE` pour compenser la retenue.
 
 ## Idempotence des réservations
 
-- Clé de déduplication persistante **globale : bookingId seul**, pour toutes les
-  catégories du Booking ; pas une clé par catégorie. Un Booking concerne un événement.
-- Empreinte comparée : eventId et ensemble des couples (ticketTierId, quantity),
-  trié par identifiant ; l'ordre des lignes ne change pas leur signification.
-- Premier POST réussi : 201, RESERVED. Rejeu identique à l'état RESERVED : 200 avec
-  la réponse initiale persistée, sans nouvelle décrémentation, même si le stock ou
-  le statut de l'événement a changé depuis. Rechercher le rejeu avant de revalider
-  les règles de vente actuelles.
-- Même bookingId avec un événement ou des lignes différents : 409 IDEMPOTENCY_CONFLICT.
-- Premier DELETE : 200, RELEASED, restitution atomique de toutes les lignes, même
-  si l'événement est fermé/annulé. Rejeu identique : 200 avec la réponse initiale de
-  libération persistée, sans seconde restitution.
-- DELETE avec bookingId inconnu : 404. bookingId connu associé à un autre événement :
-  409 IDEMPOTENCY_CONFLICT (libération contradictoire). Aucune quantité fournie par
-  l'appelant : une libération partielle n'est pas proposée.
-- POST après libération : 409 ; utiliser un nouveau bookingId pour une nouvelle réservation.
-- Un POST échoué ne consomme pas la clé. Conserver la clé et l'état après libération
-  afin d'empêcher les rejeux tardifs de réserver à nouveau.
-- À implémenter : contrainte unique sur bookingId, sérialisation des opérations sur
-  cette clé, contrôle concurrent du stock et transaction locale unique pour modifier
-  toutes les capacités, enregistrer l'état et la réponse. Aucun de ces comportements
-  n'est encore exécutable dans ce squelette.
+- La clé persistante de déduplication est le `bookingId`, unique pour
+  l'ensemble des événements. L'empreinte d'une retenue comprend l'`eventId`
+  et l'ensemble des couples `(ticketTierId, quantity)`. L'ordre des lignes
+  ne change pas leur signification.
+- Le rejeu identique d'une retenue encore active renvoie la réponse initiale
+  sans décrémenter à nouveau le stock.
+- Un `bookingId` associé à un autre événement, ou des lignes différentes
+  lors du rejeu d'une retenue encore active, renvoie
+  `409 IDEMPOTENCY_CONFLICT`.
+- Une retenue demandée pour le même événement et le même `bookingId` après
+  libération ou compensation renvoie `409 RESERVATION_ALREADY_RELEASED`.
+  Une nouvelle tentative de réservation doit utiliser un nouveau `bookingId`.
+- Event conserve la clé et l'état de libération pour bloquer les retenues
+  tardives. Un rejeu du `DELETE` renvoie `204 No Content` sans nouvelle
+  restitution.
+- La retenue et la libération prennent un verrou pessimiste sur le même
+  événement. La modification du stock et l'enregistrement de l'état sont
+  effectués dans la même transaction locale.
 
-## Coordination Kafka avec Booking
+## Protection de l'annulation d'un événement
 
-La branche Booking consultée propose Kafka 3.9.0 annoncé en `kafka:9092` ; la
-branche Event annonce actuellement Kafka 3.7.0 en `localhost:9092`. Une annonce
-unique ne couvre pas les deux modes de lancement.
+- Un événement qui possède au moins une réservation non libérée ne peut pas
+  être annulé. `PATCH /api/v1/events/{id}/cancel` renvoie alors `409 Conflict`
+  et le statut de l'événement reste inchangé.
+- La vérification et la transition d'annulation sont effectuées dans la même
+  transaction, sous le même verrou pessimiste sur l'événement que la retenue
+  et la libération.
+- Le traitement distribué des réservations, paiements et billets lors de
+  l'annulation fera l'objet d'une évolution avec Booking, Payment et Ticket.
 
-Principe confirmé avec Meriem, selon le retour d’Oumaima : un seul broker/bloc
-Compose, deux listeners clients (hôte `localhost:9092`, conteneurs `kafka:29092`)
-et un listener contrôleur séparé. La version Kafka retenue et la personne chargée
-du fichier partagé ne sont pas précisées dans cet échange. Aligner ensuite les
-bootstrap-servers dans la configuration centralisée selon le mode de lancement.
-
-Le fichier partagé `infra/docker-compose.yml` utilise désormais Kafka 3.9.0,
-comme la branche Booking consultée, avec ces deux listeners clients. Le dépôt
-de configuration reste inchangé ; pour Event conteneurisé, fournir
-`SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092`.
 
 ## Vérifications du correctif
 
@@ -183,3 +177,13 @@ Cette vérification utilise Config Server sur 18888 en profil native avec le dé
 local ticketflow-config et un bootstrap Gateway temporaire hors dépôt. Aucun code
 Gateway/Eureka n'est modifié. Le déploiement Git distant de la configuration reste
 nécessaire pour reproduire le chargement hors de ce poste.
+
+
+## Kafka lifecycle : choix provisoires a confirmer
+
+- Topics configurables : event.kafka.topics.published (defaut event.published) et event.kafka.topics.closed (defaut event.closed). Leurs noms, la separation en deux topics et la cle aggregateId restent a valider avec l equipe.
+ - Enveloppe EventLifecycleMessage des exemples : eventId UUID, eventType, schemaVersion 1, occurredAt, aggregateId, correlationId, payload.status. Les champs et la version restent a confirmer.
+ - X-Correlation-Id est propage dans correlationId ; un UUID est genere si le header est absent ou vide. Confirmer le header et ce fallback.
+ - Le polling est active par defaut (event.outbox.publisher.enabled), delai event.outbox.publisher.delay=PT5S ; attente broker 5 secondes. Configurer le producteur avec des acknowledgements (acks=all, jamais 0).
+ - Livraison au moins une fois : un timeout ou un crash apres confirmation peut produire un doublon. Les consommateurs doivent dedupliquer par eventId. Les envois en attente pour un aggregate sont envoyes dans l ordre, mais aucun ordre de consommation entre topics distincts n est garanti.
+ - Le test EventOutboxIntegrationTest est opt-in (EVENT_OUTBOX_IT=true, EVENT_IT_JDBC sans parametres, EVENT_IT_USER, EVENT_IT_PASSWORD et EVENT_IT_BROKER). Il cree puis supprime un schema PostgreSQL et deux topics uniques de test.
