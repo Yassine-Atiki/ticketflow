@@ -4,6 +4,7 @@ import com.ticketflow.customerservice.dto.CustomerRequest;
 import com.ticketflow.customerservice.entities.Customer;
 import com.ticketflow.customerservice.exceptions.CustomerNotFoundException;
 import com.ticketflow.customerservice.exceptions.DuplicateEmailException;
+import com.ticketflow.customerservice.repos.CustomerIdentityRepo;
 import com.ticketflow.customerservice.repos.CustomerRepo;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -14,9 +15,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class CustomerService {
 
     private final CustomerRepo repo;
+    private final CustomerIdentityRepo identities;
+    private final DeletedAccounts deletedAccounts;
 
-    public CustomerService(CustomerRepo repo) {
+    public CustomerService(CustomerRepo repo, CustomerIdentityRepo identities,
+                           DeletedAccounts deletedAccounts) {
         this.repo = repo;
+        this.identities = identities;
+        this.deletedAccounts = deletedAccounts;
     }
 
     public Customer create(CustomerRequest request) {
@@ -49,7 +55,9 @@ public class CustomerService {
     }
 
     public void delete(Long id) {
-        repo.delete(get(id));
+        Customer customer = get(id);
+        deletedAccounts.remember(customer.getEmail(), identities.findSubjectByCustomerId(id));
+        repo.delete(customer);
     }
 
     private String normalize(String email) {
