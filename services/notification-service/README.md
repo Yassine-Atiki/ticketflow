@@ -45,3 +45,34 @@ Pour tester la branche de configuration en Docker, définir la même variable `S
 ```
 
 Le test HTTP embarque son propre serveur et désactive Config Server et Eureka. Ce socle expose la santé technique. Le service métier sera piloté par Kafka, avec une route Gateway et un contrat OpenAPI uniquement si une API HTTP métier est définie. Les tests couvrent notamment la résolution du destinataire Customer (préférence absente = réponse incomplète, 404 = `SKIPPED`, erreurs temporaires bornées), l'intercepteur OAuth2 machine-to-machine, le chargement de contexte avec l'intégration Customer active, et le refus par défaut des chemins HTTP non prévus.
+
+## Vérification Réelle Resend (optionnelle, isolée)
+
+Un test d'intégration optionnel `ResendEmailSenderLiveTest` permet d'envoyer, via le véritable
+adaptateur `ResendEmailSender`, un seul email de confirmation fictive à une adresse de test
+que vous contrôlez. Il n'utilise aucun contexte Spring, aucun message Kafka, aucune donnée de
+base, ni Booking, Customer, Event ou Keycloak ; il émet exactement un appel avec la clé
+d'idempotence existante `booking-confirmed/{identifiant unique}` et, en cas de résultat
+incertain, il échoue sans nouvelle tentative aveugle : vérifiez dans la console Resend si la
+clé d'idempotence apparaît avant de relancer.
+
+Prérequis : un compte Resend avec une clé d'API valide (`NOTIFICATION_RESEND_API_KEY`), un
+expéditeur `NOTIFICATION_EMAIL_FROM` autorisé (chez Resend, l'adresse ou le domaine
+d'expédition doit être vérifié ; sans domaine vérifié, l'adresse de test fournie par Resend
+ne peut envoyer qu'à l'adresse du propriétaire du compte), et un destinataire
+`NOTIFICATION_TEST_EMAIL_TO` sous votre contrôle. Ne saisissez jamais ces valeurs dans le
+dépôt ni dans les logs ; fournissez-les uniquement comme variables d'environnement locales.
+
+Commande PowerShell exacte pour lancer uniquement ce test réel :
+
+```powershell
+$env:NOTIFICATION_RESEND_LIVE = "true"
+$env:NOTIFICATION_RESEND_API_KEY = "<clé API Resend>"
+$env:NOTIFICATION_EMAIL_FROM = "TicketFlow <adresse expéditeur vérifiée>"
+$env:NOTIFICATION_TEST_EMAIL_TO = "<adresse de test que vous contrôlez>"
+mvn -B -ntp -pl services/notification-service test "-Dtest=ResendEmailSenderLiveTest"
+Remove-Item Env:NOTIFICATION_RESEND_LIVE, Env:NOTIFICATION_RESEND_API_KEY, Env:NOTIFICATION_EMAIL_FROM, Env:NOTIFICATION_TEST_EMAIL_TO
+```
+
+Sans `NOTIFICATION_RESEND_LIVE=true`, le test reste désactivé et aucun email n'est envoyé lors
+d'un `mvn test` normal.

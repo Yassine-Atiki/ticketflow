@@ -11,6 +11,26 @@ FR-014 prévoit les confirmations, rappels et changements importants via les can
 - Bascules : `notification.customer.enabled` active l'intégration Feign/OAuth2 ; `notification.delivery.enabled` exige à la fois l'intégration Customer et un `EmailSender`, sinon le démarrage échoue explicitement plutôt que d'ignorer silencieusement des confirmations. `notification.email.provider=resend` sélectionne l'adaptateur Resend (`NOTIFICATION_RESEND_API_KEY`, `NOTIFICATION_EMAIL_FROM` en environnement uniquement).
 - Sécurité HTTP locale : les chemins techniques (actuator, OpenAPI, Swagger UI) restent ouverts ; tout autre chemin HTTP est refusé tant qu'aucune API métier autorisée n'est définie. Le consommateur Kafka reste désactivé par défaut (`notification.booking-listener.enabled`).
 
+## Intégration Booking (contrats validés)
+
+- `GET /api/v1/internal/bookings/{bookingId}/notification-snapshot` et
+  `GET /api/v1/internal/events/{eventId}/bookings?status=CONFIRMED&page=0&size=50` sont consommés
+  par le client `notificationBookingClient` avec la registration `notification-booking-m2m`
+  (client `notification-service-m2m`, audience `booking-api`, rôle realm
+  `booking:notification:read`).
+- L'écriture paginée reste une lecture à un instant donné : ce n'est pas un instantané durable
+  des réservations affectées. La rétention durable avant compensation d'une annulation doit
+  être coordonnée entre équipes, et chaque réservation est revalidée avant tout envoi.
+- La page retournée doit échoer la requête (`page`, `size`), rester cohérente avec
+  `totalElements`/`totalPages`, autoriser une page finale partielle et refuser une page hors
+  limites ; un doublon de `bookingId` au sein d'une même page est une réponse invalide.
+- Seul le statut `CONFIRMED` est accepté sur la consultation paginée ; toute erreur HTTP,
+  timeout, réponse incomplète ou incohérente reste réessayable bornée sans jamais supposer
+  l'absence de réservations ni une confirmation.
+- Un test réel Resend optionnel et isolé (`ResendEmailSenderLiveTest`) est documenté dans le
+  README : désactivé par défaut, il n'envoie qu'un email fictif unique à une adresse de test
+  contrôlée, avec clé d'idempotence existante et sans nouvelle tentative aveugle.
+
 ## Flux cible
 
 1. Consommer un événement dont le producteur et le schéma versionné sont confirmés, avec un identifiant d'événement stable.

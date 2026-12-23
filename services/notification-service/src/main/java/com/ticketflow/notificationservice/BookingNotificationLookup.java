@@ -2,7 +2,10 @@ package com.ticketflow.notificationservice;
 
 import com.ticketflow.notificationservice.client.BookingNotificationClient;
 import com.ticketflow.notificationservice.dto.BookingNotificationSnapshotResponse;
+import com.ticketflow.notificationservice.dto.NotificationBookingSummaryResponse;
+import com.ticketflow.notificationservice.dto.NotificationEventBookingsPageResponse;
 import feign.FeignException;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -50,5 +53,47 @@ public class BookingNotificationLookup {
         return findSnapshot(bookingId)
                 .map(BookingNotificationSnapshotResponse::confirmedBooking)
                 .orElse(false);
+    }
+
+    /**
+     * Reads one page of the CONFIRMED bookings of an event over the validated contract.
+     * The result is a point-in-time listing, never a durable snapshot: callers must persist
+     * their own deduplicated records and revalidate each booking before acting, and no
+     * notification or compensation is triggered here. HTTP or timeout failures never imply
+     * that no booking exists: they stay retryable bounded errors.
+     */
+    public List<NotificationBookingSummaryResponse> confirmedBookings(UUID eventId, int page, int size) {
+        if (eventId == null || page < 0 || size < 1 || size > 50) {
+            throw new IllegalArgumentException("Invalid Booking event bookings request");
+        }
+        NotificationEventBookingsPageResponse response;
+        try {
+            response = bookingClient.listEventBookings(eventId, "CONFIRMED", page, size);
+        } catch (FeignException failure) {
+            throw new IllegalStateException("Booking event bookings lookup failed");
+        }
+        if (response == null || !response.complete()) {
+            throw new IllegalStateException("Booking event bookings response is incomplete");
+        }
+        if (!response.consistentWith(page, size)) {
+            throw new IllegalStateException("Booking event bookings response is inconsistent");
+        }
+        for (var summary : response.content()) {
+            if (summary == null || !summary.complete()) {
+                throw new IllegalStateException("Booking event bookings response is incomplete");
+            }
+            if (!summary.confirmedStatus()) {
+                throw new IllegalStateException(
+                        "Booking event bookings response contains an unexpected booking status");
+            }
+        }
+        var bookingIds = new java.util.HashSet<UUID>();
+        for (var summary : response.content()) {
+            if (!bookingIds.add(summary.bookingId())) {
+                throw new IllegalStateException(
+                        "Booking event bookings response contains a duplicate booking");
+            }
+        }
+        return List.copyOf(response.content());
     }
 }

@@ -47,6 +47,19 @@ class BookingNotificationHttpTest {
     private static final UUID UNAVAILABLE_BOOKING_ID = UUID.randomUUID();
     private static final UUID SLOW_BOOKING_ID = UUID.randomUUID();
     private static final String TEST_ACCESS_TOKEN = "notification-m2m-test-token";
+    private static final UUID LISTING_EVENT_ID = UUID.randomUUID();
+    private static final UUID LISTING_NEWEST_BOOKING = UUID.randomUUID();
+    private static final UUID LISTING_MIDDLE_BOOKING = UUID.randomUUID();
+    private static final UUID LISTING_OLDEST_BOOKING = UUID.randomUUID();
+    private static final UUID LISTING_EMPTY_EVENT_ID = UUID.randomUUID();
+    private static final UUID LISTING_INCOMPLETE_EVENT_ID = UUID.randomUUID();
+    private static final UUID LISTING_INCONSISTENT_EVENT_ID = UUID.randomUUID();
+    private static final UUID LISTING_UNEXPECTED_STATUS_EVENT_ID = UUID.randomUUID();
+    private static final UUID LISTING_DUPLICATE_EVENT_ID = UUID.randomUUID();
+    private static final UUID LISTING_UNAUTHORIZED_EVENT_ID = UUID.randomUUID();
+    private static final UUID LISTING_FORBIDDEN_EVENT_ID = UUID.randomUUID();
+    private static final UUID LISTING_UNAVAILABLE_EVENT_ID = UUID.randomUUID();
+    private static final UUID LISTING_SLOW_EVENT_ID = UUID.randomUUID();
     private static final AtomicInteger TOKEN_REQUESTS = new AtomicInteger();
     private static HttpServer server;
 
@@ -120,6 +133,98 @@ class BookingNotificationHttpTest {
                     sendJson(exchange, 200, snapshot(bookingId, "CONFIRMED"));
                 } else {
                     sendJson(exchange, 404, "{\"code\":\"BOOKING_NOT_FOUND\"}");
+                }
+            }
+        });
+        server.createContext("/api/v1/internal/events/", exchange -> {
+            try (exchange) {
+                if (!List.of("Bearer " + TEST_ACCESS_TOKEN).equals(
+                        exchange.getRequestHeaders().get("Authorization"))) {
+                    sendJson(exchange, 401, "{\"code\":\"UNAUTHORIZED\"}");
+                    return;
+                }
+                String path = exchange.getRequestURI().getPath();
+                String prefix = "/api/v1/internal/events/";
+                String suffix = "/bookings";
+                UUID eventId = UUID.fromString(path.substring(
+                        prefix.length(), path.indexOf(suffix)));
+                var parameters = java.util.Arrays.stream(
+                                exchange.getRequestURI().getRawQuery().split("&"))
+                        .map(parameter -> parameter.split("=", 2))
+                        .collect(java.util.stream.Collectors.toMap(
+                                parts -> parts[0], parts -> parts[1]));
+                if (!"CONFIRMED".equals(parameters.get("status"))) {
+                    sendJson(exchange, 400, "{\"code\":\"VALIDATION_ERROR\"}");
+                    return;
+                }
+                int page = Integer.parseInt(parameters.get("page"));
+                int size = Integer.parseInt(parameters.get("size"));
+                if (LISTING_EVENT_ID.equals(eventId)) {
+                    var ordered = List.of(LISTING_NEWEST_BOOKING, LISTING_MIDDLE_BOOKING,
+                            LISTING_OLDEST_BOOKING);
+                    var slice = ordered.subList(page * size, Math.min(ordered.size(),
+                            (page + 1) * size));
+                    StringBuilder json = new StringBuilder("{\"content\":[");
+                    for (UUID bookingId : slice) {
+                        if (json.length() > "{\"content\":[".length()) {
+                            json.append(',');
+                        }
+                        json.append("{\"bookingId\":\"").append(bookingId)
+                                .append("\",\"customerId\":\"").append(CUSTOMER_ID)
+                                .append("\",\"status\":\"CONFIRMED\"}");
+                    }
+                    json.append("],\"page\":").append(page)
+                            .append(",\"size\":").append(size)
+                            .append(",\"totalElements\":3")
+                            .append(",\"totalPages\":").append(size >= 3 ? 1 : 2)
+                            .append('}');
+                    sendJson(exchange, 200, json.toString());
+                } else if (LISTING_EMPTY_EVENT_ID.equals(eventId)) {
+                    sendJson(exchange, 200,
+                            "{\"content\":[],\"page\":" + page + ",\"size\":" + size
+                                    + ",\"totalElements\":0,\"totalPages\":0}");
+                } else if (LISTING_INCOMPLETE_EVENT_ID.equals(eventId)) {
+                    sendJson(exchange, 200,
+                            "{\"content\":[{\"bookingId\":\"" + LISTING_NEWEST_BOOKING
+                                    + "\",\"customerId\":\"" + CUSTOMER_ID
+                                    + "\",\"status\":\"CONFIRMED\"}]}");
+                } else if (LISTING_INCONSISTENT_EVENT_ID.equals(eventId)) {
+                    sendJson(exchange, 200,
+                            "{\"content\":[],\"page\":7,\"size\":" + size
+                                    + ",\"totalElements\":0,\"totalPages\":0}");
+                } else if (LISTING_UNEXPECTED_STATUS_EVENT_ID.equals(eventId)) {
+                    sendJson(exchange, 200,
+                            "{\"content\":[{\"bookingId\":\"" + LISTING_NEWEST_BOOKING
+                                    + "\",\"customerId\":\"" + CUSTOMER_ID
+                                    + "\",\"status\":\"CANCELLED\"}],\"page\":0,\"size\":"
+                                    + size + ",\"totalElements\":1,\"totalPages\":1}");
+                } else if (LISTING_DUPLICATE_EVENT_ID.equals(eventId)) {
+                    sendJson(exchange, 200,
+                            "{\"content\":[{\"bookingId\":\"" + LISTING_NEWEST_BOOKING
+                                    + "\",\"customerId\":\"" + CUSTOMER_ID
+                                    + "\",\"status\":\"CONFIRMED\"},{\"bookingId\":\""
+                                    + LISTING_NEWEST_BOOKING + "\",\"customerId\":\"" + CUSTOMER_ID
+                                    + "\",\"status\":\"CONFIRMED\"}],\"page\":0,\"size\":2"
+                                    + ",\"totalElements\":2,\"totalPages\":1}");
+                } else if (LISTING_UNAUTHORIZED_EVENT_ID.equals(eventId)) {
+                    sendJson(exchange, 401, "{\"code\":\"UNAUTHORIZED\"}");
+                } else if (LISTING_FORBIDDEN_EVENT_ID.equals(eventId)) {
+                    sendJson(exchange, 403, "{\"code\":\"FORBIDDEN\"}");
+                } else if (LISTING_UNAVAILABLE_EVENT_ID.equals(eventId)) {
+                    sendJson(exchange, 503, "{\"code\":\"UNAVAILABLE\"}");
+                } else if (LISTING_SLOW_EVENT_ID.equals(eventId)) {
+                    try {
+                        Thread.sleep(1500);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    sendJson(exchange, 200,
+                            "{\"content\":[],\"page\":0,\"size\":" + size
+                                    + ",\"totalElements\":0,\"totalPages\":0}");
+                } else {
+                    sendJson(exchange, 200,
+                            "{\"content\":[],\"page\":0,\"size\":" + size
+                                    + ",\"totalElements\":0,\"totalPages\":0}");
                 }
             }
         });
@@ -216,6 +321,70 @@ class BookingNotificationHttpTest {
         assertThat(bookingClient.findNotificationSnapshot(BOOKING_ID).status())
                 .isEqualTo("CONFIRMED");
         assertThat(TOKEN_REQUESTS.get()).isEqualTo(tokensBefore + 1);
+        assertThat(lookup.confirmedBookings(LISTING_EVENT_ID, 0, 50)).hasSize(3);
+        assertThat(TOKEN_REQUESTS.get()).isEqualTo(tokensBefore + 1);
+    }
+
+    @Test
+    void listsConfirmedEventBookingsAcrossPagesWithStableOrdering() {
+        var firstPage = lookup.confirmedBookings(LISTING_EVENT_ID, 0, 2);
+        assertThat(firstPage).hasSize(2);
+        assertThat(firstPage.get(0).bookingId()).isEqualTo(LISTING_NEWEST_BOOKING);
+        assertThat(firstPage.get(1).bookingId()).isEqualTo(LISTING_MIDDLE_BOOKING);
+        assertThat(firstPage).allSatisfy(summary -> {
+            assertThat(summary.customerId()).isEqualTo(CUSTOMER_ID);
+            assertThat(summary.status()).isEqualTo("CONFIRMED");
+        });
+        var secondPage = lookup.confirmedBookings(LISTING_EVENT_ID, 1, 2);
+        assertThat(secondPage).hasSize(1);
+        assertThat(secondPage.get(0).bookingId()).isEqualTo(LISTING_OLDEST_BOOKING);
+        var fullPage = lookup.confirmedBookings(LISTING_EVENT_ID, 0, 50);
+        assertThat(fullPage).hasSize(3);
+    }
+
+    @Test
+    void acceptsAnEmptyListingPageWithoutAssumingBookings() {
+        assertThat(lookup.confirmedBookings(LISTING_EMPTY_EVENT_ID, 0, 50)).isEmpty();
+    }
+
+    @Test
+    void rejectsIncompleteListingResponsesOverHttp() {
+        assertThatThrownBy(() -> lookup.confirmedBookings(LISTING_INCOMPLETE_EVENT_ID, 0, 50))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("incomplete");
+    }
+
+    @Test
+    void rejectsInconsistentListingMetadataOverHttp() {
+        assertThatThrownBy(() -> lookup.confirmedBookings(LISTING_INCONSISTENT_EVENT_ID, 0, 50))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("inconsistent");
+    }
+
+    @Test
+    void rejectsUnexpectedListingStatusesOverHttp() {
+        assertThatThrownBy(() -> lookup.confirmedBookings(
+                LISTING_UNEXPECTED_STATUS_EVENT_ID, 0, 50))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("unexpected booking status");
+    }
+
+    @Test
+    void rejectsDuplicateBookingIdsInsideOnePageOverHttp() {
+        assertThatThrownBy(() -> lookup.confirmedBookings(LISTING_DUPLICATE_EVENT_ID, 0, 2))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("duplicate booking");
+    }
+
+    @Test
+    void wrapsListingHttpFailuresAndTimeoutsAsRetryableErrors() {
+        for (UUID eventId : List.of(
+                LISTING_UNAUTHORIZED_EVENT_ID, LISTING_FORBIDDEN_EVENT_ID,
+                LISTING_UNAVAILABLE_EVENT_ID, LISTING_SLOW_EVENT_ID)) {
+            assertThatThrownBy(() -> lookup.confirmedBookings(eventId, 0, 50))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Booking event bookings lookup failed");
+        }
     }
 
     private static String snapshot(UUID bookingId, String status) {
