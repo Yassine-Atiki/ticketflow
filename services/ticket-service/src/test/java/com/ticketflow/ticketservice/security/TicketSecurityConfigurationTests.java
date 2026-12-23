@@ -23,6 +23,12 @@ class TicketSecurityConfigurationTests {
                 Instant.now().plusSeconds(60))).hasErrors());
         assertTrue(validator.validate(token(ISSUER, "ticket-service", Instant.now().minusSeconds(120)))
                 .hasErrors());
+        var noAudience = Jwt.withTokenValue("test").header("alg", "RS256").issuer(ISSUER)
+                .subject("customer-a").expiresAt(Instant.now().plusSeconds(60)).build();
+        assertTrue(validator.validate(noAudience).hasErrors());
+        var noSubject = Jwt.withTokenValue("test").header("alg", "RS256").issuer(ISSUER)
+                .audience(List.of("ticket-service")).expiresAt(Instant.now().plusSeconds(60)).build();
+        assertTrue(validator.validate(noSubject).hasErrors());
     }
 
     private Jwt token(String issuer, String audience, Instant expiry) {
