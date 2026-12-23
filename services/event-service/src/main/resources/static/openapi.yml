@@ -295,16 +295,21 @@ paths:
       description: |
         Toutes les lignes concernent le même événement. Chaque ticketTierId doit être
         distinct (doublon = 400) et appartenir à cet événement (sinon 404).
-        Si une seule ligne manque de places, 409 INSUFFICIENT_CAPACITY et aucune
-        modification du stock ni enregistrement de réservation, pour toutes les lignes.
-        La clé de déduplication persistante globale est bookingId seul.
-        L'empreinte comparée est l'événement et l'ensemble des couples
-        (ticketTierId, quantity), indépendamment de l'ordre des lignes.
-        Premier succès = 201. Rejeu identique encore RESERVED = 200 avec la réponse
-        initiale enregistrée, sans nouvelle décrémentation. Même bookingId avec des
-        données différentes, ou déjà RELEASED = 409 IDEMPOTENCY_CONFLICT.
-        Les détails de rejeu et de réponse sont confirmés avec Booking
-        selon le retour du responsable Event.
+        Si une seule ligne manque de places, la demande entière est refusée avec
+        409 INSUFFICIENT_CAPACITY, sans modification du stock ni enregistrement
+        d'une réservation.
+
+        La clé de déduplication persistante est le bookingId, global à tous les
+        événements. L'empreinte comparée comprend l'événement et l'ensemble des
+        couples (ticketTierId, quantity), indépendamment de l'ordre des lignes.
+
+        Le premier succès renvoie 201. Le rejeu identique d'une réservation encore
+        active renvoie 200 avec la réponse initiale, sans nouvelle décrémentation.
+
+        Un bookingId associé à un autre événement, ou des lignes différentes pour une
+        réservation encore active, renvoie 409 IDEMPOTENCY_CONFLICT. Une retenue
+        demandée pour le même événement et le même bookingId après libération ou
+        compensation renvoie 409 RESERVATION_ALREADY_RELEASED sans modifier le stock.
       parameters:
         - $ref: '#/components/parameters/EventId'
       requestBody:
@@ -321,7 +326,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/CapacityResponse'
         '200':
-          description: Rejeu identique ; réponse de réservation initiale sans effet supplémentaire
+          description: Rejeu identique avec la réponse initiale et sans effet supplémentaire
           content:
             application/json:
               schema:
@@ -331,7 +336,10 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: INSUFFICIENT_CAPACITY ou IDEMPOTENCY_CONFLICT ; aucune modification
+          description: >
+            INSUFFICIENT_CAPACITY si le stock est insuffisant, IDEMPOTENCY_CONFLICT
+            si l'identifiant ou les données sont contradictoires, ou
+            RESERVATION_ALREADY_RELEASED si la retenue a déjà été libérée ou compensée.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -348,35 +356,40 @@ paths:
         - url: http://localhost:8082
           description: Accès direct uniquement pour les échanges internes
       operationId: releaseCapacity
-      summary: Libérer atomiquement toutes les lignes du Booking
+      summary: Libérer ou compenser atomiquement la retenue du Booking
       description: |
-        Sans corps : les quantités et catégories sont retrouvées dans la réservation
-        persistée. Aucune libération partielle. La libération reste possible même
-        si l'événement est fermé ou annulé.
-        Premier succès = 200. Rejeu identique = 200 avec la réponse de libération
-        initiale enregistrée, sans restituer les places une deuxième fois.
-        bookingId inconnu = 404. bookingId connu pour un autre événement = 409
-        IDEMPOTENCY_CONFLICT (libération contradictoire), sans effet sur le stock.
-        Ces détails sont confirmés avec Booking selon le retour du responsable Event.
+        La requête est envoyée sans corps. Si une retenue non libérée existe,
+        Event restitue atomiquement toutes ses lignes. La libération reste possible
+        sur un événement fermé ou annulé. Un rejeu renvoie 204 sans restituer les
+        places une seconde fois.
+
+        Si l'événement existe et que le bookingId est inconnu, Event enregistre une
+        compensation persistante sans modifier le stock et renvoie 204.
+        Une retenue tardive pour ce même événement et ce même bookingId est
+        ensuite refusée avec 409 RESERVATION_ALREADY_RELEASED.
+
+        Un événement introuvable renvoie 404. Un bookingId associé à un autre
+        événement renvoie 409 IDEMPOTENCY_CONFLICT sans modifier le stock.
       parameters:
         - $ref: '#/components/parameters/EventId'
         - $ref: '#/components/parameters/BookingId'
       responses:
-        '200':
-          description: Toutes les lignes libérées ou réponse initiale de libération rejouée
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CapacityResponse'
+        '204':
+          description: Libération, rejeu ou compensation enregistré avec succès. Réponse sans corps.
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: Libération contradictoire (bookingId associé à un autre événement)
+        '404':
+          description: Événement introuvable
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: IDEMPOTENCY_CONFLICT si le bookingId est associé à un autre événement
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
 
 components:
   securitySchemes:
