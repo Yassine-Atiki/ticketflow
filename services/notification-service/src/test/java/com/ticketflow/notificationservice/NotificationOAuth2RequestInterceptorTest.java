@@ -31,7 +31,8 @@ class NotificationOAuth2RequestInterceptorTest {
     private static java.util.stream.Stream<String> registrations() {
         return java.util.stream.Stream.of(
                 CustomerFeignOAuth2Config.REGISTRATION_ID,
-                BookingFeignOAuth2Config.REGISTRATION_ID);
+                BookingFeignOAuth2Config.REGISTRATION_ID,
+                com.ticketflow.notificationservice.client.EventFeignOAuth2Config.REGISTRATION_ID);
     }
 
     @ParameterizedTest

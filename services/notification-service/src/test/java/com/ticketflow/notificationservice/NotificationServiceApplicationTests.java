@@ -49,6 +49,9 @@ class NotificationServiceApplicationTests {
             org.assertj.core.api.Assertions.assertThatThrownBy(() ->
                             context.getBean(com.ticketflow.notificationservice.client.CustomerClient.class))
                     .isInstanceOf(Exception.class);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                            context.getBean(com.ticketflow.notificationservice.client.EventNotificationClient.class))
+                    .isInstanceOf(Exception.class);
         } finally {
             context.close();
         }

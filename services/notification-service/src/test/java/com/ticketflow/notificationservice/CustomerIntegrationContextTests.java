@@ -46,6 +46,9 @@ class CustomerIntegrationContextTests {
         assertThatThrownBy(() -> context.getBean(
                         com.ticketflow.notificationservice.client.BookingNotificationClient.class))
                 .isInstanceOf(Exception.class);
+        assertThatThrownBy(() -> context.getBean(
+                        com.ticketflow.notificationservice.client.EventNotificationClient.class))
+                .isInstanceOf(Exception.class);
     }
 
     @Test

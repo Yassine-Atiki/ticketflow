@@ -31,6 +31,26 @@ FR-014 prévoit les confirmations, rappels et changements importants via les can
   README : désactivé par défaut, il n'envoie qu'un email fictif unique à une adresse de test
   contrôlée, avec clé d'idempotence existante et sans nouvelle tentative aveugle.
 
+## Intégration Event (contrat validé)
+
+- `GET /api/v1/internal/events/{eventId}/notification-snapshot` est consommé par le client
+  `notificationEventClient` avec la registration `notification-event-m2m` (client
+  `notification-service-m2m`, secret environnement). La réponse est validée champ par champ :
+  `eventId` doit échoer la requête, le statut doit être l'un des quatre statuts validés
+  (`DRAFT`, `PUBLISHED`, `CLOSED`, `CANCELLED`), les dates ISO 8601 UTC doivent être
+  cohérentes (`endDate` après `startDate`) et le lieu doit être complet. Un 404 contractuel
+  donne `Optional.empty` ; toute autre erreur HTTP, timeout ou réponse invalide reste
+  réessayable bornée sans jamais supposer l'événement absent.
+- Sécurité : audience JWT validée par le contrat `event-service` et rôle realm proposé
+  `event:notification:read`. Le scope OAuth2 `event-api` demande la validation de Yassine :
+  il ne faut pas confondre le scope OAuth2 (accordé au token par le client scope Keycloak)
+  avec l'audience JWT exigée par le resource server Event. Point restant à aligner avec
+  Oumaima/Yassine : le client scope realm actuel expose une audience `event-api`, alors que le
+  contrat validé cite l'audience `event-service` ; l'un des deux côtés (mapper d'audience côté
+  realm ou audience acceptée par Event) doit être ajusté avant activation.
+- Aucune décision de rappel n'est prise ici : les statuts autorisant les rappels et les
+  changements restent à valider avec Oumaima ; les deux traitements demeurent désactivés.
+
 ## Flux cible
 
 1. Consommer un événement dont le producteur et le schéma versionné sont confirmés, avec un identifiant d'événement stable.
