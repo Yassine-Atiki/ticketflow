@@ -99,15 +99,22 @@ class BookingEventCatalogHttpTest {
                         StandardCharsets.UTF_8
                 );
 
+                String expectedAuthorization = "Basic "
+                        + java.util.Base64.getEncoder().encodeToString(
+                                "booking-service-m2m:test-secret"
+                                        .getBytes(StandardCharsets.UTF_8)
+                        );
+
+                List<String> parameters = List.of(requestBody.split("&"));
+
                 if (!"POST".equals(exchange.getRequestMethod())
-                        || !"/token".equals(
-                        exchange.getRequestURI().getPath())
-                        || !requestBody.contains(
-                        "grant_type=client_credentials")
-                        || !requestBody.contains(
-                        "client_id=booking-service-m2m")
-                        || !requestBody.contains(
-                        "client_secret=test-secret")) {
+                        || !"/token".equals(exchange.getRequestURI().getPath())
+                        || !parameters.contains("grant_type=client_credentials")
+                        || !parameters.contains("scope=event-api")
+                        || !expectedAuthorization.equals(
+                                exchange.getRequestHeaders().getFirst("Authorization"))
+                        || parameters.stream().anyMatch(
+                                parameter -> parameter.startsWith("client_secret="))) {
 
                     sendJson(exchange, 400, """
                             {"error":"invalid_request"}
@@ -376,7 +383,7 @@ class BookingEventCatalogHttpTest {
         );
 
         registry.add(
-                "spring.security.oauth2.client.provider.keycloak-m2m.token-uri",
+                "spring.security.oauth2.client.provider.keycloak.token-uri",
                 () -> baseUrl + "/token"
         );
     }

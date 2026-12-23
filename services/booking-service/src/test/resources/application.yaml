@@ -33,19 +33,20 @@ spring:
   # Configuration OAuth2 reservee aux tests
   security:
     oauth2:
-      client:
+       client:
         registration:
           booking-m2m:
-            provider: keycloak-m2m
+            provider: keycloak
             client-id: booking-service-m2m
             client-secret: test-secret
             authorization-grant-type: client_credentials
-            client-authentication-method: client_secret_post
+            client-authentication-method: client_secret_basic
+            scope:
+              - event-api
 
         provider:
-          keycloak-m2m:
+          keycloak:
             token-uri: http://127.0.0.1:1/token
-
 server:
   port: 0
 
