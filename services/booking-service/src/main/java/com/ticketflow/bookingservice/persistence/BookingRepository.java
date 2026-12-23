@@ -33,6 +33,8 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
             Pageable pageable
     );
 
+    Page<Booking> findAllByEventIdAndStatus(UUID eventId, String status, Pageable pageable);
+
     @EntityGraph(attributePaths = "lines")
     Optional<Booking> findByIdAndCustomerId(UUID id, UUID customerId);
 

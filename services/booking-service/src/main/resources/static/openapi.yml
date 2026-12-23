@@ -216,6 +216,69 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /api/v1/internal/events/{eventId}/bookings:
+    get:
+      tags: [Bookings]
+      summary: Réservations d'un événement pour Notification Service (M2M, paginé)
+      description: |
+        Réservé au client OAuth2 `notification-service-m2m` (client credentials, audience `booking-api`)
+        porteur du rôle realm `booking:notification:read`. Retourne, pour un événement et un statut
+        donnés, une page de résumés limités à `bookingId`, `customerId` et `status` : aucun montant,
+        référence de paiement, motif d'annulation ni ligne de réservation n'est exposé.
+        Pagination à partir de 0, au plus 50 éléments par page, ordre stable `createdAt` puis `id`
+        décroissants. Une absence de correspondance renvoie HTTP 200 avec une liste vide.
+        Cette consultation paginée est une lecture à un instant donné : elle ne constitue pas un
+        instantané durable des réservations affectées. Un consommateur qui doit traiter une
+        cette consultation paginée ne garantit pas cette conservation : la rétention durable des
+        réservations concernées par une annulation d'événement doit être coordonnée entre les
+        équipes avant l'exécution de la compensation. Endpoint interne non routé par la Gateway.
+      operationId: listEventBookingsForNotification
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          description: Identifiant de l'événement
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: true
+          description: Statut exact ; seul `CONFIRMED` est accepté (contrat validé)
+          schema:
+            type: string
+            enum: [CONFIRMED]
+        - name: page
+          in: query
+          required: false
+          description: Page à partir de 0
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          required: false
+          description: Taille de page, entre 1 et 50
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 50
+      responses:
+        '200':
+          description: Page de résumés minimaux (liste vide possible)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationEventBookingsPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -349,6 +412,40 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BookingResponse'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+
+    NotificationBookingSummary:
+      type: object
+      required: [bookingId, customerId, status]
+      description: Résumé minimal d'une réservation exposé à Notification Service.
+      properties:
+        bookingId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+
+    NotificationEventBookingsPage:
+      type: object
+      description: |
+        Page de résumés minimaux des réservations d'un événement. Lecture ponctuelle, sans
+        valeur d'instantané durable avant compensation.
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotificationBookingSummary'
         page:
           type: integer
         size:

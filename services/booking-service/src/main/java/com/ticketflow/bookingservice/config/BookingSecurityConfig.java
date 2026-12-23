@@ -36,15 +36,19 @@ public class BookingSecurityConfig {
                 .matcher(HttpMethod.GET, "/api/v1/me/bookings");
         var cancelBooking = PathPatternRequestMatcher.withDefaults()
                 .matcher(HttpMethod.POST, "/api/v1/bookings/{id}/cancel");
-        // Exact matcher: no blanket permission is granted on /api/v1/internal/**.
+        // Exact matchers: no blanket permission is granted on /api/v1/internal/**.
         var notificationSnapshot = PathPatternRequestMatcher.withDefaults()
                 .matcher(HttpMethod.GET,
                         "/api/v1/internal/bookings/{bookingId}/notification-snapshot");
+        var eventBookings = PathPatternRequestMatcher.withDefaults()
+                .matcher(HttpMethod.GET,
+                        "/api/v1/internal/events/{eventId}/bookings");
         http.securityMatcher(new OrRequestMatcher(
-                        createBooking, getBooking, listBookings, cancelBooking, notificationSnapshot
+                        createBooking, getBooking, listBookings, cancelBooking,
+                        notificationSnapshot, eventBookings
                 ))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(notificationSnapshot)
+                        .requestMatchers(notificationSnapshot, eventBookings)
                         .hasRole("BOOKING_NOTIFICATION_READ")
                         .anyRequest().authenticated())
                 .sessionManagement(session ->
