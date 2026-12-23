@@ -1,0 +1,178 @@
+\# Configuration M2M — Booking Service
+
+
+
+\## Objectif
+
+
+
+Le client technique `booking-service-m2m` permet à Booking Service
+
+de communiquer avec Event Service via OAuth2 Client Credentials.
+
+
+
+\## Nouvelle installation
+
+
+
+Le fichier `ticketflow-realm.json` contient la configuration
+
+du client technique et son association avec le scope `event-api`.
+
+
+
+Le secret du client doit être récupéré depuis Keycloak et
+
+configuré dans l'environnement local de Booking.
+
+
+
+Aucun secret ne doit être enregistré dans Git.
+
+
+
+\## Mise à jour d'une instance Keycloak existante
+
+
+
+Ne pas supprimer le realm ticketflow, les utilisateurs,
+
+les bases PostgreSQL ou les volumes Docker.
+
+
+
+1\. Ouvrir la console d'administration Keycloak.
+
+2\. Sélectionner le realm `ticketflow`.
+
+3\. Aller dans Clients.
+
+4\. Si le client n'existe pas, créer un client OpenID Connect
+
+&#x20;  nommé `booking-service-m2m`.
+
+5\. Configurer :
+
+&#x20;  - Client Authentication : ON
+
+&#x20;  - Service Accounts Roles : ON
+
+&#x20;  - Standard Flow : OFF
+
+&#x20;  - Direct Access Grants : OFF
+
+&#x20;  - Implicit Flow : OFF
+
+&#x20;  - Device Authorization Grant : OFF
+
+&#x20;  - CIBA Grant : OFF
+
+&#x20;  - Full Scope Allowed : OFF
+
+6\. Dans Client Scopes, conserver le scope `basic` comme
+
+&#x20;  scope par défaut et associer le scope existant `event-api`
+
+&#x20;  comme scope optionnel.
+
+7\. Vérifier que le mapper d'audience du scope `event-api`
+
+&#x20;  cible `event-service`.
+
+8\. Si le client existe déjà, conserver son identifiant,
+
+&#x20;  son compte de service et son secret.
+
+9\. Récupérer le Client Secret depuis l'onglet Credentials.
+
+
+
+\## Variables d'environnement Booking
+
+
+
+\- `BOOKING\_M2M\_CLIENT\_SECRET` : secret du client technique.
+
+\- `BOOKING\_M2M\_TOKEN\_URI` : endpoint de délivrance des jetons.
+
+
+
+Endpoint local par défaut :
+
+
+
+http://localhost:8180/realms/ticketflow/protocol/openid-connect/token
+
+
+
+Booking utilise :
+
+\- Client ID : `booking-service-m2m`
+
+\- Grant type : `client\_credentials`
+
+\- Client authentication method : `client\_secret\_basic`
+
+\- Scope : `event-api`
+
+
+
+\## Variables d'environnement Event
+
+
+
+\- `EVENT\_BOOKING\_CLIENT\_ID=booking-service-m2m`
+
+\- `EVENT\_BOOKING\_SUBJECT` : claim `sub` du jeton du compte de service.
+
+
+
+Le subject doit être récupéré depuis l'instance Keycloak utilisée.
+
+Il ne doit pas être remplacé par un UUID provenant d'une autre instance.
+
+
+
+\## Vérification
+
+
+
+Obtenir un jeton avec Client Credentials, authentification Basic
+
+et le scope `event-api`.
+
+
+
+Vérifier les claims suivants :
+
+\- `iss` : issuer du realm ticketflow utilisé.
+
+\- `azp` : booking-service-m2m.
+
+\- `aud` : contient event-service.
+
+\- `sub` : identifiant du compte de service.
+
+
+
+Ne pas publier les secrets ni les jetons dans les logs,
+
+les commits ou les Pull Requests.
+
+
+
+\## Intégration future avec Customer Service
+
+
+
+Le même client technique pourra être utilisé par Booking
+
+pour vérifier l'éligibilité des clients auprès de Customer Service.
+
+
+
+Les scopes, audiences et permissions Customer seront définis
+
+après coordination avec le responsable de Customer Service.
+

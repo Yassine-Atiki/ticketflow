@@ -28,6 +28,12 @@
         <module>services/api-gateway</module>
         <module>services/discovery-server</module>
         <module>services/config-server</module>
+        <module>services/ai-assistant-service</module>
+        <module>services/payment-service</module>
+        <module>services/ticket-service</module>
+        <module>services/event-service</module>
+        <module>services/booking-service</module>
+        <module>services/notification-service</module>
     </modules>
 
     <dependencyManagement>
