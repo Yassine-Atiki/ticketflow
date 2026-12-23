@@ -283,6 +283,81 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/internal/events/{eventId}/notification-snapshot:
+    get:
+      tags: [Internal]
+      servers:
+        - url: http://localhost:8082
+          description: Accès direct à Event Service pour les échanges internes
+      operationId: getNotificationSnapshot
+      summary: Lire le snapshot d'un événement pour Notification Service
+      description: |
+        Retourne les six champs nécessaires à Notification Service, quel que soit
+        le statut de l'événement.
+
+        Le jeton doit cibler l'audience event-service et contenir le rôle realm
+        event:notification:read. Event Service vérifie également que les claims
+        azp et sub correspondent au client et au compte technique Notification
+        configurés. L'endpoint est appelé directement sur Event Service.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          description: Identifiant de l'événement
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Snapshot de l'événement
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - eventId
+                  - status
+                  - startDate
+                  - endDate
+                  - venueId
+                  - venueName
+                properties:
+                  eventId:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum: [DRAFT, PUBLISHED, CLOSED, CANCELLED]
+                  startDate:
+                    type: string
+                    format: date-time
+                  endDate:
+                    type: string
+                    format: date-time
+                  venueId:
+                    type: integer
+                    format: int64
+                  venueName:
+                    type: string
+              example:
+                eventId: "24ad0c8f-3c59-4473-a740-ddb6c9304356"
+                status: PUBLISHED
+                startDate: "2027-02-10T18:00:00Z"
+                endDate: "2027-02-10T20:00:00Z"
+                venueId: 1
+                venueName: Salle validation Kafka
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Jeton absent ou invalide
+        '403':
+          description: Jeton valide sans autorisation de lire le snapshot
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+
 
   /api/v1/internal/events/{id}/capacity/reservations:
     post:

@@ -1,4 +1,4 @@
-package com.ticketflow.eventservice.security;
+package com.ticketflow.eventservice.config;
 
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
@@ -9,11 +9,8 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
@@ -22,14 +19,11 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-class EventSecurity {
+class SecurityConfig {
 
     @Bean
     SecurityFilterChain eventSecurityFilterChain(
@@ -39,38 +33,70 @@ class EventSecurity {
             @Value("${event.security.organizer-role:ORGANIZER}") String organizerRole,
             @Value("${event.security.admin-role:ADMIN}") String adminRole,
             @Value("${event.security.booking-client-id:}") String bookingClientId,
-            @Value("${event.security.booking-subject:}") String bookingSubject
+            @Value("${event.security.booking-subject:}") String bookingSubject,
+            @Value("${event.security.notification-client-id:}") String notificationClientId,
+            @Value("${event.security.notification-subject:}") String notificationSubject
     ) throws Exception {
         http.csrf(csrf -> csrf.disable())
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .sessionManagement(session ->
+                        session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/events", "/api/v1/events/{id}",
-                                "/actuator/health", "/swagger-ui.html", "/swagger-ui/**",
-                                "/openapi.yml", "/v3/api-docs/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/events").hasAnyRole("ORGANIZER", "ADMIN")
-                        .requestMatchers(HttpMethod.PATCH, "/api/v1/events/{id}/publish",
-                                "/api/v1/events/{id}/close", "/api/v1/events/{id}/cancel")
-                                .hasAnyRole("ORGANIZER", "ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/internal/events/{id}/capacity/reservations")
-                                .hasAuthority("BOOKING_CAPACITY")
-                        .requestMatchers(HttpMethod.DELETE, "/api/v1/internal/events/{id}/capacity/reservations/{bookingId}")
-                                .hasAuthority("BOOKING_CAPACITY")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/events",
+                                "/api/v1/events/{id}",
+                                "/actuator/health",
+                                "/swagger-ui.html",
+                                "/swagger-ui/**",
+                                "/openapi.yml",
+                                "/v3/api-docs/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/events")
+                        .hasAnyRole("ORGANIZER", "ADMIN")
+                        .requestMatchers(HttpMethod.PATCH,
+                                "/api/v1/events/{id}/publish",
+                                "/api/v1/events/{id}/close",
+                                "/api/v1/events/{id}/cancel")
+                        .hasAnyRole("ORGANIZER", "ADMIN")
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/internal/events/{id}/capacity/reservations")
+                        .hasAuthority("BOOKING_CAPACITY")
+                        .requestMatchers(HttpMethod.DELETE,
+                                "/api/v1/internal/events/{id}/capacity/reservations/{bookingId}")
+                        .hasAuthority("BOOKING_CAPACITY")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/internal/events/{eventId}/notification-snapshot")
+                        .hasAuthority("EVENT_NOTIFICATION_READ")
                         .anyRequest().denyAll());
 
         if (issuer.isBlank() != audience.isBlank()) {
-            throw new IllegalStateException("Configurez ensemble l'issuer JWT et l'audience Event.");
+            throw new IllegalStateException(
+                    "Configurez ensemble l'issuer JWT et l'audience Event."
+            );
         }
         if (bookingClientId.isBlank() != bookingSubject.isBlank()) {
-            throw new IllegalStateException("Configurez ensemble le client et le sujet du compte de service Booking.");
+            throw new IllegalStateException(
+                    "Configurez ensemble le client et le sujet du compte de service Booking."
+            );
         }
+        if (notificationClientId.isBlank() != notificationSubject.isBlank()) {
+            throw new IllegalStateException(
+                    "Configurez ensemble le client et le sujet du compte de service Notification."
+            );
+        }
+
         if (!issuer.isBlank()) {
             var converter = new JwtAuthenticationConverter();
             converter.setPrincipalClaimName(JwtClaimNames.SUB);
-            converter.setJwtGrantedAuthoritiesConverter(jwt ->
-                    authorities(jwt, organizerRole, adminRole, bookingClientId, bookingSubject));
+            converter.setJwtGrantedAuthoritiesConverter(new KeycloakRealmRolesConverter(
+                    organizerRole,
+                    adminRole,
+                    bookingClientId,
+                    bookingSubject,
+                    notificationClientId,
+                    notificationSubject
+            ));
 
             var decoder = new SupplierJwtDecoder(() -> {
                 var validator = new DelegatingOAuth2TokenValidator<>(
@@ -84,32 +110,11 @@ class EventSecurity {
                 jwtDecoder.setJwtValidator(validator);
                 return jwtDecoder;
             });
+
             http.oauth2ResourceServer(server -> server.jwt(jwt ->
                     jwt.decoder(decoder).jwtAuthenticationConverter(converter)));
         }
 
         return http.build();
-    }
-
-    Collection<GrantedAuthority> authorities(
-            Jwt jwt, String organizerRole, String adminRole,
-            String bookingClientId, String bookingSubject
-    ) {
-        var authorities = new ArrayList<GrantedAuthority>();
-        Object realmAccess = jwt.getClaims().get("realm_access");
-        if (realmAccess instanceof Map<?, ?> realm && realm.get("roles") instanceof Collection<?> roles) {
-            if (roles.contains(organizerRole)) {
-                authorities.add(new SimpleGrantedAuthority("ROLE_ORGANIZER"));
-            }
-            if (roles.contains(adminRole)) {
-                authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
-            }
-        }
-        if (!bookingClientId.isBlank() && !bookingSubject.isBlank()
-                && bookingClientId.equals(jwt.getClaims().get("azp"))
-                && bookingSubject.equals(jwt.getSubject())) {
-            authorities.add(new SimpleGrantedAuthority("BOOKING_CAPACITY"));
-        }
-        return authorities;
     }
 }
