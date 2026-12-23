@@ -6,14 +6,12 @@ info:
   description: |
     Gestion des événements, catégories, lieux et catégories de billets (TicketFlow).
 
-    Ce document présente le contrat API proposé pour Event Service.
-    Les endpoints métier sont documentés mais ne sont pas encore implémentés.
-    Les opérations de réservation et de libération de capacité
-    seront développées ultérieurement.
+    Ce document présente le contrat API d'Event Service.
     Le frontend utilise les API publiques via la Gateway sur le port 8080.
     Les opérations /api/v1/internal/events/** utilisent exclusivement l'accès
     direct à Event Service (Booking via OpenFeign et Eureka), sans passer par
-    la Gateway. Leur protection côté Event Service sera implémentée avec les endpoints.
+    la Gateway. Elles nécessitent un JWT destiné à Event Service et associé
+    au compte de service Booking configuré (claims azp et sub).
   version: 1.0.0
 
 servers:
@@ -65,6 +63,8 @@ paths:
         - { name: city, in: query, schema: { type: string } }
         - { name: dateFrom, in: query, schema: { type: string, format: date } }
         - { name: dateTo, in: query, schema: { type: string, format: date } }
+        - { name: minPrice, in: query, schema: { type: number, minimum: 0 }, description: Borne minimale du tarif le moins cher }
+        - { name: maxPrice, in: query, schema: { type: number, minimum: 0 }, description: Borne maximale du tarif le moins cher }
         - { name: page, in: query, schema: { type: integer, default: 0 } }
         - { name: size, in: query, schema: { type: integer, default: 20 } }
         - { name: sort, in: query, schema: { type: string, example: 'startDate,asc' } }
@@ -94,7 +94,8 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
     put:
       tags: [Events]
-      summary: Modifier un événement
+      summary: "[Prévu] Modifier un événement"
+      x-implementation-status: planned
       requestBody:
         required: true
         content:
@@ -116,7 +117,8 @@ paths:
         '422': { $ref: '#/components/responses/Unprocessable' }
     delete:
       tags: [Events]
-      summary: Supprimer un événement (DRAFT uniquement)
+      summary: "[Prévu] Supprimer un événement (DRAFT uniquement)"
+      x-implementation-status: planned
       responses:
         '204':
           description: Supprimé
@@ -166,6 +168,9 @@ paths:
     patch:
       tags: [Events]
       summary: Annuler un événement (PUBLISHED → CANCELLED)
+      description:
+        Retourne HTTP 409 si l'événement ne peut pas être annulé dans son état
+        actuel ou s'il possède au moins une réservation non libérée.
       parameters:
         - $ref: '#/components/parameters/EventId'
       responses:
@@ -183,7 +188,8 @@ paths:
   /api/v1/events/{id}/tiers:
     post:
       tags: [Ticket tiers]
-      summary: Ajouter une catégorie de billet
+      summary: "[Prévu] Ajouter une catégorie de billet"
+      x-implementation-status: planned
       parameters:
         - $ref: '#/components/parameters/EventId'
       requestBody:
@@ -208,7 +214,8 @@ paths:
   /api/v1/categories:
     get:
       tags: [Categories]
-      summary: Lister les catégories
+      summary: "[Prévu] Lister les catégories"
+      x-implementation-status: planned
       security: []
       responses:
         '200':
@@ -221,7 +228,8 @@ paths:
                   $ref: '#/components/schemas/CategoryResponse'
     post:
       tags: [Categories]
-      summary: Créer une catégorie
+      summary: "[Prévu] Créer une catégorie"
+      x-implementation-status: planned
       requestBody:
         required: true
         content:
@@ -243,7 +251,8 @@ paths:
   /api/v1/venues:
     get:
       tags: [Venues]
-      summary: Lister les lieux
+      summary: "[Prévu] Lister les lieux"
+      x-implementation-status: planned
       security: []
       responses:
         '200':
@@ -256,7 +265,8 @@ paths:
                   $ref: '#/components/schemas/VenueResponse'
     post:
       tags: [Venues]
-      summary: Créer un lieu
+      summary: "[Prévu] Créer un lieu"
+      x-implementation-status: planned
       requestBody:
         required: true
         content:
@@ -285,16 +295,21 @@ paths:
       description: |
         Toutes les lignes concernent le même événement. Chaque ticketTierId doit être
         distinct (doublon = 400) et appartenir à cet événement (sinon 404).
-        Si une seule ligne manque de places, 409 INSUFFICIENT_CAPACITY et aucune
-        modification du stock ni enregistrement de réservation, pour toutes les lignes.
-        La clé de déduplication persistante globale est bookingId seul.
-        L'empreinte comparée est l'événement et l'ensemble des couples
-        (ticketTierId, quantity), indépendamment de l'ordre des lignes.
-        Premier succès = 201. Rejeu identique encore RESERVED = 200 avec la réponse
-        initiale enregistrée, sans nouvelle décrémentation. Même bookingId avec des
-        données différentes, ou déjà RELEASED = 409 IDEMPOTENCY_CONFLICT.
-        Les détails de rejeu et de réponse sont confirmés avec Booking
-        selon le retour du responsable Event ; leur implémentation reste à développer.
+        Si une seule ligne manque de places, la demande entière est refusée avec
+        409 INSUFFICIENT_CAPACITY, sans modification du stock ni enregistrement
+        d'une réservation.
+
+        La clé de déduplication persistante est le bookingId, global à tous les
+        événements. L'empreinte comparée comprend l'événement et l'ensemble des
+        couples (ticketTierId, quantity), indépendamment de l'ordre des lignes.
+
+        Le premier succès renvoie 201. Le rejeu identique d'une réservation encore
+        active renvoie 200 avec la réponse initiale, sans nouvelle décrémentation.
+
+        Un bookingId associé à un autre événement, ou des lignes différentes pour une
+        réservation encore active, renvoie 409 IDEMPOTENCY_CONFLICT. Une retenue
+        demandée pour le même événement et le même bookingId après libération ou
+        compensation renvoie 409 RESERVATION_ALREADY_RELEASED sans modifier le stock.
       parameters:
         - $ref: '#/components/parameters/EventId'
       requestBody:
@@ -311,7 +326,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/CapacityResponse'
         '200':
-          description: Rejeu identique ; réponse de réservation initiale sans effet supplémentaire
+          description: Rejeu identique avec la réponse initiale et sans effet supplémentaire
           content:
             application/json:
               schema:
@@ -321,7 +336,10 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: INSUFFICIENT_CAPACITY ou IDEMPOTENCY_CONFLICT ; aucune modification
+          description: >
+            INSUFFICIENT_CAPACITY si le stock est insuffisant, IDEMPOTENCY_CONFLICT
+            si l'identifiant ou les données sont contradictoires, ou
+            RESERVATION_ALREADY_RELEASED si la retenue a déjà été libérée ou compensée.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -338,36 +356,40 @@ paths:
         - url: http://localhost:8082
           description: Accès direct uniquement pour les échanges internes
       operationId: releaseCapacity
-      summary: Libérer atomiquement toutes les lignes du Booking
+      summary: Libérer ou compenser atomiquement la retenue du Booking
       description: |
-        Sans corps : les quantités et catégories sont retrouvées dans la réservation
-        persistée. Aucune libération partielle. La libération reste possible même
-        si l'événement est fermé ou annulé.
-        Premier succès = 200. Rejeu identique = 200 avec la réponse de libération
-        initiale enregistrée, sans restituer les places une deuxième fois.
-        bookingId inconnu = 404. bookingId connu pour un autre événement = 409
-        IDEMPOTENCY_CONFLICT (libération contradictoire), sans effet sur le stock.
-        Ces détails sont confirmés avec Booking selon le retour du responsable Event.
-        Leur implémentation reste à développer.
+        La requête est envoyée sans corps. Si une retenue non libérée existe,
+        Event restitue atomiquement toutes ses lignes. La libération reste possible
+        sur un événement fermé ou annulé. Un rejeu renvoie 204 sans restituer les
+        places une seconde fois.
+
+        Si l'événement existe et que le bookingId est inconnu, Event enregistre une
+        compensation persistante sans modifier le stock et renvoie 204.
+        Une retenue tardive pour ce même événement et ce même bookingId est
+        ensuite refusée avec 409 RESERVATION_ALREADY_RELEASED.
+
+        Un événement introuvable renvoie 404. Un bookingId associé à un autre
+        événement renvoie 409 IDEMPOTENCY_CONFLICT sans modifier le stock.
       parameters:
         - $ref: '#/components/parameters/EventId'
         - $ref: '#/components/parameters/BookingId'
       responses:
-        '200':
-          description: Toutes les lignes libérées ou réponse initiale de libération rejouée
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/CapacityResponse'
+        '204':
+          description: Libération, rejeu ou compensation enregistré avec succès. Réponse sans corps.
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
-        '409':
-          description: Libération contradictoire (bookingId associé à un autre événement)
+        '404':
+          description: Événement introuvable
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: IDEMPOTENCY_CONFLICT si le bookingId est associé à un autre événement
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+
 
 components:
   securitySchemes:
@@ -500,6 +522,8 @@ components:
         city: { type: string }
         startDate: { type: string, format: date-time }
         minPrice: { type: number }
+        category: { $ref: '#/components/schemas/CategoryResponse' }
+        availability: { type: string, enum: [AVAILABLE, SOLD_OUT], description: Indique si au moins un tarif a encore des places }
         status: { $ref: '#/components/schemas/EventStatus' }
 
     PageEventSummary:
