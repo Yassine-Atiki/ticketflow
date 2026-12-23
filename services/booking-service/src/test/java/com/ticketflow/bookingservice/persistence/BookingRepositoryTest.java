@@ -51,6 +51,9 @@ import org.springframework.kafka.core.DefaultKafkaProducerFactory;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.ticketflow.bookingservice.service.BookingCustomerEligibility;
+import static org.mockito.Mockito.mock;
+
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 
@@ -938,6 +941,7 @@ class BookingRepositoryTest {
                 new BookingEventCatalog(eventCatalog),
                 new BookingPricing(),
                 new BookingCapacity(eventCapacity, objectMapper),
+                org.mockito.Mockito.mock(com.ticketflow.bookingservice.service.BookingCustomerEligibility.class),
                 Duration.ofMinutes(15),
                 transactionManager
         );

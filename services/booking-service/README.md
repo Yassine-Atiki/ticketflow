@@ -130,6 +130,43 @@ Contrat complet : [openapi.yml](openapi.yml).
 - `INSUFFICIENT_CAPACITY`, `EVENT_NOT_BOOKABLE` et `EVENT_NOT_FOUND` ne clôturent pas la tentative : la libération compensatoire est conservée jusqu'à la confirmation durable d'Event par `204`, car une demande antérieure ayant subi un timeout peut encore être en cours.
 - La clôture et la création se sérialisent sur le verrou de ligne `booking_attempt` ; la clôture revérifie l'absence de réservation avant de s'appliquer, et `markReleasePending` / `markDefinitivelyClosed` portent une clause SQL `NOT EXISTS` sur `booking`.
 
+### Vérification de l'éligibilité Customer
+
+Avant toute nouvelle retenue de places, Booking vérifie
+l'éligibilité du client auprès de Customer Service via OpenFeign.
+
+Endpoint interne :
+
+`GET /api/v1/internal/customers/{customerId}/eligibility`
+
+Le customerId correspond au claim sub du JWT utilisateur.
+
+| Réponse Customer | Résultat Booking |
+|---|---|
+| 200 avec eligible=true | Poursuite de la réservation |
+| 200 avec eligible=false | 422 CUSTOMER_NOT_ELIGIBLE |
+| 404 | 422 CUSTOMER_NOT_FOUND |
+| 401 ou 403 | 503 CUSTOMER_AUTHENTICATION_FAILED |
+| Timeout, 5xx ou réponse invalide | 503 DEPENDENCY_UNAVAILABLE |
+
+Un refus Customer empêche toute nouvelle retenue auprès d'Event.
+Un rejeu d'une réservation existante ne nécessite pas de nouvel
+appel Customer. Les compensations des anciennes tentatives restent
+indépendantes de la disponibilité de Customer.
+
+#### Authentification interservices
+
+Le client technique booking-service-m2m est partagé, avec deux
+registrations OAuth2 distinctes :
+
+- booking-m2m : scope event-api, audience event-service.
+- booking-customer-m2m : scopes customer-api et roles,
+  audience customer-service, rôle customer:eligibility:read.
+
+Les deux registrations utilisent client_credentials et
+client_secret_basic. Le secret est fourni par la variable
+BOOKING_M2M_CLIENT_SECRET.
+
 ## 7. Documentation associée
 
 - [DESIGN.md](DESIGN.md) : conception technique détaillée

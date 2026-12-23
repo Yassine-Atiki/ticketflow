@@ -11,6 +11,9 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import com.ticketflow.bookingservice.service.BookingCustomerEligibility;
+import static org.mockito.Mockito.mock;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -31,7 +34,16 @@ class BookingControllerTest {
     private static final String PATH = "/api/v1/bookings";
 
     private final BookingCreationService service = new BookingCreationService(
-            null, null, null, null, null, null, null, null, new DataSourceTransactionManager()
+            null, // BookingAttemptRepository
+            null, // BookingRepository
+            null, // BookingIdempotency
+            null, // BookingCreationRules
+            null, // BookingEventCatalog
+            null, // BookingPricing
+            null, // BookingCapacity
+            mock(BookingCustomerEligibility.class),
+            java.time.Duration.ofMinutes(15),
+            new DataSourceTransactionManager()
     ) {
         @Override
         public Result create(UUID customerId, String key, CreateBookingRequest request) {

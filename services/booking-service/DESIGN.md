@@ -157,13 +157,25 @@ Tous les appels ont des **timeouts explicites**, un **circuit breaker** et des *
 
 > **Sémantique de libération convenue avec Event :** une libération arrivée avant la retenue est enregistrée durablement pour le couple `eventId / bookingId` et confirmée par un HTTP 204 sans corps. Une retenue ultérieure avec les mêmes identifiants est refusée par un HTTP 409 `RESERVATION_ALREADY_RELEASED`, que Booking traite comme un refus définitif : la tentative est clôturée (`release_event_id`, `released_at`), aucune nouvelle retenue n'est tentée avec ce `bookingId`, et aucun appel de libération n'est rejoué. Les libérations répétées ne restituent les places qu'une seule fois côté Event. Seuls un HTTP 204 ou un HTTP 200 porteur d'une confirmation `RELEASED` confirment une libération ; tout autre statut (404, 409, 5xx, timeout) la laisse en attente et rejouée par le planificateur de résilience.
 
-**Customer Service** *(contrat proposé, à valider avec le responsable du service)*
+**Customer Service** *(contrat convenu avec le responsable Customer)*
 
 | Appel | Usage |
 |---|---|
-| `GET /api/v1/internal/customers/{id}/eligibility` | Vérifier que le client existe et peut réserver |
+| `GET /api/v1/internal/customers/{customerId}/eligibility` | Vérifier l'existence et l'éligibilité du client |
 
-> **Note :** Le type de l'identifiant customer (`UUID` ou `Long`) et l'existence de l'endpoint `/eligibility` sont à confirmer avec le responsable Customer Service avant implémentation. Le `customerId` utilisé ici est extrait du claim `sub` du JWT ; si Customer Service utilise un identifiant métier différent, une correspondance explicite sera nécessaire.
+Le customerId est le UUID du claim sub du JWT utilisateur,
+et non l'identifiant métier Long de Customer.
+
+La réponse nominale est `{"customerId":"<uuid>","eligible":true}`.
+
+Booking utilise la registration OAuth2 booking-customer-m2m
+avec le client booking-service-m2m, les scopes customer-api
+et roles, l'audience customer-service et le rôle realm
+customer:eligibility:read.
+
+La réponse doit contenir l'identifiant demandé et un statut
+d'éligibilité non nul. En cas de refus ou d'erreur, aucune
+nouvelle retenue n'est effectuée.
 
 > Les routes `/internal/**` ne sont **pas exposées** par le Gateway.
 
@@ -221,15 +233,19 @@ producteur Booking lors de son implémentation.
 ### Création d'une réservation
 ```
 1. Client → Gateway → POST /api/v1/bookings (JWT + Idempotency-Key)
-2. Vérifier l'idempotence (clé déjà connue ? renvoyer la réponse existante)
-3. Customer Service : client éligible ?
-4. Event Service : événement publié ? prix des catégories
-5. Event Service : réserver la capacité (atomique)  → 409 si insuffisant
-6. Dans une même transaction :
-   a. Enregistrer Booking(PENDING_PAYMENT, expiresAt = now + 15 min) + lignes (prix figés)
-   b. Enregistrer l'événement BookingCreated dans la table outbox
-7. Le relayeur outbox publie BookingCreated sur Kafka de façon fiable
-8. Répondre 201
+2. Valider la demande et rechercher un rejeu existant.
+   - Réservation existante avec même corps : répondre 200.
+   - Clé incompatible ou tentative en libération : répondre 409.
+3. Customer Service : vérifier l'éligibilité via OAuth2 M2M.
+   - Refus métier : 422.
+   - Erreur interservices ou indisponibilité : 503.
+4. Enregistrer ou retrouver durablement la tentative.
+5. Sous verrou de la tentative, revérifier l'idempotence,
+   consulter Event et réserver la capacité.
+6. Persister Booking, ses lignes et l'événement BookingCreated
+   dans la transaction métier.
+7. Publier BookingCreated via l'outbox.
+8. Répondre 201.
 ```
 Si l'étape 5 réussit mais que la transaction (étape 6) échoue, la capacité est libérée par compensation.
 
@@ -261,7 +277,9 @@ Payment Service → Kafka PaymentSucceeded
 ## 7. Sécurité
 
 - Authentification OIDC/JWT (Keycloak) validée côté Gateway **et** côté service.
-- `customerId` extrait du claim `sub` du jeton JWT. Ce claim représente l'identité authentifiée ; s'il ne correspond pas directement à l'identifiant métier du Customer Service, une correspondance explicite sera établie après validation avec le responsable Customer.
+- `customerId` est extrait du claim `sub` du JWT et correspond à l'identité Keycloak utilisée par l'endpoint d'éligibilité Customer.
+- Les appels internes Customer et Event utilisent le compte de service `booking-service-m2m`, avec deux registrations OAuth2 et deux jetons distincts.
+- L'accès Customer nécessite l'audience `customer-service` et le rôle `customer:eligibility:read`.
 - Profil `dev` : identité simulée via un en-tête (`X-Dev-Customer-Id`), **interdit hors développement**.
 - Autorisation : propriétaire de la réservation uniquement (vérifiée à chaque appel).
 - Aucun secret en clair dans le dépôt.
@@ -281,6 +299,9 @@ Format `ErrorResponse` : `code`, `message`, `timestamp`, `path`, `details[]` (er
 | `RESERVATION_ALREADY_RELEASED` | 409 | Tentative déjà libérée durablement côté Event |
 | `INVALID_STATE_TRANSITION` | 409 | Transition interdite |
 | `EVENT_NOT_BOOKABLE` / `QUANTITY_LIMIT_EXCEEDED` | 422 | Règle de vente non respectée |
+| `CUSTOMER_NOT_FOUND` | 422 | Aucun profil Customer associé au sub Keycloak |
+| `CUSTOMER_NOT_ELIGIBLE` | 422 | Client non éligible à la réservation |
+| `CUSTOMER_AUTHENTICATION_FAILED` | 503 | Échec de l'authentification OAuth2 interservices |
 | `DEPENDENCY_UNAVAILABLE` | 503 | Event/Customer Service indisponible |
 
 ---
