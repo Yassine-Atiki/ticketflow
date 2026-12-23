@@ -185,12 +185,30 @@ public class EventService {
     public EventResponse close(UUID eventId, String username, boolean admin, String correlationId) {
         return changeStatus(eventId, username, admin, Event::close, "EventClosed", correlationId);
     }
-
     @Transactional
     public EventResponse cancel(UUID eventId, String username, boolean admin) {
-        return changeStatus(eventId, username, admin, Event::cancel, null, null);
-    }
+        return changeStatus(eventId, username, admin, event -> {
+            boolean hasActiveReservations = !entityManager.createQuery("""
+                    select reservation.bookingId
+                    from CapacityReservation reservation
+                    where reservation.eventId = :eventId
+                      and reservation.released = false
+                    """, UUID.class)
+                    .setParameter("eventId", event.getId())
+                    .setMaxResults(1)
+                    .getResultList()
+                    .isEmpty();
 
+            if (hasActiveReservations) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Impossible d’annuler un événement avec des réservations non libérées."
+                );
+            }
+
+            event.cancel();
+        }, null, null);
+    }
     private EventResponse changeStatus(
             UUID eventId,
             String username,

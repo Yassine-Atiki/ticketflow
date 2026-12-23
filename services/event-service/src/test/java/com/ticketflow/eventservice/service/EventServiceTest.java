@@ -33,6 +33,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import com.ticketflow.eventservice.dto.CapacityRequest;
 
 @SpringBootTest(
         properties = "spring.config.location=classpath:/application-test.properties"
@@ -49,6 +50,9 @@ class EventServiceTest {
 
     @Autowired
     private EntityManager entityManager;
+
+    @Autowired
+    private CapacityService capacityService;
 
     @Test
     void creeUnBrouillonAvecDesDonneesValides() {
@@ -302,6 +306,34 @@ class EventServiceTest {
                 .andExpect(status().isConflict());
 
         eventService.publish(eventId, "organisateur-test", false);
+
+        var tierId = entityManager.createQuery("""
+                select tier.id from TicketTier tier
+                where tier.event.id = :eventId
+                """, UUID.class)
+                .setParameter("eventId", eventId)
+                .getSingleResult();
+
+        var bookingId = UUID.randomUUID();
+        capacityService.reserve(eventId, new CapacityRequest(
+                bookingId, List.of(new CapacityRequest.CapacityLine(tierId, 2))
+        ));
+
+        mvc.perform(patch("/api/v1/events/{id}/cancel", eventId)
+                        .principal(() -> "organisateur-test")
+                        .with(request -> {
+                            request.addUserRole("ORGANIZER");
+                            return request;
+                        }))
+                .andExpect(status().isConflict());
+
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(eventRepository.findById(eventId))
+                .hasValueSatisfying(event ->
+                        assertThat(event.getStatus()).isEqualTo("PUBLISHED"));
+
+        capacityService.release(eventId, bookingId);
 
         mvc.perform(patch("/api/v1/events/{id}/cancel", eventId)
                         .principal(() -> "organisateur-test")

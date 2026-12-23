@@ -168,6 +168,9 @@ paths:
     patch:
       tags: [Events]
       summary: Annuler un événement (PUBLISHED → CANCELLED)
+      description:
+        Retourne HTTP 409 si l'événement ne peut pas être annulé dans son état
+        actuel ou s'il possède au moins une réservation non libérée.
       parameters:
         - $ref: '#/components/parameters/EventId'
       responses:
