@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
+import com.ticketflow.eventservice.dto.NotificationSnapshot;
 
 @Service
 public class EventService {
@@ -244,6 +245,25 @@ public class EventService {
         }
 
         return toResponse(event, findTierResponses(eventId));
+    }
+
+
+    @Transactional(readOnly = true)
+    public NotificationSnapshot getNotificationSnapshot(UUID eventId) {
+        var event = eventRepository.findById(eventId)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Événement introuvable."
+                ));
+        var venue = event.getVenue();
+
+        return new NotificationSnapshot(
+                event.getId(),
+                event.getStatus(),
+                event.getStartDate(),
+                event.getEndDate(),
+                venue.getId(),
+                venue.getName()
+        );
     }
 
     @Transactional(readOnly = true)
