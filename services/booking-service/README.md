@@ -122,6 +122,14 @@ Le test de démarrage tourne avec H2 en mémoire et sans Config Server, Eureka o
 
 Contrat complet : [openapi.yml](openapi.yml).
 
+### Contrat de capacité Event (retenue / libération)
+
+- Retenue : `POST /api/v1/internal/events/{id}/capacity/reservations` ; refus `409 INSUFFICIENT_CAPACITY`, `409 IDEMPOTENCY_CONFLICT` et `409 RESERVATION_ALREADY_RELEASED`.
+- Libération : `DELETE /api/v1/internal/events/{id}/capacity/reservations/{bookingId}` ; confirmée uniquement par un `204` sans corps ou un `200` portant une confirmation `RELEASED` cohérente. Tout autre statut (`404`, `409`, `5xx`) laisse la libération en attente et rejouée (`booking.release-retry`).
+- `RESERVATION_ALREADY_RELEASED` reçu sur une retenue clôture définitivement la tentative (`booking_attempt.release_event_id`, `released_at`) : plus aucune retenue ni libération n'est rejouée pour ce `bookingId`.
+- `INSUFFICIENT_CAPACITY`, `EVENT_NOT_BOOKABLE` et `EVENT_NOT_FOUND` ne clôturent pas la tentative : la libération compensatoire est conservée jusqu'à la confirmation durable d'Event par `204`, car une demande antérieure ayant subi un timeout peut encore être en cours.
+- La clôture et la création se sérialisent sur le verrou de ligne `booking_attempt` ; la clôture revérifie l'absence de réservation avant de s'appliquer, et `markReleasePending` / `markDefinitivelyClosed` portent une clause SQL `NOT EXISTS` sur `booking`.
+
 ## 7. Documentation associée
 
 - [DESIGN.md](DESIGN.md) : conception technique détaillée
