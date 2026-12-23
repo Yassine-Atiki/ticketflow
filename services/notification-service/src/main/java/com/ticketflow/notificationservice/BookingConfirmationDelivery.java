@@ -68,6 +68,10 @@ public class BookingConfirmationDelivery {
                     }
                     sender.send(eventId, email.orElseThrow());
                 }
+            } catch (UnknownRecipientException unknownRecipient) {
+                // 404 from Customer Service: no retry can ever produce a recipient.
+                requests.finish(eventId, SKIPPED);
+                return null;
             } catch (RuntimeException exception) {
                 int attempts = request.attemptCount() + 1;
                 requests.recordFailure(eventId, attempts, clock.instant().plus(retryDelay), attempts >= maxAttempts);

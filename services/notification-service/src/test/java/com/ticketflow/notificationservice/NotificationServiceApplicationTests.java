@@ -35,6 +35,17 @@ class NotificationServiceApplicationTests {
     }
 
     @Test
+    void deniesUnrecognizedHttpPathsWhenTheIntegrationIsDisabled() throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/v1/internal/customers/x"))
+                .GET()
+                .build();
+        try (var client = HttpClient.newHttpClient()) {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(403);
+        }
+    }
+
+    @Test
     void reportsHealthyOverHttpWithoutExternalServices() throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/actuator/health"))
                 .GET()

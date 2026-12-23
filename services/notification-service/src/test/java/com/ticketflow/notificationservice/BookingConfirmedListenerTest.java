@@ -178,17 +178,16 @@ class BookingConfirmedListenerTest {
     }
 
     @Test
-    void keepsTheRequestPendingWhenTheRecipientCannotBeResolved() {
+    void marksTheRequestSkippedWhenCustomerServiceReportsAnUnknownRecipient() {
         listener.onBookingConfirmed(MESSAGE);
-        var preparer = new BookingConfirmationEmailPreparer(id -> Optional.empty());
         var delivery = new BookingConfirmationDelivery(
-                new NotificationRequestRepository(jdbc), preparer,
+                new NotificationRequestRepository(jdbc),
+                new BookingConfirmationEmailPreparer(id -> Optional.empty()),
                 (id, email) -> { throw new AssertionError("No email expected"); },
                 new DataSourceTransactionManager(database)
         );
-
-        assertThatThrownBy(() -> delivery.deliver(EVENT_ID)).isInstanceOf(IllegalStateException.class);
-        assertThat(requestStatus()).isEqualTo("PENDING");
+        delivery.deliver(EVENT_ID);
+        assertThat(requestStatus()).isEqualTo("SKIPPED");
     }
 
     @Test

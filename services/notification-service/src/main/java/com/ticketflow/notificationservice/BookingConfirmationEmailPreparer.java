@@ -13,7 +13,7 @@ public class BookingConfirmationEmailPreparer {
 
     public Optional<ConfirmationEmail> prepare(UUID bookingId, UUID customerId) {
         Recipient recipient = recipients.findByCustomerId(customerId)
-                .orElseThrow(() -> new IllegalStateException("Destinataire de la confirmation introuvable"));
+                .orElseThrow(() -> new UnknownRecipientException("Destinataire de la confirmation introuvable"));
 
         if (!recipient.bookingConfirmationEnabled()) {
             return Optional.empty();

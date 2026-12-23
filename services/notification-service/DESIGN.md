@@ -2,6 +2,15 @@
 
 FR-014 prévoit les confirmations, rappels et changements importants via les canaux configurés, en respectant les préférences et désabonnements. Customer Service possède les coordonnées et préférences. Notification Service possède les futures demandes de notification, leur canal, les tentatives et le résultat.
 
+## Intégration Customer (contrat convenu, côté Notification)
+
+- Endpoint appelé : `GET /api/v1/internal/customers/{customerId}/notification-recipient`, où `customerId` est le sujet Keycloak (claim `sub`) du client.
+- Authentification machine-to-machine : client OAuth2 `notification-service-m2m` (registration locale `notification-m2m`, scopes `customer-api` et `roles`), rôle realm attendu côté Customer : `customer:notification:read`. Le secret vient uniquement de `NOTIFICATION_M2M_CLIENT_SECRET` dans l'environnement.
+- Réponse attendue : `{"email": "...", "bookingConfirmationEnabled": true}`. Les deux champs sont obligatoires : une préférence absente ou nulle est une réponse incomplète, réessayée selon la politique de livraison, jamais interprétée comme un accord d'envoi.
+- Sémantique des échecs : un 404 signifie un destinataire définitivement inconnu et fait passer la demande à `SKIPPED` sans envoi ; toute autre erreur HTTP, temporarité ou réponse incomplète laisse la demande `PENDING`, avec au maximum trois tentatives puis `FAILED`, et `REVIEW_REQUIRED` après la fenêtre sûre de reprise de 23 heures. Aucun corps de réponse Customer ou jeton n'est repris dans les messages d'erreur.
+- Bascules : `notification.customer.enabled` active l'intégration Feign/OAuth2 ; `notification.delivery.enabled` exige à la fois l'intégration Customer et un `EmailSender`, sinon le démarrage échoue explicitement plutôt que d'ignorer silencieusement des confirmations. `notification.email.provider=resend` sélectionne l'adaptateur Resend (`NOTIFICATION_RESEND_API_KEY`, `NOTIFICATION_EMAIL_FROM` en environnement uniquement).
+- Sécurité HTTP locale : les chemins techniques (actuator, OpenAPI, Swagger UI) restent ouverts ; tout autre chemin HTTP est refusé tant qu'aucune API métier autorisée n'est définie. Le consommateur Kafka reste désactivé par défaut (`notification.booking-listener.enabled`).
+
 ## Flux cible
 
 1. Consommer un événement dont le producteur et le schéma versionné sont confirmés, avec un identifiant d'événement stable.
@@ -14,7 +23,6 @@ FR-014 prévoit les confirmations, rappels et changements importants via les can
 - Rappels : accès autorisé à la réservation et à la date/statut de l'événement, préférence de rappel et délai retenu. La création automatique des rappels n'est pas raccordée.
 - Changements importants : le planificateur interne compare deux versions du même événement (annulation, date, lieu). Il faut un événement métier versionné ou un autre mécanisme autorisé fournissant ces versions et les réservations affectées. Pour une annulation, les destinataires doivent être déterminés à partir des réservations concernées avant les éventuelles compensations ; ne pas supposer qu'une réservation reste confirmée après annulation. Le contrat des préférences de changements importants doit être validé.
 - La file locale `event_change_notice` déduplique par identifiant stable du changement et réservation. Le traitement planifié (désactivé par défaut, `notification.changes.enabled=true` pour l'activer après intégration) exige une résolution autorisée du destinataire, de sa préférence actuelle et de l'applicabilité du changement. Trois tentatives au maximum et délai de 30 secondes ; après la fenêtre sûre de reprise de 23 heures, vérification manuelle. Aucun topic de changement n'est supposé sans contrat producteur.
-
 - Événement de confirmation initial, producteur, topic, version et identifiant permettant de retrouver le destinataire. Le cahier des charges cite notamment `BookingConfirmed`, `TicketIssued` et `NotificationRequested` à titre indicatif.
 - API Customer Service pour les préférences et les désabonnements.
 - Canaux retenus et moyen de vérifier les envois en développement sans contacter de vrais destinataires.
