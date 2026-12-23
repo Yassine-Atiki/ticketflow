@@ -185,6 +185,26 @@ Tous les appels ont des **timeouts explicites**, un **circuit breaker** et des *
 
 Les consommateurs sont **idempotents**, avec reprise bornée et une file d'échec (DLT).
 
+> **Politique appliquée pour `payment.succeeded` :** reprise bornée configurable
+> (`booking.kafka.payment-retry.backoff-ms`, `booking.kafka.payment-retry.max-attempts`),
+> puis publication du message original (valeur, clé, en-têtes et identifiants
+> conservés) vers `booking.kafka.topics.payment-succeeded-dlt` (`payment.succeeded-dlt`
+> par défaut), dans la même partition. L'offset n'est validé qu'après confirmation
+> broker de la publication DLT ; un échec de publication laisse le message non
+> acquitté, donc redélivré sans perte. Un message illisible ou une enveloppe
+> invalide est non reessayable et rejoint directement le DLT. Le retraitement du
+> DLT est contrôlé et manuel : republier la valeur d'origine sur le topic source
+> après correction ; l'idempotence Booking (référence de paiement, contrainte
+> unique `(booking_id, event_type)` sur l'outbox) interdit toute double
+> confirmation ou duplication de `BookingConfirmed`.
+
+> **CorrelationId :** l'enveloppe `PaymentSucceeded` porte un `correlationId`
+> obligatoire, persisté dans `booking_outbox.correlation_id` et repris tel quel
+> dans l'enveloppe `BookingConfirmed` publiée ; toutes les republications outbox
+> réutilisent cette valeur initiale. Le comportement attendu pour un
+> `PaymentSucceeded` sans `correlationId` (rejet actuel vers le DLT) et l'extension
+> du `correlationId` aux autres événements Booking restent à valider en équipe.
+
 ### 5.4 Format commun des événements (proposition)
 
 ```json
@@ -261,6 +281,7 @@ Payment Service → Kafka PaymentSucceeded
 ## 7. Sécurité
 
 - Authentification OIDC/JWT (Keycloak) validée côté Gateway **et** côté service.
+- Rôle realm `CUSTOMER` requis sur les endpoints clients, extrait de `realm_access.roles` et converti en autorité `ROLE_CUSTOMER` ; 401 sans jeton valide, 403 sans rôle requis.
 - `customerId` extrait du claim `sub` du jeton JWT. Ce claim représente l'identité authentifiée ; s'il ne correspond pas directement à l'identifiant métier du Customer Service, une correspondance explicite sera établie après validation avec le responsable Customer.
 - Profil `dev` : identité simulée via un en-tête (`X-Dev-Customer-Id`), **interdit hors développement**.
 - Autorisation : propriétaire de la réservation uniquement (vérifiée à chaque appel).

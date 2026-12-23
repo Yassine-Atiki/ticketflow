@@ -130,6 +130,57 @@ Contrat complet : [openapi.yml](openapi.yml).
 - `INSUFFICIENT_CAPACITY`, `EVENT_NOT_BOOKABLE` et `EVENT_NOT_FOUND` ne clôturent pas la tentative : la libération compensatoire est conservée jusqu'à la confirmation durable d'Event par `204`, car une demande antérieure ayant subi un timeout peut encore être en cours.
 - La clôture et la création se sérialisent sur le verrou de ligne `booking_attempt` ; la clôture revérifie l'absence de réservation avant de s'appliquer, et `markReleasePending` / `markDefinitivelyClosed` portent une clause SQL `NOT EXISTS` sur `booking`.
 
+### Sécurité des endpoints
+
+Les endpoints clients (`POST /api/v1/bookings`, `GET /api/v1/bookings/{id}`,
+`GET /api/v1/me/bookings`, `POST /api/v1/bookings/{id}/cancel`) exigent un JWT
+Keycloak valide portant le rôle realm `CUSTOMER` (`realm_access.roles`, converti
+en autorité `ROLE_CUSTOMER`). L'identité du client reste le claim `sub`. Sans jeton
+ou avec un jeton invalide : `401` ; sans rôle `CUSTOMER` : `403`. Les endpoints
+techniques (`/actuator/health`, Swagger UI, `/v3/api-docs/**`, `/openapi.yml`)
+restent publics et toute autre route est refusée. La validation issuer/audience/
+signature reste portée par la configuration OAuth2 du dépôt de configuration.
+
+> **Réconciliation à prévoir :** la branche d'intégration Booking–Notification
+> (`feature/booking-notification-integration`) introduit ses propres routes internes
+> M2M (instantanés Notification) et une variante de `BookingSecurityConfig`. Lors de
+> sa réintégration sur cette branche corrigée, il faut fusionner les deux fichiers
+> pour conserver simultanément l'exigence `ROLE_CUSTOMER` sur les endpoints clients,
+> le `denyAll` par défaut et les règles dédiées des routes internes M2M (autorité
+> de service dédiée, jamais exposées par le Gateway).
+
+### Consommateur `payment.succeeded` : reprise bornée et DLT
+
+Le consommateur applique une reprise bornée : `booking.kafka.payment-retry.backoff-ms`
+(délai entre tentatives) et `booking.kafka.payment-retry.max-attempts` (nombre de
+reprises) ; en cas d'épuisement, le message est publié sur
+`booking.kafka.topics.payment-succeeded-dlt` (`payment.succeeded-dlt` par défaut),
+dans la même partition, avec sa valeur, sa clé et ses en-têtes d'origine
+(`kafka_dlt-original-topic`, `kafka_dlt-exception-message`, etc.). L'offset
+d'un message en échec n'est validé qu'après confirmation broker de la publication
+dans le DLT ; si cette publication échoue, le message reste non acquitté et sera
+redélivré au redémarrage du consommateur. Un message illisible ou une enveloppe
+`PaymentSucceeded` invalide est une erreur non reessayable : il rejoint
+directement le DLT, sans reprise. Le topic DLT doit exister et rester surveillé.
+
+**Retraitement contrôlé du DLT** : après correction de la cause, relire le message
+du DLT (valeur et clé d'origine, `correlationId` et `eventId` conservés) et le
+republier tel quel sur `payment.succeeded` avec la même clé de partition. Booking
+étant idempotent (référence de paiement, contrainte unique `(booking_id, event_type)`
+sur l'outbox), une reinjection unique ou répétée ne produit ni double confirmation
+ni second `BookingConfirmed`.
+
+### Propagation du correlationId
+
+Le `correlationId` de l'enveloppe `PaymentSucceeded` est persisté dans l'outbox
+(`booking_outbox.correlation_id`) et reporté tel quel dans l'enveloppe
+`BookingConfirmed` publiée. Le relayeur republique le contenu outbox initial :
+toutes les republications réutilisent donc la valeur d'origine. Un `PaymentSucceeded`
+sans `correlationId` est refusé (message invalide, acheminé vers le DLT) ; ce
+comportement est à confirmer avec le responsable Payment. Les autres événements
+Booking (`BookingCreated`, `BookingExpired`, `BookingCancelled`) n'emportent pas
+encore de `correlationId` : extension à valider en équipe.
+
 ## 7. Documentation associée
 
 - [DESIGN.md](DESIGN.md) : conception technique détaillée
