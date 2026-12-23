@@ -18,6 +18,23 @@ class NotificationServiceApplicationTests {
     private int port;
 
     @Test
+    void servesSwaggerUiAndDocumentsHealth() throws Exception {
+        var baseUri = URI.create("http://localhost:" + port);
+        var docs = HttpRequest.newBuilder(baseUri.resolve("/v3/api-docs")).build();
+        var ui = HttpRequest.newBuilder(baseUri.resolve("/swagger-ui/index.html")).build();
+
+        try (var client = HttpClient.newHttpClient()) {
+            var docsResponse = client.send(docs, HttpResponse.BodyHandlers.ofString());
+            assertThat(docsResponse.statusCode()).isEqualTo(200);
+            assertThat(docsResponse.body()).contains("TicketFlow Notification Service", "\"/actuator/health\"");
+
+            var uiResponse = client.send(ui, HttpResponse.BodyHandlers.ofString());
+            assertThat(uiResponse.statusCode()).isEqualTo(200);
+            assertThat(uiResponse.body()).contains("Swagger UI");
+        }
+    }
+
+    @Test
     void reportsHealthyOverHttpWithoutExternalServices() throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/actuator/health"))
                 .GET()

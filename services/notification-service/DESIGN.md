@@ -11,6 +11,10 @@ FR-014 prévoit les confirmations, rappels et changements importants via les can
 
 ## Contrats à valider
 
+- Rappels : accès autorisé à la réservation et à la date/statut de l'événement, préférence de rappel et délai retenu. La création automatique des rappels n'est pas raccordée.
+- Changements importants : le planificateur interne compare deux versions du même événement (annulation, date, lieu). Il faut un événement métier versionné ou un autre mécanisme autorisé fournissant ces versions et les réservations affectées. Pour une annulation, les destinataires doivent être déterminés à partir des réservations concernées avant les éventuelles compensations ; ne pas supposer qu'une réservation reste confirmée après annulation. Le contrat des préférences de changements importants doit être validé.
+- La file locale `event_change_notice` déduplique par identifiant stable du changement et réservation. Le traitement planifié (désactivé par défaut, `notification.changes.enabled=true` pour l'activer après intégration) exige une résolution autorisée du destinataire, de sa préférence actuelle et de l'applicabilité du changement. Trois tentatives au maximum et délai de 30 secondes ; après la fenêtre sûre de reprise de 23 heures, vérification manuelle. Aucun topic de changement n'est supposé sans contrat producteur.
+
 - Événement de confirmation initial, producteur, topic, version et identifiant permettant de retrouver le destinataire. Le cahier des charges cite notamment `BookingConfirmed`, `TicketIssued` et `NotificationRequested` à titre indicatif.
 - API Customer Service pour les préférences et les désabonnements.
 - Canaux retenus et moyen de vérifier les envois en développement sans contacter de vrais destinataires.
