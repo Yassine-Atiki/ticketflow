@@ -14,6 +14,7 @@ data (name, email, phone). Authentication is delegated to Keycloak; all business
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/customers` | Create a customer (ADMIN only, 201 + Location) |
+| GET | `/api/customers/me` | Own profile, created or linked on first call (CUSTOMER) |
 | GET | `/api/customers/{id}` | Get one customer (owner or ADMIN) |
 | GET | `/api/customers` | List customers (ADMIN only) |
 | PUT | `/api/customers/{id}` | Update a customer (owner or ADMIN) |
@@ -95,8 +96,8 @@ Java 21, Spring Boot 4, Spring Data JPA, Spring Cloud Config, Eureka, springdoc-
 
 Les tests (`.\mvnw.cmd -pl services/customer-service -am verify`) utilisent H2 et ne nécessitent ni Config Server ni Eureka.
 
-## Contrat avec Booking (à convenir)
-`GET /api/customers/{id}` est documenté avec un identifiant numérique (`Long`). Le design de Booking prévoit un endpoint d'éligibilité avec un UUID. Le contrat n'est pas encore aligné : à décider en réunion entre les deux services (type de l'identifiant, endpoint d'éligibilité côté Customer, statut éventuel). Rien n'est implémenté côté Customer pour l'instant.
+## Contrat avec Booking
+`GET /api/v1/internal/customers/{customerId}/eligibility` (`customerId` = `sub` Keycloak) répond `{"customerId": "...", "eligible": true}`, ou 404 si aucun profil n'est lié à ce `sub` (appeler d'abord `/api/customers/me`). Accès réservé au rôle realm `customer:eligibility:read` avec l'audience `customer-service`. Le rôle et le client `booking-service-m2m` sont à valider puis à ajouter au realm commun.
 
 ## Sécurité (Keycloak)
 
@@ -106,6 +107,7 @@ Tous les endpoints métier `/api/customers` et `/api/customers/{id}/preferences`
 |---|---|
 | `POST /api/customers` | `ADMIN` uniquement |
 | `GET /api/customers` | `ADMIN` uniquement |
+| `GET /api/customers/me` | Rôle `CUSTOMER` |
 | `GET /api/customers/{id}` | Propriétaire du client ou `ADMIN` |
 | `PUT /api/customers/{id}` | Propriétaire du client ou `ADMIN` |
 | `DELETE /api/customers/{id}` | `ADMIN` uniquement |
@@ -133,6 +135,8 @@ Définir ces variables dans le terminal qui lance le service :
 Ne jamais committer les valeurs réelles des secrets.
 
 ### Lier un compte Keycloak à un client
+
+Au premier `GET /api/customers/me`, le profil est créé à partir du jeton. Si un client a déjà le même email, il est rattaché seulement si `email_verified` vaut `true` et s'il n'est pas déjà lié (sinon 409). En local, `email_verified` se coche dans la console Keycloak, sur la fiche de l'utilisateur. Le lien SQL manuel reste possible.
 
 Le lien est stocké dans `customer_identities` (`subject` = claim `sub`, unique ; `customer_id` unique, `ON DELETE CASCADE`). Hibernate crée la table (`ddl-auto: update`). Les `sub` sont propres à chaque instance Keycloak : chaque membre crée ses comptes (`docs/keycloak-setup.md`, section 9), puis les lie par SQL avec l'ID affiché dans la console d'administration :
 
