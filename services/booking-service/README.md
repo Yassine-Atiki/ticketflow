@@ -1,0 +1,224 @@
+# Booking Service
+
+Microservice de **réservation** de la plateforme TicketFlow.
+Il gère le cycle de vie des réservations : création, contrôle de disponibilité, retenue temporaire, expiration, confirmation et annulation.
+
+> Statut : conception initiale (voir [DESIGN.md](DESIGN.md) et [openapi.yml](openapi.yml)).
+
+---
+
+## 1. Rôle et responsabilités
+
+- Gérer les réservations des clients.
+- Vérifier la disponibilité des places et **empêcher la surréservation**.
+- Gérer les **réservations temporaires** (statut `PENDING_PAYMENT`), leur **expiration** et leur **confirmation**.
+- Publier les événements métier de réservation sur Kafka (`BookingCreated`, `BookingConfirmed`, `BookingExpired`).
+- Réagir aux résultats de paiement (`PaymentSucceeded`, `PaymentFailed`).
+
+**Ce que le service ne fait pas** : il ne gère pas les événements/capacités du catalogue (Event Service), ni les paiements (Payment Service), ni l'émission des billets (Ticket Service), ni l'envoi des notifications (Notification Service).
+
+## 2. Fonctionnalités
+
+| # | Fonctionnalité | Priorité | État |
+|---|---|---|---|
+| 1 | Créer une réservation (`PENDING_PAYMENT`, durée limitée) | P1 | À développer |
+| 2 | Vérifier la capacité de façon atomique | P1 | À développer |
+| 3 | Calculer et figer le prix (snapshot) | P1 | À développer |
+| 4 | Expirer automatiquement les réservations non payées | P1 | À développer |
+| 5 | Confirmer une réservation après paiement réussi (une seule fois) | P1 | À développer |
+| 6 | Annuler une réservation selon la politique | P2 | À développer |
+| 7 | Lister mes réservations (`/api/v1/me/bookings`) | P1 | À développer |
+| 8 | Consulter le détail d'une réservation (propriétaire uniquement) | P1 | À développer |
+| 9 | Idempotence de la création via l'en-tête `Idempotency-Key` | P1 | À développer |
+| 10 | Publication / consommation d'événements Kafka | P1 | À développer |
+
+## 3. Technologies
+
+| Domaine | Technologie |
+|---|---|
+| Langage | Java 21 |
+| Framework | Spring Boot 4.x, Spring Cloud |
+| Persistance | Spring Data JPA, PostgreSQL 17 (`booking_db`) |
+| Migrations | Flyway |
+| Appels synchrones | OpenFeign |
+| Résilience | Resilience4j (timeouts, circuit breaker, retry borné) |
+| Asynchrone | Apache Kafka (Spring for Apache Kafka) |
+| Découverte / config | Eureka Client, Spring Cloud Config Client |
+| Documentation API | springdoc-openapi (Swagger UI) |
+| Observabilité | Spring Boot Actuator |
+| Tests | JUnit 5, Spring Boot Test, Testcontainers |
+
+## 4. Dépendances avec les autres microservices
+
+| Service | Type | Utilisation |
+|---|---|---|
+| **Event Service** | OpenFeign (sortant) | Lire l'événement, les catégories de billets et les prix ; réserver / libérer la capacité |
+| **Customer Service** | OpenFeign (sortant) | Valider l'existence et l'éligibilité du client |
+| **Payment Service** | Kafka (entrant) | Consommation de `PaymentSucceeded` et `PaymentFailed` |
+| **Ticket Service** | Kafka (sortant) | Consomme `BookingConfirmed` pour émettre les billets |
+| **Notification Service** | Kafka (sortant) | Consomme `BookingConfirmed`, `BookingExpired`, etc. |
+| **API Gateway** | Routage | Expose `/api/v1/bookings/**` et `/api/v1/me/bookings/**` |
+| **Eureka / Config Server** | Infrastructure | Enregistrement et configuration |
+
+## 5. Configuration et lancement
+
+### Prérequis
+
+Depuis la racine du dépôt, démarrer PostgreSQL et Kafka avec Docker Desktop.
+
+```powershell
+docker compose -f infra/docker-compose.yml up -d --wait postgres kafka
+```
+
+Démarrer Eureka et Config Server depuis IntelliJ, ou lancer les commandes suivantes dans deux terminaux séparés avec le JDK 21.
+
+```powershell
+.\mvnw.cmd -pl services/discovery-server spring-boot:run
+.\mvnw.cmd -pl services/config-server spring-boot:run
+```
+
+Si le dépôt de configuration requiert une authentification, fournir au processus Config Server les variables `SPRING_CLOUD_CONFIG_SERVER_GIT_USERNAME` et `SPRING_CLOUD_CONFIG_SERVER_GIT_PASSWORD` avec des identifiants GitHub autorisés.
+
+Config Server charge les paramètres de Booking depuis `booking-service.yml`, sur la branche `main` de `ticketflow-config`. Vérifier que `http://localhost:8888/booking-service/default` renvoie ce fichier dans `propertySources` avant de lancer Booking.
+
+### Lancement depuis IntelliJ ou Maven
+
+Configurer `BOOKING_DB_USER` et `BOOKING_DB_PASSWORD` avec les identifiants de la base de développement créée par Compose. Depuis IntelliJ, exécuter `BookingServiceApplication` avec ces variables et le JDK 21. En terminal, définir les mêmes variables dans la session puis lancer le service depuis la racine.
+
+```powershell
+.\mvnw.cmd -pl services/booking-service spring-boot:run
+```
+
+L'import Config Server est obligatoire. `CONFIG_SERVER_URL` vaut par défaut `http://localhost:8888`. La configuration distante utilise PostgreSQL sur `127.0.0.1:5433`, Kafka sur `localhost:9092` et Eureka sur `localhost:8761`.
+
+### Lancement de Booking dans Docker
+
+Laisser Config Server et Eureka démarrés sur l'hôte. Compose les joint via `host.docker.internal` et utilise les noms de services `postgres` et `kafka` pour les connexions internes.
+
+```powershell
+docker compose -f infra/docker-compose.yml up -d --build booking-service
+```
+
+### Vérifications
+
+- Santé de Booking sur `http://localhost:8083/actuator/health`.
+- Instance `BOOKING-SERVICE` au statut `UP` sur `http://localhost:8761/eureka/apps/BOOKING-SERVICE`.
+- Swagger UI sur `http://localhost:8083/swagger-ui/index.html` et contrat statique sur `http://localhost:8083/openapi.yml`.
+
+Le test de démarrage tourne avec H2 en mémoire et sans Config Server, Eureka ou Kafka.
+
+```powershell
+.\mvnw.cmd -B -ntp -pl services/booking-service -am verify
+```
+
+## 6. API (résumé)
+
+| Méthode | Endpoint | Description |
+|---|---|---|
+| POST | `/api/v1/bookings` | Créer une réservation |
+| GET | `/api/v1/bookings/{id}` | Détail (propriétaire uniquement) |
+| GET | `/api/v1/me/bookings` | Mes réservations (paginé) |
+| POST | `/api/v1/bookings/{id}/cancel` | Annuler une réservation |
+
+Contrat complet : [openapi.yml](openapi.yml).
+
+### Contrat de capacité Event (retenue / libération)
+
+- Retenue : `POST /api/v1/internal/events/{id}/capacity/reservations` ; refus `409 INSUFFICIENT_CAPACITY`, `409 IDEMPOTENCY_CONFLICT` et `409 RESERVATION_ALREADY_RELEASED`.
+- Libération : `DELETE /api/v1/internal/events/{id}/capacity/reservations/{bookingId}` ; confirmée uniquement par un `204` sans corps ou un `200` portant une confirmation `RELEASED` cohérente. Tout autre statut (`404`, `409`, `5xx`) laisse la libération en attente et rejouée (`booking.release-retry`).
+- `RESERVATION_ALREADY_RELEASED` reçu sur une retenue clôture définitivement la tentative (`booking_attempt.release_event_id`, `released_at`) : plus aucune retenue ni libération n'est rejouée pour ce `bookingId`.
+- `INSUFFICIENT_CAPACITY`, `EVENT_NOT_BOOKABLE` et `EVENT_NOT_FOUND` ne clôturent pas la tentative : la libération compensatoire est conservée jusqu'à la confirmation durable d'Event par `204`, car une demande antérieure ayant subi un timeout peut encore être en cours.
+- La clôture et la création se sérialisent sur le verrou de ligne `booking_attempt` ; la clôture revérifie l'absence de réservation avant de s'appliquer, et `markReleasePending` / `markDefinitivelyClosed` portent une clause SQL `NOT EXISTS` sur `booking`.
+
+### Sécurité des endpoints
+
+Les endpoints clients (`POST /api/v1/bookings`, `GET /api/v1/bookings/{id}`,
+`GET /api/v1/me/bookings`, `POST /api/v1/bookings/{id}/cancel`) exigent un JWT
+Keycloak valide portant le rôle realm `CUSTOMER` (`realm_access.roles`, converti
+en autorité `ROLE_CUSTOMER`). L'identité du client reste le claim `sub`. Sans jeton
+ou avec un jeton invalide : `401` ; sans rôle `CUSTOMER` : `403`. Les endpoints
+techniques (`/actuator/health`, Swagger UI, `/v3/api-docs/**`, `/openapi.yml`)
+restent publics et toute autre route est refusée. La validation issuer/audience/
+signature reste portée par la configuration OAuth2 du dépôt de configuration.
+
+> Les routes internes Notification disposent de leurs propres autorisations M2M. Les routes clients conservent l'exigence ROLE_CUSTOMER et les routes non autorisees restent refusees.
+
+### Consommateur `payment.succeeded` : reprise bornée et DLT
+
+Le consommateur applique une reprise bornée : `booking.kafka.payment-retry.backoff-ms`
+(délai entre tentatives) et `booking.kafka.payment-retry.max-attempts` (nombre de
+reprises) ; en cas d'épuisement, le message est publié sur
+`booking.kafka.topics.payment-succeeded-dlt` (`payment.succeeded-dlt` par défaut),
+dans la même partition, avec sa valeur, sa clé et ses en-têtes d'origine
+(`kafka_dlt-original-topic`, `kafka_dlt-exception-message`, etc.). L'offset
+d'un message en échec n'est validé qu'après confirmation broker de la publication
+dans le DLT ; si cette publication échoue, le message reste non acquitté et sera
+redélivré au redémarrage du consommateur. Un message illisible ou une enveloppe
+`PaymentSucceeded` invalide est une erreur non reessayable : il rejoint
+directement le DLT, sans reprise. Le topic DLT doit exister et rester surveillé.
+
+**Retraitement contrôlé du DLT** : après correction de la cause, relire le message
+du DLT (valeur et clé d'origine, `correlationId` et `eventId` conservés) et le
+republier tel quel sur `payment.succeeded` avec la même clé de partition. Booking
+étant idempotent (référence de paiement, contrainte unique `(booking_id, event_type)`
+sur l'outbox), une reinjection unique ou répétée ne produit ni double confirmation
+ni second `BookingConfirmed`.
+
+### Propagation du correlationId
+
+Le `correlationId` de l'enveloppe `PaymentSucceeded` est persisté dans l'outbox
+(`booking_outbox.correlation_id`) et reporté tel quel dans l'enveloppe
+`BookingConfirmed` publiée. Le relayeur republique le contenu outbox initial :
+toutes les republications réutilisent donc la valeur d'origine. Un `PaymentSucceeded`
+sans `correlationId` est refusé (message invalide, acheminé vers le DLT) ; ce
+comportement est à confirmer avec le responsable Payment. Les autres événements
+Booking (`BookingCreated`, `BookingExpired`, `BookingCancelled`) n'emportent pas
+encore de `correlationId` : extension à valider en équipe.
+
+### Vérification de l'éligibilité Customer
+
+Avant toute nouvelle retenue de places, Booking vérifie
+l'éligibilité du client auprès de Customer Service via OpenFeign.
+
+Endpoint interne :
+
+`GET /api/v1/internal/customers/{customerId}/eligibility`
+
+Le customerId correspond au claim sub du JWT utilisateur.
+
+| Réponse Customer | Résultat Booking |
+|---|---|
+| 200 avec eligible=true | Poursuite de la réservation |
+| 200 avec eligible=false | 422 CUSTOMER_NOT_ELIGIBLE |
+| 404 | 422 CUSTOMER_NOT_FOUND |
+| 401 ou 403 | 503 CUSTOMER_AUTHENTICATION_FAILED |
+| Timeout, 5xx ou réponse invalide | 503 DEPENDENCY_UNAVAILABLE |
+
+Un refus Customer empêche toute nouvelle retenue auprès d'Event.
+Un rejeu d'une réservation existante ne nécessite pas de nouvel
+appel Customer. Les compensations des anciennes tentatives restent
+indépendantes de la disponibilité de Customer.
+
+#### Authentification interservices
+
+Le client technique booking-service-m2m est partagé, avec deux
+registrations OAuth2 distinctes :
+
+- booking-m2m : scope event-api, audience event-service.
+- booking-customer-m2m : scopes customer-api et roles,
+  audience customer-service, rôle customer:eligibility:read.
+
+Les deux registrations utilisent client_credentials et
+client_secret_basic. Le secret est fourni par la variable
+BOOKING_M2M_CLIENT_SECRET.
+
+## 7. Documentation associée
+
+- [DESIGN.md](DESIGN.md) : conception technique détaillée
+- [openapi.yml](openapi.yml) : contrat OpenAPI
+
+## 8. Règles de contribution
+
+- Branche de travail : `feature/booking-service` (depuis `develop`), Pull Request vers `develop`.
+- Aucun mot de passe, token ou fichier `.env` dans Git.
+- Aucun accès direct aux tables d'un autre service.

@@ -1,0 +1,116 @@
+package com.ticketflow.bookingservice.service;
+
+import com.ticketflow.bookingservice.persistence.BookingRepository;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+
+@Service
+public class BookingConfirmationService {
+
+    private final BookingRepository bookings;
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper objectMapper;
+
+    public BookingConfirmationService(
+            BookingRepository bookings, JdbcTemplate jdbc, ObjectMapper objectMapper
+    ) {
+        this.bookings = bookings;
+        this.jdbc = jdbc;
+        this.objectMapper = objectMapper;
+    }
+
+    @Transactional
+    public boolean confirm(UUID bookingId, String paymentReference, Instant confirmedAt) {
+        return processPayment(bookingId, paymentReference, confirmedAt, null)
+                == PaymentResult.CONFIRMED;
+    }
+
+    public enum PaymentResult { CONFIRMED, DUPLICATE, REVIEW_REQUIRED }
+
+    @Transactional
+    public PaymentResult processPayment(UUID bookingId, String paymentReference, Instant confirmedAt) {
+        return processPayment(bookingId, paymentReference, confirmedAt, null);
+    }
+
+    /**
+     * Applique un paiement reussi. Le {@code correlationId} du PaymentSucceeded est
+     * conserve tel quel dans l'outbox : l'enveloppe BookingConfirmed publiee et toutes
+     * ses republications ulterieures reutilisent exactement cette valeur initiale.
+     */
+    @Transactional
+    public PaymentResult processPayment(
+            UUID bookingId, String paymentReference, Instant confirmedAt, String correlationId
+    ) {
+        if (paymentReference == null || paymentReference.isBlank()
+                || paymentReference.length() > 100) {
+            throw new IllegalArgumentException("Référence de paiement invalide.");
+        }
+        if (correlationId != null && correlationId.length() > 100) {
+            throw new IllegalArgumentException("CorrelationId trop long.");
+        }
+
+        if (bookings.confirmIfPendingAndNotExpired(
+                bookingId, paymentReference, confirmedAt
+        ) == 0) {
+            var existing = bookings.findById(bookingId).orElseThrow();
+            if (paymentReference.equals(existing.getPaymentReference())) {
+                return PaymentResult.DUPLICATE;
+            }
+            String reason = "CONFIRMED".equals(existing.getStatus())
+                    ? "DIFFERENT_PAYMENT" : "LATE_PAYMENT";
+            jdbc.update("""
+                INSERT INTO booking_payment_review (booking_id, payment_reference, reason, received_at)
+                VALUES (?, ?, ?, ?) ON CONFLICT (booking_id, payment_reference) DO NOTHING
+                """, bookingId, paymentReference, reason, confirmedAt.atOffset(ZoneOffset.UTC));
+            return PaymentResult.REVIEW_REQUIRED;
+        }
+
+        var booking = bookings.findById(bookingId).orElseThrow();
+        var eventId = UUID.randomUUID();
+
+        var lines = booking.getLines().stream()
+                .map(line -> Map.of(
+                        "bookingLineId", line.getId(),
+                        "ticketTierId", line.getTicketTierId(),
+                        "quantity", line.getQuantity()
+                ))
+                .toList();
+
+        var payload = Map.of(
+                "bookingId", bookingId,
+                "customerId", booking.getCustomerId(),
+                "eventId", booking.getEventId(),
+                "totalAmount", booking.getTotalAmount(),
+                "currency", booking.getCurrency(),
+                "lines", lines
+        );
+
+        var message = new HashMap<String, Object>();
+        message.put("eventId", eventId);
+        message.put("eventType", "BookingConfirmed");
+        message.put("schemaVersion", 1);
+        message.put("occurredAt", confirmedAt.toString());
+        message.put("aggregateId", bookingId);
+        if (correlationId != null && !correlationId.isBlank()) {
+            message.put("correlationId", correlationId);
+        }
+        message.put("payload", payload);
+
+        jdbc.update("""
+                INSERT INTO booking_outbox
+                (event_id, booking_id, event_type, correlation_id, payload, created_at)
+                VALUES (?, ?, 'BookingConfirmed', ?, CAST(? AS jsonb), ?)
+                """, eventId, bookingId, correlationId, objectMapper.writeValueAsString(message),
+                confirmedAt.atOffset(ZoneOffset.UTC));
+
+        return PaymentResult.CONFIRMED;
+    }
+}
