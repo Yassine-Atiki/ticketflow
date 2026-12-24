@@ -33,7 +33,7 @@ class EventNotificationLookupTest {
 
     @Test
     void acceptsEachValidatedStatusWithUtcDates() {
-        for (String status : List.of("DRAFT", "PUBLISHED", "CLOSED", "CANCELLED")) {
+        for (String status : List.of("DRAFT", "PUBLISHED", "CLOSED", "CANCELLATION_PENDING", "CANCELLED")) {
             var snapshot = new EventNotificationSnapshotResponse(
                     EVENT_ID, status, START, END, 12L, "Salle A");
             var lookup = new EventNotificationLookup(clientReturning(snapshot));

@@ -42,6 +42,7 @@ class EventNotificationHttpTest {
     private static final UUID DRAFT_EVENT_ID = UUID.randomUUID();
     private static final UUID CLOSED_EVENT_ID = UUID.randomUUID();
     private static final UUID CANCELLED_EVENT_ID = UUID.randomUUID();
+    private static final UUID CANCELLATION_PENDING_EVENT_ID = UUID.randomUUID();
     private static final UUID MISMATCHED_EVENT_ID = UUID.randomUUID();
     private static final UUID INCOMPLETE_EVENT_ID = UUID.randomUUID();
     private static final UUID UNKNOWN_STATUS_EVENT_ID = UUID.randomUUID();
@@ -98,9 +99,10 @@ class EventNotificationHttpTest {
                 UUID eventId = UUID.fromString(path.substring(
                         prefix.length(), path.indexOf(suffix)));
                 if (EVENT_ID.equals(eventId) || DRAFT_EVENT_ID.equals(eventId)
-                        || CLOSED_EVENT_ID.equals(eventId) || CANCELLED_EVENT_ID.equals(eventId)) {
+                        || CLOSED_EVENT_ID.equals(eventId) || CANCELLED_EVENT_ID.equals(eventId) || CANCELLATION_PENDING_EVENT_ID.equals(eventId)) {
                     String status = DRAFT_EVENT_ID.equals(eventId) ? "DRAFT"
                             : CLOSED_EVENT_ID.equals(eventId) ? "CLOSED"
+                            : CANCELLATION_PENDING_EVENT_ID.equals(eventId) ? "CANCELLATION_PENDING"
                             : CANCELLED_EVENT_ID.equals(eventId) ? "CANCELLED"
                             : "PUBLISHED";
                     sendJson(exchange, 200, snapshot(eventId, status,
@@ -169,6 +171,7 @@ class EventNotificationHttpTest {
     @Test
     void mapsEachValidatedStatusOverHttp() {
         assertThat(lookup.findSnapshot(DRAFT_EVENT_ID).orElseThrow().status()).isEqualTo("DRAFT");
+        assertThat(lookup.findSnapshot(CANCELLATION_PENDING_EVENT_ID).orElseThrow().status()).isEqualTo("CANCELLATION_PENDING");
         assertThat(lookup.findSnapshot(CLOSED_EVENT_ID).orElseThrow().status()).isEqualTo("CLOSED");
         assertThat(lookup.findSnapshot(CANCELLED_EVENT_ID).orElseThrow().status())
                 .isEqualTo("CANCELLED");

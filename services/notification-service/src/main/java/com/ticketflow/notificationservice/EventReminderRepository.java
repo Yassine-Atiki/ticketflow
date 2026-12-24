@@ -58,6 +58,50 @@ public boolean reschedule(
     ) == 1;
 }
 
+    /**
+     * Reconciles pending reminders with the current event start date.
+     * A reminder whose delivery has started is never rescheduled.
+     */
+    public int reschedulePendingForEvent(
+            UUID eventId,
+            Instant newStart,
+            Instant now
+    ) {
+        Instant newDueAt =
+                newStart.minus(java.time.Duration.ofHours(24));
+
+        return jdbc.update("""
+                UPDATE event_reminder
+                SET event_start = ?,
+                    due_at = ?,
+                    next_attempt_at = NULL,
+                    status = CASE
+                        WHEN ? AND EXISTS (
+                            SELECT 1
+                            FROM notification_request n
+                            WHERE n.booking_id = event_reminder.booking_id
+                              AND n.customer_id = event_reminder.customer_id
+                              AND n.channel = 'EMAIL'
+                              AND n.booking_confirmed_at <= ?
+                        )
+                        THEN 'SCHEDULED'
+                        ELSE 'SKIPPED'
+                    END
+                WHERE event_id = ?
+                  AND event_start <> ?
+                  AND status = 'SCHEDULED'
+                  AND attempt_count = 0
+                  AND first_delivery_started_at IS NULL
+                """,
+                Timestamp.from(newStart),
+                Timestamp.from(newDueAt),
+                now.isBefore(newStart),
+                Timestamp.from(newDueAt),
+                eventId,
+                Timestamp.from(newStart)
+        );
+    }
+
     public List<EventReminderPlanner.Reminder> findDue(Instant now, int limit) {
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("Invalid reminder batch size");
         return jdbc.query("""

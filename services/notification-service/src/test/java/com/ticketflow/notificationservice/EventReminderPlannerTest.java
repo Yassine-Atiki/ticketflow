@@ -82,7 +82,7 @@ void acceptsBookingConfirmedExactly24HoursBeforeStart() {
     }
 
     @ParameterizedTest
-@ValueSource(strings = {"DRAFT", "CANCELLED", "CLOSED"})
+@ValueSource(strings = {"DRAFT", "CANCELLED", "CANCELLATION_PENDING"})
 void excludesEventsWithoutValidatedReminderEligibility(String status) {
 
     assertThat(

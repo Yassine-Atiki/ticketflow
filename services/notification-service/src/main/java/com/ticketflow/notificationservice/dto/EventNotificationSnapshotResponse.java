@@ -19,7 +19,7 @@ public record EventNotificationSnapshotResponse(
         String venueName
 ) {
     private static final Set<String> VALIDATED_STATUSES =
-            Set.of("DRAFT", "PUBLISHED", "CLOSED", "CANCELLED");
+            Set.of("DRAFT", "PUBLISHED", "CLOSED", "CANCELLATION_PENDING", "CANCELLED");
 
     public boolean complete() {
         return eventId != null

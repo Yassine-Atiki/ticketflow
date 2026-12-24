@@ -81,7 +81,7 @@ public final class EventReminderPlanner {
 
         return booking.eventId().equals(event.eventId())
                 && "CONFIRMED".equals(booking.status())
-                && "PUBLISHED".equals(event.status())
+                && ("PUBLISHED".equals(event.status()) || "CLOSED".equals(event.status()))
                 && now.isBefore(event.startDate());
     }
 

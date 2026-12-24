@@ -54,7 +54,7 @@ final class EventReminderContextLookup
             );
         }
 
-        if (!"PUBLISHED".equals(event.status())
+        if (!("PUBLISHED".equals(event.status()) || "CLOSED".equals(event.status()))
                 || !clock.instant().isBefore(event.startDate())) {
 
             throw new NotEligibleException();
