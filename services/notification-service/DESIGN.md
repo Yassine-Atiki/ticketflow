@@ -16,7 +16,7 @@ FR-014 prévoit les confirmations, rappels et changements importants via les can
 - `GET /api/v1/internal/bookings/{bookingId}/notification-snapshot` et
   `GET /api/v1/internal/events/{eventId}/bookings?status=CONFIRMED&page=0&size=50` sont consommés
   par le client `notificationBookingClient` avec la registration `notification-booking-m2m`
-  (client `notification-service-m2m`, audience `booking-api`, rôle realm
+  (client `notification-service-m2m`, audience JWT `booking-service`, scope OAuth2 `booking-api`, rôle realm
   `booking:notification:read`).
 - L'écriture paginée reste une lecture à un instant donné : ce n'est pas un instantané durable
   des réservations affectées. La rétention durable avant compensation d'une annulation doit
@@ -41,13 +41,19 @@ FR-014 prévoit les confirmations, rappels et changements importants via les can
   cohérentes (`endDate` après `startDate`) et le lieu doit être complet. Un 404 contractuel
   donne `Optional.empty` ; toute autre erreur HTTP, timeout ou réponse invalide reste
   réessayable bornée sans jamais supposer l'événement absent.
-- Sécurité : audience JWT validée par le contrat `event-service` et rôle realm proposé
-  `event:notification:read`. Le scope OAuth2 `event-api` demande la validation de Yassine :
-  il ne faut pas confondre le scope OAuth2 (accordé au token par le client scope Keycloak)
-  avec l'audience JWT exigée par le resource server Event. Point restant à aligner avec
-  Oumaima/Yassine : le client scope realm actuel expose une audience `event-api`, alors que le
-  contrat validé cite l'audience `event-service` ; l'un des deux côtés (mapper d'audience côté
-  realm ou audience acceptée par Event) doit être ajusté avant activation.
+
+- Sécurité OAuth2 M2M :
+  - Client Keycloak : `notification-service-m2m`.
+  - Registration : `notification-event-m2m`.
+  - Scope OAuth2 : `event-api`.
+  - Audience JWT : `event-service`.
+  - Rôle realm : `event:notification:read`.
+
+  La génération du jeton et ses claims ont été validés
+  dans un environnement Keycloak local isolé.
+
+  Le scope OAuth2 et l'audience JWT sont deux éléments distincts.
+  L'intégration définitive dans le realm partagé reste à vérifier.
 - Aucune décision de rappel n'est prise ici : les statuts autorisant les rappels et les
   changements restent à valider avec Oumaima ; les deux traitements demeurent désactivés.
 
@@ -58,9 +64,87 @@ FR-014 prévoit les confirmations, rappels et changements importants via les can
 3. Persister une demande dédupliquée avant d'acquitter l'événement Kafka. Lors d'une redélivrance, retrouver la demande existante.
 4. Traiter la demande avec un adaptateur de canal. Consigner le résultat, borner les reprises et prévoir un traitement des messages invalides ou épuisés. Définir avec le fournisseur la stratégie d'idempotence pour les cas où une réponse d'envoi est perdue.
 
+
+## Conception des rappels automatiques
+
+### Règles métier
+
+- Un seul rappel par réservation confirmée.
+- Le rappel est programmé 24 heures avant le début de l'événement, en UTC.
+- Une réservation confirmée moins de 24 heures avant le début ne génère pas de rappel supplémentaire.
+- Les événements annulés ou déjà commencés sont exclus.
+- Le statut PUBLISHED est accepté.
+- L'éligibilité du statut CLOSED reste à confirmer avec l'équipe Event.
+- Les préférences du client sont vérifiées avant chaque tentative de livraison.
+
+### Architecture technique
+
+Les composants responsables des rappels sont :
+
+| Composant | Responsabilité |
+|---|---|
+| BookingConfirmedListener | Consommation des confirmations Kafka |
+| EventReminderPlanner | Application des règles métier |
+| EventReminderPlanningWorker | Traitement des demandes de planification |
+| EventReminderRepository | Persistance et gestion des rappels |
+| EventReminderContextLookup | Revalidation du contexte avant envoi |
+| EventReminderWorker | Traitement et livraison des rappels |
+| BookingNotificationLookup | Consultation sécurisée de Booking |
+| EventNotificationLookup | Consultation sécurisée d'Event |
+
+### Flux de planification et de livraison
+
+1. Booking publie un événement BookingConfirmed.
+2. Notification consomme et persiste la demande.
+3. Le worker de planification consulte Event Service.
+4. Le planificateur vérifie l'éligibilité et calcule la date du rappel.
+5. Le rappel est enregistré dans PostgreSQL.
+6. À échéance, le worker vérifie la réservation, l'événement et les préférences du destinataire.
+7. Si toutes les conditions sont satisfaites, le worker transmet l'email au fournisseur.
+8. Le résultat de la tentative est enregistré.
+
+### Persistance et idempotence
+
+La migration V7__one_reminder_per_booking.sql garantit l'unicité du rappel par réservation.
+
+La migration V8__add_reminder_planning.sql introduit la persistance des demandes de planification.
+
+La clé d'idempotence de livraison est dérivée de l'identifiant de la réservation et de la date de début de l'événement.
+
+### Gestion des statuts de livraison
+
+| Statut | Signification |
+|---|---|
+| SCHEDULED | Rappel programmé ou en attente de reprise |
+| SENT | Email accepté par le fournisseur |
+| SKIPPED | Conditions d'envoi non satisfaites |
+| FAILED | Nombre maximal de tentatives atteint |
+| REVIEW_REQUIRED | Vérification nécessaire avant toute nouvelle livraison |
+
+### Fiabilité
+
+- Trois tentatives de livraison au maximum.
+- Délai de reprise de 30 secondes.
+- Fenêtre de sécurité de 23 heures.
+- Persistance du premier démarrage avant l'envoi.
+- Vérification des identifiants Booking, Customer et Event.
+- Aucun envoi si les préférences nécessaires sont absentes.
+- Aucun envoi de l'ancien rappel si la date de l'événement a changé.
+
+### Dépendances restantes
+
+La livraison automatique nécessite encore le raccordement de l'adaptateur aux préférences réelles de Customer Service et sa déclaration dans la configuration Spring.
+
+La replanification automatique après un changement de date nécessite le raccordement aux événements métier d'Event Service.
+
+Les traitements non entièrement intégrés restent désactivés par défaut.
+
+
 ## Contrats à valider
 
-- Rappels : accès autorisé à la réservation et à la date/statut de l'événement, préférence de rappel et délai retenu. La création automatique des rappels n'est pas raccordée.
+- Rappels : accès autorisé à la réservation et à la date/statut de l'événement, préférence de rappel et délai retenu.
+- Rappels : la planification automatique depuis BookingConfirmed est implémentée et testée. Le raccordement des préférences Customer, la validation du statut CLOSED, la replanification après modification de date et la livraison réelle de bout en bout restent à finaliser.
+
 - Changements importants : le planificateur interne compare deux versions du même événement (annulation, date, lieu). Il faut un événement métier versionné ou un autre mécanisme autorisé fournissant ces versions et les réservations affectées. Pour une annulation, les destinataires doivent être déterminés à partir des réservations concernées avant les éventuelles compensations ; ne pas supposer qu'une réservation reste confirmée après annulation. Le contrat des préférences de changements importants doit être validé.
 - La file locale `event_change_notice` déduplique par identifiant stable du changement et réservation. Le traitement planifié (désactivé par défaut, `notification.changes.enabled=true` pour l'activer après intégration) exige une résolution autorisée du destinataire, de sa préférence actuelle et de l'applicabilité du changement. Trois tentatives au maximum et délai de 30 secondes ; après la fenêtre sûre de reprise de 23 heures, vérification manuelle. Aucun topic de changement n'est supposé sans contrat producteur.
 - Événement de confirmation initial, producteur, topic, version et identifiant permettant de retrouver le destinataire. Le cahier des charges cite notamment `BookingConfirmed`, `TicketIssued` et `NotificationRequested` à titre indicatif.
