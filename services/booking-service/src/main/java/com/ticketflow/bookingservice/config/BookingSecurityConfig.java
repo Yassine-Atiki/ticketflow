@@ -55,6 +55,12 @@ public class BookingSecurityConfig {
                         "/api/v1/internal/events/{eventId}/bookings"
                 );
 
+        var cancellationRecipients =
+                PathPatternRequestMatcher.withDefaults().matcher(
+                        HttpMethod.GET,
+                        "/api/v1/internal/events/{eventId}/cancellations/{cancellationId}/recipients"
+                );
+
         http.csrf(AbstractHttpConfigurer::disable)
 
                 .sessionManagement(session ->
@@ -84,6 +90,7 @@ public class BookingSecurityConfig {
                                                 "FORBIDDEN",
                                                 notificationSnapshot.matches(request)
                                                         || eventBookings.matches(request)
+                                                        || cancellationRecipients.matches(request)
                                                         ? "Accès au service interne refusé."
                                                         : "Le rôle CUSTOMER est requis pour les réservations.",
                                                 request.getRequestURI(),
@@ -111,7 +118,7 @@ public class BookingSecurityConfig {
                         // Endpoints internes Notification
                         .requestMatchers(
                                 notificationSnapshot,
-                                eventBookings
+                                eventBookings, cancellationRecipients
                         ).hasRole("BOOKING_NOTIFICATION_READ")
 
                         // Endpoints métier Customer

@@ -244,6 +244,66 @@ class BookingEventBookingsHttpTest {
                 .POST(HttpRequest.BodyPublishers.noBody()).build()).statusCode()).isEqualTo(401);
     }
 
+    @Test
+    void protectsCancellationRecipientsEndpoint() {
+
+        String path = "/api/v1/internal/events/"
+                + UUID.randomUUID()
+                + "/cancellations/"
+                + UUID.randomUUID()
+                + "/recipients";
+
+        assertThat(plainGet(path).statusCode())
+                .isEqualTo(401);
+
+        Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
+                CUSTOMER_C.toString(),
+                "ticketflow-frontend",
+                List.of("booking-service"),
+                List.of("CUSTOMER")
+        ));
+
+        assertThat(authorizedGet(path).statusCode())
+                .isEqualTo(403);
+
+        Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
+                "wrong-service-account",
+                "another-client",
+                List.of("booking-service"),
+                List.of("booking:notification:read")
+        ));
+
+        assertThat(authorizedGet(path).statusCode())
+                .isEqualTo(403);
+
+        Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
+                "service-account-notification-service-m2m",
+                "notification-service-m2m",
+                List.of("customer-service"),
+                List.of("booking:notification:read")
+        ));
+
+        assertThat(authorizedGet(path).statusCode())
+                .isEqualTo(403);
+
+        Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
+                "service-account-notification-service-m2m",
+                "notification-service-m2m",
+                List.of("booking-service"),
+                List.of()
+        ));
+
+        assertThat(authorizedGet(path).statusCode())
+                .isEqualTo(403);
+
+        authorizeNotificationClient();
+
+        // A 400 proves that the authorized request reaches
+        // the controller's pagination validation without database access.
+        assertThat(authorizedGet(path + "?size=51").statusCode())
+                .isEqualTo(400);
+    }
+
     private void authorizeNotificationClient() {
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
                 "service-account-notification-service-m2m",
