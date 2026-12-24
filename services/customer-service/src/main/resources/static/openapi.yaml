@@ -77,7 +77,7 @@ paths:
     put:
       tags: [Customers]
       summary: Initialiser ou rattacher son profil (idempotent)
-      description: Réservé au rôle CUSTOMER avec un email vérifié. Sans corps de requête, les données viennent du jeton.
+      description: Réservé au rôle CUSTOMER avec un email vérifié. L'email vérifié est exigé à chaque appel. Sans corps de requête, les données viennent du jeton ; l'email du profil est synchronisé avec Keycloak.
       security:
         - bearerAuth: []
       responses:
@@ -93,7 +93,7 @@ paths:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
         '409':
-          description: Profil déjà lié à un autre compte, ou client supprimé par un administrateur
+          description: Profil déjà lié à un autre compte, client supprimé par un administrateur, ou email déjà utilisé
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -141,7 +141,7 @@ paths:
               schema: { $ref: '#/components/schemas/CustomerResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { description: Email déjà utilisé, ou modification de l'email d'un profil lié à Keycloak }
     delete:
       tags: [Customers]
       summary: Supprimer un client

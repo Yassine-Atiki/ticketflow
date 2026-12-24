@@ -6,4 +6,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface DeletedAccountRepo extends JpaRepository<DeletedAccount, Long> {
 
     boolean existsByMarker(String marker);
+
+    void deleteByMarkerOrEmailMarker(String marker, String emailMarker);
 }

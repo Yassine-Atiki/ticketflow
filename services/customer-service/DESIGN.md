@@ -10,7 +10,7 @@ DTO (records) séparés des entités JPA. Erreurs en ProblemDetail (RFC 9457) vi
 | `customers` | id, firstName, lastName, email (unique), phone, createdAt |
 | `customer_preferences` | id, customer_id (FK vers customers, unique, ON DELETE CASCADE), language, notificationChannel |
 | `customer_identities` | id, subject (claim `sub` Keycloak, unique), customer_id (FK vers customers, unique, ON DELETE CASCADE) |
-| `deleted_accounts` | id, marker (`sub` ou empreinte de l'email, unique), deletedAt |
+| `deleted_accounts` | id, marker (`sub` ou empreinte de l'email, unique), emailMarker, deletedAt |
 
 Le lien préférences -> client est une relation JPA `@OneToOne` côté `CustomerPreferences` uniquement : l'entité `Customer` existante n'est pas modifiée. La colonne `customer_id` et le contrat JSON (`customerId`) sont inchangés.
 
@@ -70,7 +70,9 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 - Pour les accès soumis au contrôle de propriété, un utilisateur non propriétaire reçoit 403. Le contrôle effectué avant la vérification d'existence évite de révéler les identifiants des clients.
 - `PUT /api/customers/me` (rôle `CUSTOMER`, email vérifié) crée ou rattache le profil de façon idempotente ; `GET` lit seulement (404 sinon).
 - Premiers appels simultanés : les contraintes uniques rejettent le second, qui est rejoué une fois dans une nouvelle transaction. À confirmer sur PostgreSQL réel.
-- Suppression par ADMIN : le `sub` et une empreinte SHA-256 de l'email sont gardés dans `deleted_accounts` pour empêcher la recréation automatique (409). La durée de conservation de ces traces reste à définir. Les suppressions antérieures n'ont pas de trace.
+- Email d'un profil lié : Keycloak est la référence. `PUT /api/customers/{id}` refuse de le changer (409), même pour ADMIN ; `PUT /api/customers/me` exige un email vérifié à chaque appel et synchronise le profil.
+- Suppression et rattachement prennent le même verrou `PESSIMISTIC_WRITE` sur la ligne du client ; lecture du `sub`, traces et suppression sont dans la même transaction. Si la suppression passe avant tout rattachement, seule l'empreinte de l'email est tracée.
+- Suppression par ADMIN : le `sub` et une empreinte SHA-256 de l'email sont gardés dans `deleted_accounts` pour empêcher la recréation automatique (409). Pas d'expiration automatique ; les traces sont supprimées quand un ADMIN recrée le client. Une politique de conservation et de purge sera définie avant la production.
 
 ### Gestion des accès
 - 401 : jeton absent, invalide ou expiré.
@@ -82,4 +84,4 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 Notification ne peut pas lire les préférences d'un client sans son identité. Deux solutions restent à discuter : un jeton de service (client credentials) avec un rôle dédié, ou un endpoint interne non exposé par le Gateway.
 
 ### Tests
-Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 46 tests, sans échec.
+Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 49 tests, sans échec.

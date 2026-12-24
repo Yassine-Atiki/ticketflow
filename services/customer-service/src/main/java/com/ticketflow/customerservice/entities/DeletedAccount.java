@@ -20,6 +20,9 @@ public class DeletedAccount {
     @Column(nullable = false, unique = true)
     private String marker;
 
+    /** Groups the traces of one deletion. Nullable: rows written before this column existed. */
+    private String emailMarker;
+
     @Column(nullable = false, updatable = false)
     private Instant deletedAt = Instant.now();
 
@@ -27,7 +30,8 @@ public class DeletedAccount {
         // required by JPA
     }
 
-    public DeletedAccount(String marker) {
+    public DeletedAccount(String marker, String emailMarker) {
         this.marker = marker;
+        this.emailMarker = emailMarker;
     }
 }

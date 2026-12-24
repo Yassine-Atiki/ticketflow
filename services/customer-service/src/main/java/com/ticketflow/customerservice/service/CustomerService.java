@@ -7,8 +7,10 @@ import com.ticketflow.customerservice.exceptions.DuplicateEmailException;
 import com.ticketflow.customerservice.repos.CustomerIdentityRepo;
 import com.ticketflow.customerservice.repos.CustomerRepo;
 import java.util.List;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @Transactional
@@ -30,6 +32,7 @@ public class CustomerService {
         if (repo.existsByEmail(email)) {
             throw new DuplicateEmailException(email);
         }
+        deletedAccounts.forget(email);
         return repo.save(new Customer(
                 request.firstName(), request.lastName(), email, request.phone()));
     }
@@ -47,15 +50,23 @@ public class CustomerService {
     public Customer update(Long id, CustomerRequest request) {
         Customer customer = get(id);
         String email = normalize(request.email());
-        if (!customer.getEmail().equals(email) && repo.existsByEmail(email)) {
-            throw new DuplicateEmailException(email);
+        if (!customer.getEmail().equals(email)) {
+            if (identities.isCustomerLinked(id)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "The email of a linked profile is managed by Keycloak");
+            }
+            if (repo.existsByEmail(email)) {
+                throw new DuplicateEmailException(email);
+            }
         }
         customer.update(request.firstName(), request.lastName(), email, request.phone());
         return customer;
     }
 
     public void delete(Long id) {
-        Customer customer = get(id);
+        // Same row lock as the linking: the subject read below cannot change before commit.
+        Customer customer = repo.findByIdForUpdate(id)
+                .orElseThrow(() -> new CustomerNotFoundException(id));
         deletedAccounts.remember(customer.getEmail(), identities.findSubjectByCustomerId(id));
         repo.delete(customer);
     }

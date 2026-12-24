@@ -1,6 +1,7 @@
 package com.ticketflow.customerservice.controllers;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -26,6 +27,7 @@ import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequ
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.server.ResponseStatusException;
 
 @SpringBootTest
 class CurrentCustomerTest {
@@ -124,11 +126,37 @@ class CurrentCustomerTest {
 
     @Test
     void customerRecreatedByAnAdminCanBeLinkedAgain() throws Exception {
-        customers.delete(existingCustomer().getId());
+        mvc.perform(put("/api/customers/me").with(token(subject, email, true))).andExpect(status().isOk());
+        customers.delete(identities.findCustomerBySubject(subject).orElseThrow().getId());
         Customer again = existingCustomer();
+        assertThat(jdbc.queryForObject("select count(*) from deleted_accounts where marker = ?",
+                Integer.class, "sub:" + subject)).isZero();
         mvc.perform(put("/api/customers/me").with(token(subject, email, true)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(again.getId()));
+    }
+
+    @Test
+    void unverifiedEmailIsRefusedEvenWithAnExistingProfile() throws Exception {
+        mvc.perform(put("/api/customers/me").with(token(subject, email, true))).andExpect(status().isOk());
+        mvc.perform(put("/api/customers/me").with(token(subject, email, false)))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void emailOfALinkedProfileComesFromKeycloak() throws Exception {
+        mvc.perform(put("/api/customers/me").with(token(subject, email, true))).andExpect(status().isOk());
+        Long id = identities.findCustomerBySubject(subject).orElseThrow().getId();
+
+        assertThatThrownBy(() -> customers.update(id,
+                new CustomerRequest("Sara", "Test", "other-" + email, null)))
+                .isInstanceOf(ResponseStatusException.class);
+        customers.update(id, new CustomerRequest("New", "Name", email, "0600"));
+
+        mvc.perform(put("/api/customers/me").with(token(subject, "new-" + email, true)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value("new-" + email))
+                .andExpect(jsonPath("$.firstName").value("New"));
     }
 
     @Test

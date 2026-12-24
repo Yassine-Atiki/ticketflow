@@ -20,17 +20,24 @@ public class DeletedAccounts {
     }
 
     public void remember(String email, Optional<String> subject) {
-        add(emailMarker(email));
-        subject.ifPresent(s -> add("sub:" + s));
+        String key = emailMarker(email);
+        add(key, key);
+        subject.ifPresent(s -> add("sub:" + s, key));
+    }
+
+    /** Explicit reactivation by an ADMIN: the traces of this email are no longer needed. */
+    public void forget(String email) {
+        String key = emailMarker(email);
+        repo.deleteByMarkerOrEmailMarker(key, key);
     }
 
     public boolean contains(String email, String subject) {
         return repo.existsByMarker("sub:" + subject) || repo.existsByMarker(emailMarker(email));
     }
 
-    private void add(String marker) {
+    private void add(String marker, String key) {
         if (!repo.existsByMarker(marker)) {
-            repo.save(new DeletedAccount(marker));
+            repo.save(new DeletedAccount(marker, key));
         }
     }
 

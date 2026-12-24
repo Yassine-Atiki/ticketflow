@@ -55,19 +55,33 @@ public class CurrentCustomerService {
     }
 
     private CustomerResponse resolve(Jwt jwt) {
-        String subject = jwt.getSubject();
-        Customer customer = identities.findCustomerBySubject(subject)
-                .orElseGet(() -> linkOrCreate(subject, jwt));
-        return CustomerResponse.from(customer);
-    }
-
-    private Customer linkOrCreate(String subject, Jwt jwt) {
+        // Required on every PUT, even when the profile already exists.
         String email = required(jwt, "email").toLowerCase(Locale.ROOT);
         if (!Boolean.TRUE.equals(jwt.getClaimAsBoolean("email_verified"))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Email must be verified");
         }
-        // Read the customer before the deletion traces: a concurrent delete commits both together.
-        Optional<Customer> existing = customers.findByEmail(email);
+        String subject = jwt.getSubject();
+        Customer customer = identities.findCustomerBySubject(subject)
+                .map(linked -> synchronizeEmail(linked, email))
+                .orElseGet(() -> linkOrCreate(subject, email, jwt));
+        return CustomerResponse.from(customer);
+    }
+
+    /** Keycloak is the reference for the email of a linked profile. */
+    private Customer synchronizeEmail(Customer customer, String email) {
+        if (!customer.getEmail().equals(email)) {
+            if (customers.existsByEmail(email)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "This email is used by another customer");
+            }
+            customer.update(customer.getFirstName(), customer.getLastName(), email, customer.getPhone());
+        }
+        return customer;
+    }
+
+    private Customer linkOrCreate(String subject, String email, Jwt jwt) {
+        // Row lock shared with the deletion. It is read before the deletion traces.
+        Optional<Customer> existing = customers.findByEmailForUpdate(email);
         Customer customer = existing.map(this::checkNotLinked)
                 .orElseGet(() -> create(subject, email, jwt));
         identities.save(new CustomerIdentity(subject, customer));
