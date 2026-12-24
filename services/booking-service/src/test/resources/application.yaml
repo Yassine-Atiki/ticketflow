@@ -1,29 +1,52 @@
 spring:
   application:
     name: booking-service
-  # Désactiver Config Server pour les tests
+
+  # Desactiver Config Server pour les tests
   cloud:
     config:
       enabled: false
+
   config:
     import: ""
-  # H2 en mémoire — pas de PostgreSQL requis
+
+  # H2 en memoire
   datasource:
     url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1
     driver-class-name: org.h2.Driver
     username: sa
     password: ""
+
   jpa:
     database-platform: org.hibernate.dialect.H2Dialect
     open-in-view: false
     hibernate:
       ddl-auto: create-drop
+
   flyway:
     enabled: false
-  # Désactiver Kafka
-  autoconfigure:
-    exclude: org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
 
+  # Desactiver Kafka
+  autoconfigure:
+    exclude: org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration
+
+  # Configuration OAuth2 reservee aux tests
+  security:
+    oauth2:
+       client:
+        registration:
+          booking-m2m:
+            provider: keycloak
+            client-id: booking-service-m2m
+            client-secret: test-secret
+            authorization-grant-type: client_credentials
+            client-authentication-method: client_secret_basic
+            scope:
+              - event-api
+
+        provider:
+          keycloak:
+            token-uri: http://127.0.0.1:1/token
 server:
   port: 0
 
@@ -34,3 +57,12 @@ eureka:
 booking:
   hold-duration: PT15M
   max-quantity-per-order: 10
+
+  release-retry:
+    enabled: false
+
+  expiration:
+    enabled: false
+
+  confirmation-publisher:
+    enabled: false

@@ -65,7 +65,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Stock insuffisant (`INSUFFICIENT_CAPACITY`) ou conflit d'idempotence (`IDEMPOTENCY_CONFLICT`)
+          description: Stock insuffisant (`INSUFFICIENT_CAPACITY`), conflit d'idempotence (`IDEMPOTENCY_CONFLICT`) ou tentative déjà libérée côté Event (`RESERVATION_ALREADY_RELEASED`)
           content:
             application/json:
               schema:
