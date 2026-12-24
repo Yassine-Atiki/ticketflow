@@ -98,7 +98,7 @@ Java 21, Spring Boot 4, Spring Data JPA, Spring Cloud Config, Eureka, springdoc-
 Les tests (`.\mvnw.cmd -pl services/customer-service -am verify`) utilisent H2 et ne nécessitent ni Config Server ni Eureka.
 
 ## Contrat avec Booking
-`GET /api/v1/internal/customers/{customerId}/eligibility` (`customerId` = `sub` Keycloak) répond `{"customerId": "...", "eligible": true}`, ou 404 si aucun profil n'est lié à ce `sub` (appeler d'abord `/api/customers/me`). Accès réservé au rôle realm `customer:eligibility:read` avec l'audience `customer-service`. Le rôle et le client `booking-service-m2m` sont à valider puis à ajouter au realm commun.
+`GET /api/v1/internal/customers/{customerId}/eligibility` (`customerId` = `sub` Keycloak) répond `{"customerId": "...", "eligible": true}`, ou 404 si aucun profil n'est lié à ce `sub` (le client doit d'abord appeler `PUT /api/customers/me`). Accès réservé au rôle realm `customer:eligibility:read` avec l'audience `customer-service` et au client `booking-service-m2m` (claim `azp`), sinon 403. Le rôle et le client `booking-service-m2m` sont à valider puis à ajouter au realm commun.
 
 ## Sécurité (Keycloak)
 

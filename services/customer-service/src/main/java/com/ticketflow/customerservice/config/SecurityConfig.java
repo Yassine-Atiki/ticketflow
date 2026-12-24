@@ -3,20 +3,27 @@ package com.ticketflow.customerservice.config;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthorizationDecision;
+import org.springframework.security.authorization.AuthorizationManager;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 
 /**
  * All /api/customers endpoints require a JWT.
  * ADMIN: create, list, delete. Owner or ADMIN: read and update a profile (checked in the controller).
  * /me: CUSTOMER role. Preferences: owner only.
- * /api/v1/internal: service role only. Other paths (actuator, swagger, demo config endpoint) stay open.
+ * /api/v1/internal: service role and Booking client only. Other paths (actuator, swagger, demo config endpoint) stay open.
  */
 @Configuration
 public class SecurityConfig {
+
+    private static final String BOOKING_CLIENT = "booking-service-m2m";
+    private static final String ELIGIBILITY_AUTHORITY = "ROLE_customer:eligibility:read";
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
@@ -24,7 +31,7 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/v1/internal/**").hasRole("customer:eligibility:read")
+                        .requestMatchers("/api/v1/internal/**").access(bookingService())
                         // before the generic /api/customers/* rules, which also match "me"
                         .requestMatchers("/api/customers/me").hasRole("CUSTOMER")
                         .requestMatchers("/api/customers/*/preferences").authenticated()
@@ -36,6 +43,14 @@ public class SecurityConfig {
                         .anyRequest().permitAll())
                 .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> jwt.jwtAuthenticationConverter(authenticationConverter())));
         return http.build();
+    }
+
+    private static AuthorizationManager<RequestAuthorizationContext> bookingService() {
+        return (authentication, context) -> new AuthorizationDecision(
+                authentication.get() instanceof JwtAuthenticationToken token
+                        && BOOKING_CLIENT.equals(token.getToken().getClaimAsString("azp"))
+                        && token.getAuthorities().stream()
+                                .anyMatch(a -> ELIGIBILITY_AUTHORITY.equals(a.getAuthority())));
     }
 
     private static JwtAuthenticationConverter authenticationConverter() {

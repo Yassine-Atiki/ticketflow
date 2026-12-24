@@ -35,7 +35,7 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 ## 6. Points à discuter
 - Sécurité : l'authentification JWT et les règles d'autorisation CUSTOMER/ADMIN et propriétaire sont implémentées. Le rattachement sub -> client se fait via `PUT /api/customers/me`. L'accès de Notification aux préférences reste à définir.
 - Endpoints internes `/internal/...` non exposés par le Gateway ?
-- Éligibilité pour Booking : `GET /api/v1/internal/customers/{sub}/eligibility`, rôle `customer:eligibility:read`. Première version : éligible si le profil existe ; le statut actif/inactif viendra avec la fermeture de compte. Le Gateway ne doit pas exposer `/api/v1/internal/**`.
+- Éligibilité pour Booking : `GET /api/v1/internal/customers/{sub}/eligibility`, rôle `customer:eligibility:read` et claim `azp` = `booking-service-m2m`. Première version : éligible si le profil existe ; le statut actif/inactif viendra avec la fermeture de compte. Le Gateway ne doit pas exposer `/api/v1/internal/**`.
 - Migrations versionnées (Flyway) à la place de `ddl-auto: update` ?
 - Tests sur PostgreSQL réel (Testcontainers) pour valider le verrou `FOR UPDATE`.
 - Mot de passe PostgreSQL externalisé via la variable d'environnement CUSTOMER_DB_PASSWORD dans la configuration.
@@ -84,4 +84,4 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 Notification ne peut pas lire les préférences d'un client sans son identité. Deux solutions restent à discuter : un jeton de service (client credentials) avec un rôle dédié, ou un endpoint interne non exposé par le Gateway.
 
 ### Tests
-Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 54 tests, sans échec.
+Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 56 tests, sans échec.

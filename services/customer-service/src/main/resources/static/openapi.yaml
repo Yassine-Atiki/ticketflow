@@ -196,7 +196,7 @@ paths:
     get:
       tags: [Customers]
       summary: Éligibilité d'un client (appel interne de Booking)
-      description: Réservé au rôle de service customer:eligibility:read. customerId est le sub Keycloak.
+      description: Réservé au rôle de service customer:eligibility:read, pour le client booking-service-m2m uniquement (claim azp). customerId est le sub Keycloak.
       security:
         - bearerAuth: []
       parameters:

@@ -47,8 +47,27 @@ class EligibilitySecurityTest {
         return jwt().authorities(new SimpleGrantedAuthority("ROLE_" + role));
     }
 
+    private static JwtRequestPostProcessor client(String azp, String role) {
+        return jwt().jwt(j -> j.claim("azp", azp))
+                .authorities(new SimpleGrantedAuthority("ROLE_" + role));
+    }
+
     private static JwtRequestPostProcessor booking() {
-        return withRole("customer:eligibility:read");
+        return client("booking-service-m2m", "customer:eligibility:read");
+    }
+
+    @Test
+    void otherClientWithTheRoleIs403() throws Exception {
+        mvc.perform(get(PATH, subject).with(client("event-service-m2m", "customer:eligibility:read")))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(PATH, subject).with(withRole("customer:eligibility:read")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void bookingClientWithoutTheRoleIs403() throws Exception {
+        mvc.perform(get(PATH, subject).with(client("booking-service-m2m", "CUSTOMER")))
+                .andExpect(status().isForbidden());
     }
 
     @Test
