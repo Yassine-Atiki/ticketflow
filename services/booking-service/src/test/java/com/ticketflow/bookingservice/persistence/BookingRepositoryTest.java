@@ -1502,8 +1502,10 @@ class BookingRepositoryTest {
         ));
         var bookingLineId = booking.getLines().getFirst().getId();
 
-        assertTrue(confirmation.confirm(bookingId, "payment-outbox-001", now));
-        assertFalse(confirmation.confirm(bookingId, "payment-outbox-001", now));
+        assertEquals(BookingConfirmationService.PaymentResult.CONFIRMED,
+                confirmation.processPayment(bookingId, "payment-outbox-001", now, "corr-outbox-001"));
+        assertEquals(BookingConfirmationService.PaymentResult.DUPLICATE,
+                confirmation.processPayment(bookingId, "payment-outbox-001", now, "corr-outbox-001"));
 
         assertEquals("CONFIRMED", repository.findById(bookingId).orElseThrow().getStatus());
 
@@ -1519,6 +1521,12 @@ class BookingRepositoryTest {
 
         assertEquals("BookingConfirmed", message.path("eventType").asString());
         assertEquals(bookingId.toString(), message.path("aggregateId").asString());
+        assertEquals("corr-outbox-001", message.path("correlationId").asString());
+        assertEquals("corr-outbox-001", jdbc.queryForObject("""
+            SELECT correlation_id
+            FROM booking_outbox
+            WHERE booking_id = ? AND event_type = 'BookingConfirmed'
+            """, String.class, bookingId));
         assertEquals(customerId.toString(), payload.path("customerId").asString());
         assertEquals(bookingLineId.toString(), line.path("bookingLineId").asString());
         assertEquals(tierId.toString(), line.path("ticketTierId").asString());
@@ -1607,6 +1615,20 @@ class BookingRepositoryTest {
             """, Long.class, bookingId);
 
         assertEquals(1L, messages.longValue());
+
+        var storedPaymentMessage = jdbc.queryForObject("""
+            SELECT payload::text
+            FROM booking_outbox
+            WHERE booking_id = ? AND event_type = 'BookingConfirmed'
+            """, String.class, bookingId);
+
+        var storedPaymentEnvelope = objectMapper.readTree(storedPaymentMessage);
+        assertEquals("test-payment-001", storedPaymentEnvelope.path("correlationId").asString());
+        assertEquals("test-payment-001", jdbc.queryForObject("""
+            SELECT correlation_id
+            FROM booking_outbox
+            WHERE booking_id = ? AND event_type = 'BookingConfirmed'
+            """, String.class, bookingId));
     }
 
     @Test

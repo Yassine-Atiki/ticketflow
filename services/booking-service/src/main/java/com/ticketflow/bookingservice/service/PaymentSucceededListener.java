@@ -1,5 +1,7 @@
 package com.ticketflow.bookingservice.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
@@ -9,12 +11,22 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.util.UUID;
 
+/**
+ * Consomme {@code payment.succeeded} et confirme la reservation correspondante.
+ *
+ * <p>Un message illisible ou une enveloppe invalide lève une
+ * {@link IllegalArgumentException} : erreur non reessayable, publiee directement
+ * dans le DLT. Les autres erreurs (base indisponible, reservation encore absente)
+ * sont reessayees de facon bornee par {@code BookingKafkaErrorConfiguration}.</p>
+ */
 @Component
 @ConditionalOnProperty(
         name = "booking.payment-listener.enabled",
         havingValue = "true"
 )
 public class PaymentSucceededListener {
+
+    private static final Logger log = LoggerFactory.getLogger(PaymentSucceededListener.class);
 
     private final ObjectMapper objectMapper;
     private final BookingConfirmationService confirmation;
@@ -51,14 +63,26 @@ public class PaymentSucceededListener {
             throw new IllegalArgumentException("Message PaymentSucceeded invalide.");
         }
 
-        var result = confirmation.processPayment(event.bookingId(), event.paymentId().toString(), Instant.now());
-        if (result == BookingConfirmationService.PaymentResult.REVIEW_REQUIRED) {
-            org.slf4j.LoggerFactory.getLogger(PaymentSucceededListener.class)
-                    .warn("Payment {} requires review for booking {}.", event.paymentId(), event.bookingId());
+        var result = confirmation.processPayment(
+                event.bookingId(), event.paymentId().toString(), Instant.now(), event.correlationId()
+        );
+        switch (result) {
+            case REVIEW_REQUIRED -> log.warn(
+                    "Payment {} requires review for booking {}.",
+                    event.paymentId(), event.bookingId()
+            );
+            case DUPLICATE -> log.info(
+                    "Payment {} already applied to booking {}.",
+                    event.paymentId(), event.bookingId()
+            );
+            case CONFIRMED -> log.info(
+                    "Booking {} confirmed by payment {} with correlationId {}.",
+                    event.bookingId(), event.paymentId(), event.correlationId()
+            );
         }
     }
 
-    private record PaymentSucceeded(
+    record PaymentSucceeded(
             UUID eventId,
             String eventType,
             int schemaVersion,

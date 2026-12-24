@@ -229,11 +229,11 @@ class BookingEventBookingsHttpTest {
                 .contains("\"status\":\"CONFIRMED\"")
                 .doesNotContain("totalAmount");
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
-                CUSTOMER_C.toString(),
-                "ticketflow-frontend",
-                List.of("booking-service"),
-                List.of()
-        ));
+        CUSTOMER_C.toString(),
+        "ticketflow-frontend",
+        List.of("booking-service"),
+        List.of("CUSTOMER")
+));
         var owned = authorizedGet("/api/v1/bookings/" + NEWEST_CONFIRMED);
         assertThat(owned.statusCode()).isEqualTo(200);
         assertThat(owned.bodyText())

@@ -161,11 +161,11 @@ class BookingNotificationSnapshotHttpTest {
     @Test
     void keepsTheExistingUserEndpointsBehaviourUnchanged() {
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
-                CUSTOMER_ID.toString(),
-                "ticketflow-frontend",
-                List.of("booking-service"),
-                List.of()
-        ));
+        CUSTOMER_ID.toString(),
+        "ticketflow-frontend",
+        List.of("booking-service"),
+        List.of("CUSTOMER")
+));
         var owned = authorizedGet("/api/v1/bookings/" + BOOKING_ID);
         assertThat(owned.statusCode()).isEqualTo(200);
         assertThat(owned.bodyText())
@@ -174,6 +174,33 @@ class BookingNotificationSnapshotHttpTest {
         assertThat(plainGet("/api/v1/bookings/" + BOOKING_ID).statusCode())
                 .isEqualTo(401);
     }
+@Test
+void rejectsDirectNotificationAuthorityWithoutValidatedRealmRole() {
+
+    Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
+            "service-account-notification-service-m2m",
+            "notification-service-m2m",
+            List.of("booking-service"),
+            List.of("BOOKING_NOTIFICATION_READ")
+    ));
+
+    assertThat(authorizedGet(SNAPSHOT_PATH).statusCode())
+            .isEqualTo(403);
+}
+
+@Test
+void rejectsBookingScopeUsedAsAudience() {
+
+    Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
+            "service-account-notification-service-m2m",
+            "notification-service-m2m",
+            List.of("booking-api"),
+            List.of("booking:notification:read")
+    ));
+
+    assertThat(authorizedGet(SNAPSHOT_PATH).statusCode())
+            .isEqualTo(403);
+}
 
     private Response authorizedGet(String path) {
         return send(HttpRequest.newBuilder(URI.create(url(path)))
