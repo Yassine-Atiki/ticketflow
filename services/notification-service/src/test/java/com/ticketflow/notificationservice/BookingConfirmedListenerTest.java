@@ -60,13 +60,14 @@ class BookingConfirmedListenerTest {
 
     @BeforeEach
     void createDatabase() {
-        database = new EmbeddedDatabaseBuilder()
-                .setType(EmbeddedDatabaseType.H2)
-                .setName("notification-" + UUID.randomUUID() + ";MODE=PostgreSQL")
-                .addScript("db/migration/V1__create_notification_request.sql")
-                .addScript("db/migration/V2__add_notification_delivery_attempts.sql")
-                .addScript("db/migration/V3__add_delivery_start_timestamp.sql")
-                .build();
+       database = new EmbeddedDatabaseBuilder()
+        .setType(EmbeddedDatabaseType.H2)
+        .setName("notification-" + UUID.randomUUID() + ";MODE=PostgreSQL")
+        .addScript("db/migration/V1__create_notification_request.sql")
+        .addScript("db/migration/V2__add_notification_delivery_attempts.sql")
+        .addScript("db/migration/V3__add_delivery_start_timestamp.sql")
+        .addScript("db/migration/V8__add_reminder_planning.sql")
+        .build();
         jdbc = new JdbcTemplate(database);
         listener = new BookingConfirmedListener(mapper, new NotificationRequestRepository(jdbc));
     }

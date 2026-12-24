@@ -27,7 +27,9 @@ class EventReminderRepositoryTest {
         db = new EmbeddedDatabaseBuilder().setType(EmbeddedDatabaseType.H2)
                 .setName("reminders-" + UUID.randomUUID() + ";MODE=PostgreSQL")
                 .addScript("db/migration/V4__create_event_reminder.sql")
-                .addScript("db/migration/V5__add_event_reminder_delivery.sql").build();
+                .addScript("db/migration/V5__add_event_reminder_delivery.sql")
+.addScript("db/migration/V7__one_reminder_per_booking.sql")
+.build();
         jdbc = new JdbcTemplate(db);
         repository = new EventReminderRepository(jdbc);
     }
@@ -56,14 +58,33 @@ class EventReminderRepositoryTest {
     }
 
     @Test
-    void allowsASeparateScheduleForARescheduledEvent() {
-        var original = reminder(start, due);
-        var revised = reminder(start.plus(Duration.ofDays(2)), due.plus(Duration.ofDays(2)));
-        repository.schedule(original);
-        assertThat(repository.schedule(revised)).isTrue();
-        assertThat(repository.findDue(revised.dueAt(), 10)).containsExactly(revised);
-    }
+void reschedulesExistingReminderWithoutCreatingDuplicate() {
 
+    var original = reminder(start, due);
+
+    var revised = reminder(
+            start.plus(Duration.ofDays(2)),
+            due.plus(Duration.ofDays(2))
+    );
+
+    assertThat(repository.schedule(original)).isTrue();
+    assertThat(repository.schedule(revised)).isFalse();
+
+    assertThat(repository.reschedule(original, revised)).isTrue();
+
+    assertThat(repository.findDue(due, 10)).isEmpty();
+
+    assertThat(
+            repository.findDue(revised.dueAt(), 10)
+    ).containsExactly(revised);
+
+    assertThat(
+            jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM event_reminder",
+                    Integer.class
+            )
+    ).isEqualTo(1);
+}
     @Test
     void sendsDueReminderOnceWithSimulatedServices() {
         repository.schedule(reminder(start, due));
@@ -126,4 +147,25 @@ class EventReminderRepositoryTest {
     private EventReminderPlanner.Reminder reminder(Instant eventStart, Instant dueAt) {
         return new EventReminderPlanner.Reminder(bookingId, customerId, eventId, eventStart, dueAt);
     }
+
+@Test
+void neverReschedulesAlreadySentReminder() {
+
+    var original = reminder(start, due);
+
+    repository.schedule(original);
+
+    worker(due, true, "CONFIRMED", (key, email) -> {})
+            .processDue();
+
+    assertThat(status()).isEqualTo("SENT");
+
+    var revised = reminder(
+            start.plus(Duration.ofDays(2)),
+            due.plus(Duration.ofDays(2))
+    );
+
+    assertThat(repository.reschedule(original, revised)).isFalse();
+    assertThat(repository.schedule(revised)).isFalse();
+}
 }

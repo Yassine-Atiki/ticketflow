@@ -22,6 +22,41 @@ public class EventReminderRepository {
                 """, reminder.bookingId(), reminder.customerId(), reminder.eventId(),
                 Timestamp.from(reminder.eventStart()), Timestamp.from(reminder.dueAt())) == 1;
     }
+public boolean reschedule(
+        EventReminderPlanner.Reminder original,
+        EventReminderPlanner.Reminder revised
+) {
+
+    if (!original.bookingId().equals(revised.bookingId())
+            || !original.customerId().equals(revised.customerId())
+            || !original.eventId().equals(revised.eventId())) {
+
+        throw new IllegalArgumentException(
+                "Cannot change reminder identity"
+        );
+    }
+
+    return jdbc.update("""
+            UPDATE event_reminder
+            SET event_start = ?,
+                due_at = ?,
+                next_attempt_at = NULL
+            WHERE booking_id = ?
+              AND customer_id = ?
+              AND event_id = ?
+              AND event_start = ?
+              AND status = 'SCHEDULED'
+              AND attempt_count = 0
+              AND first_delivery_started_at IS NULL
+            """,
+            Timestamp.from(revised.eventStart()),
+            Timestamp.from(revised.dueAt()),
+            original.bookingId(),
+            original.customerId(),
+            original.eventId(),
+            Timestamp.from(original.eventStart())
+    ) == 1;
+}
 
     public List<EventReminderPlanner.Reminder> findDue(Instant now, int limit) {
         if (limit < 1 || limit > 100) throw new IllegalArgumentException("Invalid reminder batch size");

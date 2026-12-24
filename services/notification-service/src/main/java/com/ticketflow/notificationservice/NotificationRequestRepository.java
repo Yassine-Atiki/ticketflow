@@ -18,12 +18,37 @@ public class NotificationRequestRepository {
     }
 
     public boolean enqueueConfirmation(BookingConfirmedEvent event) {
-        return jdbc.update("""
-                INSERT INTO notification_request (event_id, booking_id, customer_id, channel, status)
-                VALUES (?, ?, ?, 'EMAIL', 'PENDING')
-                ON CONFLICT DO NOTHING
-                """, event.eventId(), event.payload().bookingId(), event.payload().customerId()) == 1;
-    }
+
+    var confirmedAt = event.occurredAt() == null
+            ? null
+            : java.sql.Timestamp.from(event.occurredAt());
+
+    String reminderStatus = confirmedAt == null
+            ? "NO_TIMESTAMP"
+            : "PENDING";
+
+    return jdbc.update("""
+            INSERT INTO notification_request (
+                event_id,
+                booking_id,
+                customer_id,
+                channel,
+                status,
+                booking_confirmed_at,
+                reminder_plan_status,
+                reminder_plan_next_attempt_at
+            )
+            VALUES (?, ?, ?, 'EMAIL', 'PENDING', ?, ?, ?)
+            ON CONFLICT DO NOTHING
+            """,
+            event.eventId(),
+            event.payload().bookingId(),
+            event.payload().customerId(),
+            confirmedAt,
+            reminderStatus,
+            confirmedAt
+    ) == 1;
+}
 
     Optional<PendingRequest> lockPendingEmail(UUID eventId, Instant now) {
         return jdbc.query("""
@@ -71,6 +96,87 @@ public class NotificationRequestRepository {
                 WHERE event_id = ?
                 """, attempts, java.sql.Timestamp.from(nextAttempt), exhausted ? "FAILED" : "PENDING", eventId);
     }
+List<UUID> dueReminderPlans(Instant now, int limit) {
+
+    return jdbc.query("""
+            SELECT event_id
+            FROM notification_request
+            WHERE channel = 'EMAIL'
+              AND reminder_plan_status = 'PENDING'
+              AND reminder_plan_next_attempt_at <= ?
+            ORDER BY reminder_plan_next_attempt_at, event_id
+            LIMIT ?
+            """,
+            (row, index) -> row.getObject("event_id", UUID.class),
+            java.sql.Timestamp.from(now),
+            limit
+    );
+}
+
+Optional<ReminderPlan> lockReminderPlan(UUID eventId, Instant now) {
+
+    return jdbc.query("""
+            SELECT booking_id,
+                   customer_id,
+                   booking_confirmed_at,
+                   reminder_plan_attempt_count
+            FROM notification_request
+            WHERE event_id = ?
+              AND channel = 'EMAIL'
+              AND reminder_plan_status = 'PENDING'
+              AND reminder_plan_next_attempt_at <= ?
+              AND booking_confirmed_at IS NOT NULL
+            FOR UPDATE
+            """,
+            (row, index) -> new ReminderPlan(
+                    row.getObject("booking_id", UUID.class),
+                    row.getObject("customer_id", UUID.class),
+                    row.getTimestamp("booking_confirmed_at").toInstant(),
+                    row.getInt("reminder_plan_attempt_count")
+            ),
+            eventId,
+            java.sql.Timestamp.from(now)
+    ).stream().findFirst();
+}
+
+void finishReminderPlan(
+        UUID eventId,
+        ReminderPlanStatus status,
+        int attempts,
+        Instant nextAttempt
+) {
+
+    jdbc.update("""
+            UPDATE notification_request
+            SET reminder_plan_status = ?,
+                reminder_plan_attempt_count = ?,
+                reminder_plan_next_attempt_at = ?
+            WHERE event_id = ?
+              AND channel = 'EMAIL'
+              AND reminder_plan_status = 'PENDING'
+            """,
+            status.name(),
+            attempts,
+            nextAttempt == null
+                    ? null
+                    : java.sql.Timestamp.from(nextAttempt),
+            eventId
+    );
+}
+
+record ReminderPlan(
+        UUID bookingId,
+        UUID customerId,
+        Instant confirmedAt,
+        int attempts
+) {}
+
+enum ReminderPlanStatus {
+    PENDING,
+    PLANNED,
+    SKIPPED,
+    FAILED
+}
 
     record PendingRequest(UUID bookingId, UUID customerId, int attemptCount, Instant firstDeliveryStartedAt) {}
 

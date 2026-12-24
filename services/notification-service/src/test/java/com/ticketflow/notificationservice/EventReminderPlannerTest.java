@@ -27,11 +27,43 @@ class EventReminderPlannerTest {
     }
 
     @Test
-    void plansLateConfirmedBookingsImmediatelyButNeverAfterTheEventStarts() {
-        Instant late = start.minus(Duration.ofHours(1));
-        assertThat(planner.plan(booking("CONFIRMED"), event("PUBLISHED", start), late, lead).orElseThrow().dueAt()).isEqualTo(late);
-        assertThat(planner.plan(booking("CONFIRMED"), event("PUBLISHED", start), start, lead)).isEmpty();
-    }
+void skipsLateConfirmedBookingsAndStartedEvents() {
+
+    Instant late = start.minus(Duration.ofHours(1));
+
+    assertThat(
+            planner.plan(
+                    booking("CONFIRMED"),
+                    event("PUBLISHED", start),
+                    late,
+                    lead
+            )
+    ).isEmpty();
+
+    assertThat(
+            planner.plan(
+                    booking("CONFIRMED"),
+                    event("PUBLISHED", start),
+                    start,
+                    lead
+            )
+    ).isEmpty();
+}
+
+@Test
+void acceptsBookingConfirmedExactly24HoursBeforeStart() {
+
+    Instant confirmedAt = start.minus(lead);
+
+    assertThat(
+            planner.plan(
+                    booking("CONFIRMED"),
+                    event("PUBLISHED", start),
+                    confirmedAt,
+                    lead
+            )
+    ).isPresent();
+}
 
     @ParameterizedTest
     @ValueSource(strings = {"PENDING_PAYMENT", "CANCELLED", "EXPIRED"})
@@ -49,10 +81,19 @@ class EventReminderPlannerTest {
         assertThat(planner.canDeliver(reminder, booking("CONFIRMED"), event("PUBLISHED", start.plus(lead)), true, due)).isFalse();
     }
 
-    @Test
-    void closedSalesDoNotInvalidateConfirmedBookings() {
-        assertThat(planner.plan(booking("CONFIRMED"), event("CLOSED", start), now, lead)).isPresent();
-    }
+    @ParameterizedTest
+@ValueSource(strings = {"DRAFT", "CANCELLED", "CLOSED"})
+void excludesEventsWithoutValidatedReminderEligibility(String status) {
+
+    assertThat(
+            planner.plan(
+                    booking("CONFIRMED"),
+                    event(status, start),
+                    now,
+                    lead
+            )
+    ).isEmpty();
+}
 
     private EventReminderPlanner.BookingSnapshot booking(String status) {
         return new EventReminderPlanner.BookingSnapshot(bookingId, customerId, eventId, status);

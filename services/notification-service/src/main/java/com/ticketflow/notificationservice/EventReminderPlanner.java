@@ -6,24 +6,66 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Internal reminder policy, independent of the future authorized Booking/Customer connectors. */
 public final class EventReminderPlanner {
-    public Optional<Reminder> plan(BookingSnapshot booking, EventSnapshot event, Instant now, Duration leadTime) {
-        Objects.requireNonNull(now);
-        Objects.requireNonNull(leadTime);
-        if (leadTime.isNegative() || leadTime.isZero()) {
-            throw new IllegalArgumentException("Reminder lead time must be positive");
-        }
-        if (!eligible(booking, event, now)) return Optional.empty();
-        Instant dueAt = event.startDate().minus(leadTime);
-        // A late reservation can still be reminded before the event starts.
-        if (dueAt.isBefore(now)) dueAt = now;
-        return Optional.of(new Reminder(booking.bookingId(), booking.customerId(), event.eventId(), event.startDate(), dueAt));
+
+    public Optional<Reminder> plan(
+            BookingSnapshot booking,
+            EventSnapshot event,
+            Instant now,
+            Duration leadTime
+    ) {
+        return plan(booking, event, now, now, leadTime);
     }
 
-    public boolean canDeliver(Reminder reminder, BookingSnapshot booking, EventSnapshot event,
-                              boolean remindersEnabled, Instant now) {
-        return remindersEnabled && eligible(booking, event, now)
+    public Optional<Reminder> plan(
+            BookingSnapshot booking,
+            EventSnapshot event,
+            Instant confirmedAt,
+            Instant now,
+            Duration leadTime
+    ) {
+
+        Objects.requireNonNull(confirmedAt);
+        Objects.requireNonNull(now);
+        Objects.requireNonNull(leadTime);
+
+        if (leadTime.isNegative() || leadTime.isZero()) {
+            throw new IllegalArgumentException(
+                    "Reminder lead time must be positive"
+            );
+        }
+
+        if (!eligible(booking, event, now)) {
+            return Optional.empty();
+        }
+
+        Instant dueAt = event.startDate().minus(leadTime);
+
+        // Une réservation confirmée moins de 24 h avant
+        // l'événement ne reçoit pas de rappel.
+        if (confirmedAt.isAfter(dueAt)) {
+            return Optional.empty();
+        }
+
+        return Optional.of(new Reminder(
+                booking.bookingId(),
+                booking.customerId(),
+                event.eventId(),
+                event.startDate(),
+                dueAt
+        ));
+    }
+
+    public boolean canDeliver(
+            Reminder reminder,
+            BookingSnapshot booking,
+            EventSnapshot event,
+            boolean remindersEnabled,
+            Instant now
+    ) {
+
+        return remindersEnabled
+                && eligible(booking, event, now)
                 && reminder.bookingId().equals(booking.bookingId())
                 && reminder.customerId().equals(booking.customerId())
                 && reminder.eventId().equals(event.eventId())
@@ -31,13 +73,24 @@ public final class EventReminderPlanner {
                 && !now.isBefore(reminder.dueAt());
     }
 
-    private boolean eligible(BookingSnapshot booking, EventSnapshot event, Instant now) {
-        return booking.eventId().equals(event.eventId()) && "CONFIRMED".equals(booking.status())
-                && ("PUBLISHED".equals(event.status()) || "CLOSED".equals(event.status()))
+    private boolean eligible(
+            BookingSnapshot booking,
+            EventSnapshot event,
+            Instant now
+    ) {
+
+        return booking.eventId().equals(event.eventId())
+                && "CONFIRMED".equals(booking.status())
+                && "PUBLISHED".equals(event.status())
                 && now.isBefore(event.startDate());
     }
 
-    public record BookingSnapshot(UUID bookingId, UUID customerId, UUID eventId, String status) {
+    public record BookingSnapshot(
+            UUID bookingId,
+            UUID customerId,
+            UUID eventId,
+            String status
+    ) {
         public BookingSnapshot {
             Objects.requireNonNull(bookingId);
             Objects.requireNonNull(customerId);
@@ -46,7 +99,11 @@ public final class EventReminderPlanner {
         }
     }
 
-    public record EventSnapshot(UUID eventId, Instant startDate, String status) {
+    public record EventSnapshot(
+            UUID eventId,
+            Instant startDate,
+            String status
+    ) {
         public EventSnapshot {
             Objects.requireNonNull(eventId);
             Objects.requireNonNull(startDate);
@@ -54,5 +111,11 @@ public final class EventReminderPlanner {
         }
     }
 
-    public record Reminder(UUID bookingId, UUID customerId, UUID eventId, Instant eventStart, Instant dueAt) {}
+    public record Reminder(
+            UUID bookingId,
+            UUID customerId,
+            UUID eventId,
+            Instant eventStart,
+            Instant dueAt
+    ) {}
 }
