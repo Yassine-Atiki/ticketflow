@@ -1,0 +1,180 @@
+package com.ticketflow.notificationservice;
+
+import java.time.Instant;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class EventChangeMetadataTest {
+
+    private EventChangeNoticeRepository repository;
+    private JdbcTemplate jdbc;
+
+    private final UUID eventId = UUID.randomUUID();
+
+    private final UUID bookingId = UUID.randomUUID();
+
+    private final UUID customerId = UUID.randomUUID();
+
+    @BeforeEach
+    void setUp() {
+
+        var datasource = new DriverManagerDataSource(
+                "jdbc:h2:mem:" + UUID.randomUUID()
+                        + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1",
+                "sa",
+                ""
+        );
+
+        var migrations = new ResourceDatabasePopulator();
+
+        migrations.addScript(new ClassPathResource(
+                "db/migration/V6__create_event_change_notice.sql"
+        ));
+
+        migrations.addScript(new ClassPathResource(
+                "db/migration/V9__add_event_change_metadata.sql"
+        ));
+
+        migrations.execute(datasource);
+
+        jdbc = new JdbcTemplate(datasource);
+
+        repository = new EventChangeNoticeRepository(jdbc);
+    }
+
+    @Test
+    void storesEventVersionAndPreventsDuplicateUpdate() {
+
+        Instant start =
+                Instant.parse("2030-06-01T10:00:00Z");
+
+        Instant end =
+                Instant.parse("2030-06-01T12:00:00Z");
+
+        var venue = new EventChangePlanner.VenueSnapshot(
+                1L, "Salle A"
+        );
+
+        var previous = new EventChangePlanner.EventSnapshot(
+                eventId, start, end, venue, "PUBLISHED"
+        );
+
+        var current = new EventChangePlanner.EventSnapshot(
+                eventId,
+                start.plusSeconds(3600),
+                end.plusSeconds(3600),
+                venue,
+                "PUBLISHED"
+        );
+
+        var change = new EventChangePlanner()
+                .detect(previous, current)
+                .orElseThrow();
+
+        var booking = new EventReminderPlanner.BookingSnapshot(
+                bookingId,
+                customerId,
+                eventId,
+                "CONFIRMED"
+        );
+
+        UUID messageId = UUID.randomUUID();
+
+        assertTrue(repository.enqueueUpdated(
+                messageId, 7L, change, booking
+        ));
+
+        assertFalse(repository.enqueueUpdated(
+                messageId, 7L, change, booking
+        ));
+
+        var metadata = repository.findMetadata(
+                messageId, bookingId
+        ).orElseThrow();
+
+        assertEquals("UPDATED", metadata.type());
+        assertEquals(Long.valueOf(7), metadata.eventVersion());
+    }
+
+    @Test
+    void storesCancellationWithoutRequiringConfirmedBooking() {
+
+        UUID cancellationId = UUID.randomUUID();
+
+        assertTrue(repository.enqueueCancellation(
+                cancellationId,
+                bookingId,
+                customerId,
+                eventId
+        ));
+
+        var metadata = repository.findMetadata(
+                cancellationId, bookingId
+        ).orElseThrow();
+
+        assertEquals("CANCELLED", metadata.type());
+        assertNull(metadata.eventVersion());
+    }
+
+    @Test
+    void preventsDuplicateCancellationNotification() {
+
+        UUID cancellationId = UUID.randomUUID();
+
+        assertTrue(repository.enqueueCancellation(
+                cancellationId,
+                bookingId,
+                customerId,
+                eventId
+        ));
+
+        assertFalse(repository.enqueueCancellation(
+                cancellationId,
+                bookingId,
+                customerId,
+                eventId
+        ));
+
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_change_notice",
+                Integer.class
+        );
+
+        assertEquals(1, count);
+    }
+
+    @Test
+    void supportsSeveralRecipientsForSameCancellation() {
+
+        UUID cancellationId = UUID.randomUUID();
+
+        assertTrue(repository.enqueueCancellation(
+                cancellationId,
+                bookingId,
+                customerId,
+                eventId
+        ));
+
+        assertTrue(repository.enqueueCancellation(
+                cancellationId,
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                eventId
+        ));
+
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_change_notice",
+                Integer.class
+        );
+
+        assertEquals(2, count);
+    }
+}

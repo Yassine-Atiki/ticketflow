@@ -24,6 +24,102 @@ public class EventChangeNoticeRepository {
                 """, changeId, booking.bookingId(), booking.customerId(), change.eventId(), draft.get().subject(), draft.get().body()) == 1;
     }
 
+    public boolean enqueueUpdated(
+            UUID messageId,
+            long eventVersion,
+            EventChangePlanner.Change change,
+            EventReminderPlanner.BookingSnapshot booking
+    ) {
+        if (eventVersion < 0) {
+            throw new IllegalArgumentException("Invalid event version");
+        }
+
+        if (change.kinds().contains(EventChangePlanner.Kind.CANCELLED)) {
+            throw new IllegalArgumentException("Expected event update");
+        }
+
+        var draft = planner.draft(change, booking);
+
+        if (draft.isEmpty()) {
+            return false;
+        }
+
+        return jdbc.update("""
+                INSERT INTO event_change_notice (
+                    change_id, booking_id, customer_id,
+                    event_id, subject, body,
+                    notice_type, event_version
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'UPDATED', ?)
+                ON CONFLICT DO NOTHING
+                """,
+                messageId,
+                booking.bookingId(),
+                booking.customerId(),
+                change.eventId(),
+                draft.get().subject(),
+                draft.get().body(),
+                eventVersion
+        ) == 1;
+    }
+
+    /**
+     * The caller must obtain these identities from the durable
+     * cancellation recipient list exposed by Booking.
+     */
+    public boolean enqueueCancellation(
+            UUID cancellationId,
+            UUID bookingId,
+            UUID customerId,
+            UUID eventId
+    ) {
+        java.util.Objects.requireNonNull(cancellationId);
+        java.util.Objects.requireNonNull(bookingId);
+        java.util.Objects.requireNonNull(customerId);
+        java.util.Objects.requireNonNull(eventId);
+
+        String subject = "Information importante TicketFlow";
+
+        String body = "L'événement associé à votre réservation "
+                + bookingId + " a été annulé.";
+
+        return jdbc.update("""
+                INSERT INTO event_change_notice (
+                    change_id, booking_id, customer_id,
+                    event_id, subject, body, notice_type
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'CANCELLED')
+                ON CONFLICT DO NOTHING
+                """,
+                cancellationId,
+                bookingId,
+                customerId,
+                eventId,
+                subject,
+                body
+        ) == 1;
+    }
+
+    Optional<NoticeMetadata> findMetadata(
+            UUID changeId,
+            UUID bookingId
+    ) {
+        return jdbc.query("""
+                SELECT notice_type, event_version
+                FROM event_change_notice
+                WHERE change_id = ? AND booking_id = ?
+                """,
+                (row, index) -> new NoticeMetadata(
+                        row.getString("notice_type"),
+                        row.getObject("event_version", Long.class)
+                ),
+                changeId,
+                bookingId
+        ).stream().findFirst();
+    }
+
+    record NoticeMetadata(String type, Long eventVersion) {}
+
     List<Key> findDue(Instant now) {
         return jdbc.query("""
                 SELECT change_id, booking_id FROM event_change_notice
