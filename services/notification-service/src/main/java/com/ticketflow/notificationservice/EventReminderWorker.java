@@ -55,6 +55,15 @@ final class EventReminderWorker {
                                 "Rappel TicketFlow", "Votre événement commence le " + reminder.eventStart() + "."));
                         status = "SENT";
                     }
+} catch (EventReminderContextLookup.NotEligibleException failure) {
+
+    repository.finish(reminder, "SKIPPED", attempts, null);
+    return;
+
+} catch (EventReminderContextLookup.EventDateChangedException failure) {
+
+    repository.finish(reminder, "REVIEW_REQUIRED", attempts, null);
+    return;
                 } catch (RuntimeException failure) {
                     repository.finish(reminder, attempts >= 3 ? "FAILED" : "SCHEDULED", attempts,
                             attempts >= 3 ? null : clock.instant().plusSeconds(30));
