@@ -26,7 +26,7 @@ public class BookingSecurityConfig {
     SecurityFilterChain bookingSecurityFilterChain(
             HttpSecurity http,
             @Value("${booking.security.notification-client-id:notification-service-m2m}") String notificationClientId,
-            @Value("${booking.security.notification-audience:booking-api}") String notificationAudience
+            @Value("${booking.security.notification-audience:booking-service}") String notificationAudience
     ) throws Exception {
         var createBooking = PathPatternRequestMatcher.withDefaults()
                 .matcher(HttpMethod.POST, "/api/v1/bookings");

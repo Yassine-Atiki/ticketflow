@@ -29,7 +29,7 @@ import static org.mockito.ArgumentMatchers.anyString;
  * HTTP contract of GET /api/v1/internal/bookings/{bookingId}/notification-snapshot,
  * including the security matrix of the validated Booking -> Notification contract:
  * client notification-service-m2m, realm role booking:notification:read,
- * audience booking-api, OAuth2 client credentials. The decoder is mocked, so the
+ * audience booking-service, OAuth2 client credentials. The decoder is mocked, so the
  * signature/issuer/expiration checks are exercised in production by the resource server;
  * the audience is also verified by the authorities converter to fail closed here.
  */
@@ -82,7 +82,7 @@ class BookingNotificationSnapshotHttpTest {
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
                 "service-account-notification-service-m2m",
                 "notification-service-m2m",
-                List.of("booking-api"),
+                List.of("booking-service"),
                 List.of("booking:notification:read")
         ));
         var response = authorizedGet(SNAPSHOT_PATH);
@@ -105,7 +105,7 @@ class BookingNotificationSnapshotHttpTest {
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
                 "service-account-notification-service-m2m",
                 "notification-service-m2m",
-                List.of("booking-api"),
+                List.of("booking-service"),
                 List.of("booking:notification:read")
         ));
         var response = authorizedGet(MISSING_PATH);
@@ -130,7 +130,7 @@ class BookingNotificationSnapshotHttpTest {
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
                 "service-account-notification-service-m2m",
                 "notification-service-m2m",
-                List.of("booking-api"),
+                List.of("booking-service"),
                 List.of("some-other-role")
         ));
         assertThat(authorizedGet(SNAPSHOT_PATH).statusCode()).isEqualTo(403);
@@ -141,7 +141,7 @@ class BookingNotificationSnapshotHttpTest {
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
                 "service-account-booking-service-m2m",
                 "booking-service-m2m",
-                List.of("booking-api"),
+                List.of("booking-service"),
                 List.of("booking:notification:read")
         ));
         assertThat(authorizedGet(SNAPSHOT_PATH).statusCode()).isEqualTo(403);
@@ -163,7 +163,7 @@ class BookingNotificationSnapshotHttpTest {
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
                 CUSTOMER_ID.toString(),
                 "ticketflow-frontend",
-                List.of("booking-api"),
+                List.of("booking-service"),
                 List.of()
         ));
         var owned = authorizedGet("/api/v1/bookings/" + BOOKING_ID);

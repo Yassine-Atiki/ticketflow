@@ -187,7 +187,7 @@ class BookingEventBookingsHttpTest {
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
                 "service-account-notification-service-m2m",
                 "notification-service-m2m",
-                List.of("booking-api"),
+                List.of("booking-service"),
                 List.of("some-other-role")
         ));
         assertThat(authorizedGet(BASE_PATH + "?status=CONFIRMED&page=0&size=50").statusCode())
@@ -199,7 +199,7 @@ class BookingEventBookingsHttpTest {
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
                 "service-account-booking-service-m2m",
                 "booking-service-m2m",
-                List.of("booking-api"),
+                List.of("booking-service"),
                 List.of("booking:notification:read")
         ));
         assertThat(authorizedGet(BASE_PATH + "?status=CONFIRMED&page=0&size=50").statusCode())
@@ -231,7 +231,7 @@ class BookingEventBookingsHttpTest {
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
                 CUSTOMER_C.toString(),
                 "ticketflow-frontend",
-                List.of("booking-api"),
+                List.of("booking-service"),
                 List.of()
         ));
         var owned = authorizedGet("/api/v1/bookings/" + NEWEST_CONFIRMED);
@@ -248,7 +248,7 @@ class BookingEventBookingsHttpTest {
         Mockito.when(jwtDecoder.decode(TOKEN)).thenReturn(jwt(
                 "service-account-notification-service-m2m",
                 "notification-service-m2m",
-                List.of("booking-api"),
+                List.of("booking-service"),
                 List.of("booking:notification:read")
         ));
     }
