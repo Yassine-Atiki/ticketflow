@@ -77,7 +77,7 @@ Java 21, Spring Boot 4, Spring Data JPA, Spring Cloud Config, Eureka, springdoc-
 | Config Server | fournit la configuration (`customer-service.yml`, dépôt `ticketflow-config`) |
 | Discovery Server | enregistrement Eureka |
 | Booking Service | Contrat d'intégration à convenir avec Booking (voir la section « Contrat avec Booking ») |
-| Notification Service | appellera `GET /api/customers/{id}/preferences` : jeton de service à définir (voir DESIGN §7) |
+| Notification Service | appelle `GET /api/v1/internal/customers/{sub}/notification-recipient` (client `notification-service-m2m`) |
 | AI Assistant | liaison Telegram (prévue) |
 
 ## Base de données et configuration
@@ -99,6 +99,9 @@ Les tests (`.\mvnw.cmd -pl services/customer-service -am verify`) utilisent H2 e
 
 ## Contrat avec Booking
 `GET /api/v1/internal/customers/{customerId}/eligibility` (`customerId` = `sub` Keycloak) répond `{"customerId": "...", "eligible": true}`, ou 404 si aucun profil n'est lié à ce `sub` (le client doit d'abord appeler `PUT /api/customers/me`). Accès réservé au rôle realm `customer:eligibility:read` avec l'audience `customer-service` et au client `booking-service-m2m` (claim `azp`), sinon 403. Le rôle et le client `booking-service-m2m` sont à valider puis à ajouter au realm commun.
+
+## Contrat avec Notification
+`GET /api/v1/internal/customers/{customerId}/notification-recipient` (`customerId` = `sub` Keycloak) répond `{"email", "bookingConfirmationEnabled", "remindersEnabled", "eventChangesEnabled"}`, ou 404 si aucun profil n'est lié à ce `sub`. Accès réservé au rôle realm `customer:notification:read`, à l'audience `customer-service` et au client `notification-service-m2m` (claim `azp`). Sans choix du client : confirmation activée (à valider avec le chef de projet), rappels et changements désactivés. `PUT /preferences` accepte ces trois champs ; un champ absent garde la valeur actuelle.
 
 ## Sécurité (Keycloak)
 

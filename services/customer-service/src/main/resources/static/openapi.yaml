@@ -218,6 +218,35 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/internal/customers/{customerId}/notification-recipient:
+    get:
+      tags: [Customers]
+      summary: Destinataire et choix de notification (appel interne de Notification)
+      description: Réservé au rôle customer:notification:read, pour le client notification-service-m2m uniquement (claim azp). customerId est le sub Keycloak.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Email et préférences
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, bookingConfirmationEnabled, remindersEnabled, eventChangesEnabled]
+                properties:
+                  email: { type: string, format: email }
+                  bookingConfirmationEnabled: { type: boolean }
+                  remindersEnabled: { type: boolean }
+                  eventChangesEnabled: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/config/message:
     get:
       tags: [Config]
@@ -291,12 +320,18 @@ components:
       properties:
         language: { type: string, enum: [fr, en, ar] }
         notificationChannel: { type: string, enum: [EMAIL, TELEGRAM] }
+        bookingConfirmationEnabled: { type: boolean }
+        remindersEnabled: { type: boolean }
+        eventChangesEnabled: { type: boolean }
     PreferencesResponse:
       type: object
       properties:
         customerId: { type: integer, format: int64 }
         language: { type: string }
         notificationChannel: { type: string, enum: [EMAIL, TELEGRAM] }
+        bookingConfirmationEnabled: { type: boolean }
+        remindersEnabled: { type: boolean }
+        eventChangesEnabled: { type: boolean }
     Problem:
       type: object
       properties:
