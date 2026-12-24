@@ -48,7 +48,7 @@ Le traitement planifié des demandes est désactivé par défaut. `notification.
 
 L'intégration Customer est pilotée par `notification.customer.enabled` (variable `NOTIFICATION_CUSTOMER_ENABLED`). Elle active le client OpenFeign vers `GET /api/v1/internal/customers/{customerId}/notification-recipient` et l'authentification client credentials `notification-service-m2m` (secret `NOTIFICATION_M2M_CLIENT_SECRET`, token endpoint `NOTIFICATION_M2M_TOKEN_URI`). `notification.delivery.enabled=true` exige simultanément `notification.customer.enabled=true` et un adaptateur d'envoi ; sinon le démarrage échoue au lieu d'ignorer silencieusement des confirmations. Un 404 Customer marque la demande `SKIPPED` sans envoi ; toute autre erreur HTTP ou réponse incomplète (préférence absente, adresse manquante) reste `PENDING` puis `FAILED` après trois tentatives. Les chemins HTTP techniques (actuator, OpenAPI, Swagger UI) restent ouverts ; tout autre chemin HTTP est refusé tant qu'aucune API métier n'est définie.
 
-L'intégration Booking est pilotée par `notification.booking.enabled` (variable `NOTIFICATION_BOOKING_ENABLED`) et l'intégration Event par `notification.event.enabled` (variable `NOTIFICATION_EVENT_ENABLED`), toutes deux désactivées par défaut et indépendantes de l'intégration Customer. L'intégration Event consomme `GET /api/v1/internal/events/{eventId}/notification-snapshot` (statuts `DRAFT`, `PUBLISHED`, `CLOSED`, `CANCELLED`, dates UTC, lieu) avec la registration `notification-event-m2m` (client `notification-service-m2m`, audience JWT `event-service`, rôle realm proposé `event:notification:read`, URL `NOTIFICATION_EVENT_BASE_URL`).
+L'intégration Booking est pilotée par `notification.booking.enabled` (variable `NOTIFICATION_BOOKING_ENABLED`) et l'intégration Event par `notification.event.enabled` (variable `NOTIFICATION_EVENT_ENABLED`), toutes deux désactivées par défaut et indépendantes de l'intégration Customer. L'intégration Event consomme `GET /api/v1/internal/events/{eventId}/notification-snapshot` (statuts `DRAFT`, `PUBLISHED`, `CLOSED`, `CANCELLATION_PENDING`, `CANCELLED`, dates UTC, lieu) avec la registration `notification-event-m2m` (client `notification-service-m2m`, audience JWT `event-service`, rôle realm proposé `event:notification:read`, URL `NOTIFICATION_EVENT_BASE_URL`).
 
 Le scope OAuth2 `event-api` et l'audience JWT `event-service` ont été vérifiés dans un environnement Keycloak local isolé. Le client `notification-service-m2m` dispose du rôle realm `event:notification:read` dans la configuration proposée.
 
@@ -76,7 +76,7 @@ La planification automatique des rappels repose sur les événements Kafka `book
 - Planification 24 heures avant le début de l'événement, en UTC.
 - Une réservation confirmée moins de 24 heures avant l'événement ne génère pas de rappel supplémentaire.
 - Les événements annulés, non publiés ou déjà commencés ne sont pas éligibles.
-- Le traitement du statut CLOSED reste à confirmer avec l'équipe Event.
+- Le statut CLOSED autorise les rappels avant le début de l'événement, sous réserve des conditions d'éligibilité.
 - Les préférences actuelles du client doivent être vérifiées avant l'envoi.
 
 ### Fonctionnement
@@ -93,7 +93,7 @@ Avant la livraison, le service vérifie de nouveau :
 - Les préférences de rappel du client.
 - La présence de l'adresse email du destinataire.
 
-Une modification de la date empêche l'envoi de l'ancien rappel. Le raccordement complet de la replanification automatique aux événements de changement reste à finaliser.
+Une modification de la date empêche l'envoi de l'ancien rappel. Le consommateur EventUpdated replanifie les rappels existants non envoyés. La validation de bout en bout avec Event Service reste à réaliser.
 
 ### Configuration
 
@@ -152,8 +152,8 @@ mvn -B -ntp -pl services/notification-service clean test
 
 | Indicateur | Résultat |
 |---|---:|
-| Tests recensés | 167 |
-| Tests réussis | 162 |
+| Tests recensés | 199 |
+| Tests réussis | 194 |
 | Échecs | 0 |
 | Erreurs | 0 |
 | Tests ignorés | 5 |

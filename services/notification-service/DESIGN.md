@@ -37,7 +37,7 @@ FR-014 prévoit les confirmations, rappels et changements importants via les can
   `notificationEventClient` avec la registration `notification-event-m2m` (client
   `notification-service-m2m`, secret environnement). La réponse est validée champ par champ :
   `eventId` doit échoer la requête, le statut doit être l'un des quatre statuts validés
-  (`DRAFT`, `PUBLISHED`, `CLOSED`, `CANCELLED`), les dates ISO 8601 UTC doivent être
+  (`DRAFT`, `PUBLISHED`, `CLOSED`, `CANCELLATION_PENDING`, `CANCELLED`), les dates ISO 8601 UTC doivent être
   cohérentes (`endDate` après `startDate`) et le lieu doit être complet. Un 404 contractuel
   donne `Optional.empty` ; toute autre erreur HTTP, timeout ou réponse invalide reste
   réessayable bornée sans jamais supposer l'événement absent.
@@ -74,7 +74,7 @@ FR-014 prévoit les confirmations, rappels et changements importants via les can
 - Une réservation confirmée moins de 24 heures avant le début ne génère pas de rappel supplémentaire.
 - Les événements annulés ou déjà commencés sont exclus.
 - Le statut PUBLISHED est accepté.
-- L'éligibilité du statut CLOSED reste à confirmer avec l'équipe Event.
+- Les statuts PUBLISHED et CLOSED sont éligibles aux rappels avant le début de l'événement. CANCELLATION_PENDING et CANCELLED bloquent l'envoi.
 - Les préférences du client sont vérifiées avant chaque tentative de livraison.
 
 ### Architecture technique
@@ -135,7 +135,7 @@ La clé d'idempotence de livraison est dérivée de l'identifiant de la réserva
 
 La livraison automatique nécessite encore le raccordement de l'adaptateur aux préférences réelles de Customer Service et sa déclaration dans la configuration Spring.
 
-La replanification automatique après un changement de date nécessite le raccordement aux événements métier d'Event Service.
+La replanification des rappels existants est raccordée au consommateur EventUpdated. La validation réelle avec Event Service reste nécessaire.
 
 Les traitements non entièrement intégrés restent désactivés par défaut.
 
@@ -143,7 +143,7 @@ Les traitements non entièrement intégrés restent désactivés par défaut.
 ## Contrats à valider
 
 - Rappels : accès autorisé à la réservation et à la date/statut de l'événement, préférence de rappel et délai retenu.
-- Rappels : la planification automatique depuis BookingConfirmed est implémentée et testée. Le raccordement des préférences Customer, la validation du statut CLOSED, la replanification après modification de date et la livraison réelle de bout en bout restent à finaliser.
+- Rappels : la planification automatique depuis BookingConfirmed, la prise en compte des préférences Customer et la replanification des rappels existants sont implémentées et testées. Le statut CLOSED est validé. Les intégrations réelles Customer et Event ainsi que la livraison de bout en bout restent à valider.
 
 - Changements importants : le planificateur interne compare deux versions du même événement (annulation, date, lieu). Il faut un événement métier versionné ou un autre mécanisme autorisé fournissant ces versions et les réservations affectées. Pour une annulation, les destinataires doivent être déterminés à partir des réservations concernées avant les éventuelles compensations ; ne pas supposer qu'une réservation reste confirmée après annulation. Le contrat des préférences de changements importants doit être validé.
 - La file locale `event_change_notice` déduplique par identifiant stable du changement et réservation. Le traitement planifié (désactivé par défaut, `notification.changes.enabled=true` pour l'activer après intégration) exige une résolution autorisée du destinataire, de sa préférence actuelle et de l'applicabilité du changement. Trois tentatives au maximum et délai de 30 secondes ; après la fenêtre sûre de reprise de 23 heures, vérification manuelle. Aucun topic de changement n'est supposé sans contrat producteur.
@@ -152,3 +152,32 @@ Les traitements non entièrement intégrés restent désactivés par défaut.
 - Canaux retenus et moyen de vérifier les envois en développement sans contacter de vrais destinataires.
 
 Le broker partagé est disponible sur `localhost:9092` depuis l'hôte et `kafka:29092` depuis Docker. Le raccordement du consommateur et les migrations métier dépendent de la validation des contrats ci-dessus.
+
+
+## Consommation versionnée de EventUpdated
+
+- Topic Kafka : event.updated.
+- Clé Kafka attendue : aggregateId.
+- Type : EventUpdated.
+- Version du schéma : 1.
+- Version métier : eventVersion.
+- Persistance de la dernière version traitée dans event_change_version.
+- Ignorance des versions déjà traitées ou obsolètes.
+- Consultation du snapshot Event via OpenFeign et OAuth2 M2M.
+- Replanification des rappels existants non envoyés.
+- Consultation paginée des réservations confirmées.
+- Création idempotente des notifications de changement.
+- Vérification du contexte et des préférences avant envoi.
+- Rollback transactionnel en cas d'échec.
+- Trois nouvelles tentatives configurées avec un délai de trois secondes.
+- DLT : event.updated.DLT.
+- Activation : notification.event-updated.enabled.
+- Désactivation par défaut avant validation collective.
+
+Les tests réels Kafka ont validé le DLT, les offsets et le rollback.
+Le nombre exact de nouvelles tentatives reste à mesurer.
+
+L'intégration avec le snapshot Event versionné et la publication
+réelle de EventUpdated reste à valider de bout en bout.
+
+La Saga d'annulation est traitée séparément.

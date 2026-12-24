@@ -112,9 +112,7 @@ email contrôlées par l'équipe.
 
 
 
-Le comportement du statut CLOSED reste soumis à la validation
-
-de l'équipe Event.
+Le statut CLOSED autorise les rappels avant le début de l'événement, sous réserve des conditions d'éligibilité. Cette règle a été validée par l'équipe.
 
 
 
@@ -210,9 +208,9 @@ Date : 24 décembre 2026.
 
 |---|---:|
 
-| Tests recensés | 167 |
+| Tests recensés | 199 |
 
-| Tests réussis | 162 |
+| Tests réussis | 194 |
 
 | Échecs | 0 |
 
@@ -240,9 +238,9 @@ Date : 24 décembre 2026.
 
 \- Intégration complète Customer : en attente.
 
-\- Contrats Kafka de changement et d'annulation : en attente.
+\- Contrat Kafka EventUpdated : validé. Contrats d'annulation : en attente.
 
-\- Replanification automatique après changement : à finaliser.
+\- Replanification des rappels existants après changement : implémentée et testée.
 
 \- Validation complète de bout en bout : à réaliser.
 
@@ -251,3 +249,72 @@ Date : 24 décembre 2026.
 Les scénarios de ce document décrivent les résultats attendus.
 
 Ils ne constituent pas une preuve de leur exécution réelle.
+
+
+## 10. Validation du consommateur EventUpdated
+
+Date : 24 décembre 2026.
+
+### 10.1. Fonctionnalités implémentées
+
+- Consommation du topic event.updated.
+- Validation du contrat Kafka et de schemaVersion.
+- Gestion des versions croissantes des événements.
+- Déduplication des messages déjà traités.
+- Protection contre les événements obsolètes.
+- Replanification des rappels existants non envoyés.
+- Création des notifications de changement.
+- Vérification du contexte métier avant envoi.
+- Configuration de trois nouvelles tentatives avec un délai de trois secondes.
+- Publication des messages en échec dans un DLT.
+- Persistance transactionnelle des versions et des notifications.
+
+### 10.2. Tests réels Kafka et PostgreSQL
+
+Les tests ont été réalisés sur un topic et un groupe Kafka isolés,
+avec les envois d'emails désactivés.
+
+| ID | Scénario | Résultat observé | État |
+|---|---|---|---|
+| EVT-01 | Démarrage de Notification Service | Health UP | Validé |
+| EVT-02 | Connexion du consommateur Kafka | Consommateur actif | Validé |
+| EVT-03 | Message JSON incomplet | Message transféré au DLT | Validé |
+| EVT-04 | EventUpdated avec échec OAuth2 volontaire | HTTP 401 puis DLT | Validé |
+| EVT-05 | Échec du traitement transactionnel | Aucune version persistée | Validé |
+| EVT-06 | Rejeu du message en échec | Message récupéré dans le DLT | Validé |
+| EVT-07 | Validation des offsets | Offset 3, Lag 0 | Validé |
+| EVT-08 | Disponibilité après les erreurs | Health UP | Validé |
+| EVT-09 | Gestion SQL des versions | 8 scénarios réussis | Validé |
+| EVT-10 | Nombre exact de nouvelles tentatives | Configuré mais non mesuré | À confirmer |
+| EVT-11 | Changement réel publié par Event Service | Intégration complète | À réaliser |
+
+### 10.3. Résultats Maven
+
+- Tests recensés : 199.
+- Tests réussis : 194.
+- Échecs : 0.
+- Erreurs : 0.
+- Tests ignorés : 5.
+- BUILD SUCCESS.
+
+### 10.4. Limites et prochaines validations
+
+Le secret OAuth2 volontairement invalide permet de tester
+la gestion des erreurs sans envoyer de notification réelle.
+
+Le transfert dans le DLT et le rollback transactionnel
+ont été vérifiés en conditions réelles.
+
+Le nombre exact de nouvelles tentatives reste à mesurer.
+
+La validation de bout en bout nécessite le snapshot Event
+versionné et la publication réelle de EventUpdated.
+
+La replanification des rappels devenus nouvellement éligibles
+après un changement de date reste à vérifier.
+
+La Saga d'annulation et le traitement de EventCancelled
+font l'objet d'une intégration distincte.
+
+La fonctionnalité EventUpdated reste désactivée par défaut
+dans la configuration centrale avant validation collective.
