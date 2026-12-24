@@ -1,5 +1,14 @@
 {
-  "users": [{"username": "service-account-booking-service-m2m", "enabled": true, "serviceAccountClientId": "booking-service-m2m", "realmRoles": ["customer:eligibility:read"]}],
+  "users": [
+    {
+      "username": "service-account-notification-service-m2m",
+      "enabled": true,
+      "serviceAccountClientId": "notification-service-m2m",
+      "realmRoles": [
+        "booking:notification:read",
+        "event:notification:read"
+      ]
+    },{"username": "service-account-booking-service-m2m", "enabled": true, "serviceAccountClientId": "booking-service-m2m", "realmRoles": ["customer:eligibility:read"]}],
   "id" : "2517d6b8-0c5c-4034-b62a-62fa6da5adf6",
   "realm" : "ticketflow",
   "displayName" : "",
@@ -443,7 +452,14 @@
   "webAuthnPolicyPasswordlessAvoidSameAuthenticatorRegister" : false,
   "webAuthnPolicyPasswordlessAcceptableAaguids" : [ ],
   "webAuthnPolicyPasswordlessExtraOrigins" : [ ],
-  "scopeMappings" : [ {
+  "scopeMappings" : [
+    {
+      "client": "notification-service-m2m",
+      "roles": [
+        "booking:notification:read",
+        "event:notification:read"
+      ]
+    }, {
     "clientScope" : "offline_access",
     "roles" : [ "offline_access" ]
   },
@@ -454,7 +470,26 @@
       "roles" : [ "manage-account", "view-groups" ]
     } ]
   },
-    "clients" : [ {
+    "clients" : [
+    {
+      "clientId": "notification-service-m2m",
+      "name": "Notification Service M2M",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "clientAuthenticatorType": "client-secret",
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "authorizationServicesEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [],
+      "webOrigins": [],
+      "defaultClientScopes": ["basic"],
+      "optionalClientScopes": ["booking-api", "event-api", "roles"]
+    }, {
     "clientId" : "booking-service-m2m",
     "name" : "Booking Service M2M",
     "enabled" : true,

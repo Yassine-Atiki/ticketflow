@@ -236,3 +236,43 @@ pas contenir le rôle Customer.
 
 Aucun secret ne doit être committé.
 
+## Notification Service M2M
+
+Notification Service utilise le client confidentiel
+`notification-service-m2m` avec le flux OAuth2 client_credentials.
+
+### Autorisations
+
+| Service | Scope | Audience JWT | Rôle realm |
+|---|---|---|---|
+| Booking | booking-api | booking-service | booking:notification:read |
+| Event | event-api | event-service | event:notification:read |
+
+Les flux interactifs sont désactivés et fullScopeAllowed
+est positionné à false.
+
+Le secret du client est provisionné dans Keycloak et transmis
+à Notification Service via NOTIFICATION_M2M_CLIENT_SECRET.
+Aucun secret réel ne doit être enregistré dans Git.
+
+L'endpoint interne Event vérifie également le sub du compte
+technique Notification. Ce sub dépend de l'environnement
+Keycloak et doit être fourni dans la configuration Event.
+
+Les permissions Customer Notification seront ajoutées après
+validation du contrat de récupération du destinataire.
+
+### Validation
+
+Les appels réels Notification vers Booking et Event ont été
+validés avec Keycloak et PostgreSQL locaux.
+
+La configuration versionnée du realm a été importée
+avec succès dans une instance Keycloak isolée.
+
+Les jetons client_credentials obtenus pour les scopes
+booking-api et event-api contiennent les audiences et
+les rôles attendus.
+
+L'URL frontend du realm a été adaptée uniquement dans
+l'instance temporaire, sans modification du realm versionné.
