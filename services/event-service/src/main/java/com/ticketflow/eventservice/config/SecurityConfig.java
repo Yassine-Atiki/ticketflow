@@ -1,4 +1,4 @@
-package com.ticketflow.eventservice.security;
+package com.ticketflow.eventservice.config;
 
 import jakarta.servlet.DispatcherType;
 import org.springframework.beans.factory.annotation.Value;
@@ -9,11 +9,8 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.JwtClaimNames;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
@@ -22,14 +19,11 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
-class EventSecurity {
+class SecurityConfig {
 
     @Bean
     SecurityFilterChain eventSecurityFilterChain(
@@ -69,8 +63,8 @@ class EventSecurity {
         if (!issuer.isBlank()) {
             var converter = new JwtAuthenticationConverter();
             converter.setPrincipalClaimName(JwtClaimNames.SUB);
-            converter.setJwtGrantedAuthoritiesConverter(jwt ->
-                    authorities(jwt, organizerRole, adminRole, bookingClientId, bookingSubject));
+            converter.setJwtGrantedAuthoritiesConverter(new KeycloakRealmRolesConverter(
+                    organizerRole, adminRole, bookingClientId, bookingSubject));
 
             var decoder = new SupplierJwtDecoder(() -> {
                 var validator = new DelegatingOAuth2TokenValidator<>(
@@ -89,27 +83,5 @@ class EventSecurity {
         }
 
         return http.build();
-    }
-
-    Collection<GrantedAuthority> authorities(
-            Jwt jwt, String organizerRole, String adminRole,
-            String bookingClientId, String bookingSubject
-    ) {
-        var authorities = new ArrayList<GrantedAuthority>();
-        Object realmAccess = jwt.getClaims().get("realm_access");
-        if (realmAccess instanceof Map<?, ?> realm && realm.get("roles") instanceof Collection<?> roles) {
-            if (roles.contains(organizerRole)) {
-                authorities.add(new SimpleGrantedAuthority("ROLE_ORGANIZER"));
-            }
-            if (roles.contains(adminRole)) {
-                authorities.add(new SimpleGrantedAuthority("ROLE_ADMIN"));
-            }
-        }
-        if (!bookingClientId.isBlank() && !bookingSubject.isBlank()
-                && bookingClientId.equals(jwt.getClaims().get("azp"))
-                && bookingSubject.equals(jwt.getSubject())) {
-            authorities.add(new SimpleGrantedAuthority("BOOKING_CAPACITY"));
-        }
-        return authorities;
     }
 }
