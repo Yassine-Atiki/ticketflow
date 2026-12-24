@@ -38,6 +38,40 @@ class CurrentCustomerConcurrencyTest {
                 .build();
     }
 
+    @Test
+    void concurrentUpdateNeverOverridesTheKeycloakEmail() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            String email = UUID.randomUUID() + "@example.com";
+            Long id = customers.create(new CustomerRequest("Test", "User", email, null)).getId();
+            Jwt jwt = token(email);
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            CountDownLatch start = new CountDownLatch(1);
+            try {
+                Future<CustomerResponse> link = pool.submit(() -> {
+                    start.await();
+                    return current.initialize(jwt);
+                });
+                Future<?> update = pool.submit(() -> {
+                    start.await();
+                    customers.update(id, new CustomerRequest("Test", "User", "other-" + email, null));
+                    return null;
+                });
+                start.countDown();
+                assertThat(link.get(10, TimeUnit.SECONDS).email()).isEqualTo(email);
+                try {
+                    update.get(10, TimeUnit.SECONDS);
+                } catch (ExecutionException refused) {
+                    assertThat(refused.getCause()).isInstanceOf(ResponseStatusException.class);
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+            assertThat(jdbc.queryForObject("select c.email from customers c "
+                            + "join customer_identities i on i.customer_id = c.id where i.subject = ?",
+                    String.class, jwt.getSubject())).isEqualTo(email);
+        }
+    }
+
     private void callTwiceAtOnce(Jwt jwt) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);

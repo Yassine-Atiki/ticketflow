@@ -61,7 +61,9 @@ public class CurrentCustomerService {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Email must be verified");
         }
         String subject = jwt.getSubject();
-        Customer customer = identities.findCustomerBySubject(subject)
+        // Only the id first: the customer itself must be read under the row lock.
+        Customer customer = identities.findCustomerIdBySubject(subject)
+                .flatMap(customers::findByIdForUpdate)
                 .map(linked -> synchronizeEmail(linked, email))
                 .orElseGet(() -> linkOrCreate(subject, email, jwt));
         return CustomerResponse.from(customer);
@@ -80,19 +82,24 @@ public class CurrentCustomerService {
     }
 
     private Customer linkOrCreate(String subject, String email, Jwt jwt) {
-        // Row lock shared with the deletion. It is read before the deletion traces.
+        // Row lock shared with the deletion and the update.
         Optional<Customer> existing = customers.findByEmailForUpdate(email);
+        // Checked after the lock and before any automatic link or creation.
+        checkNotDeleted(email, subject);
         Customer customer = existing.map(this::checkNotLinked)
-                .orElseGet(() -> create(subject, email, jwt));
+                .orElseGet(() -> create(email, jwt));
         identities.save(new CustomerIdentity(subject, customer));
         return customer;
     }
 
-    private Customer create(String subject, String email, Jwt jwt) {
+    private void checkNotDeleted(String email, String subject) {
         if (deletedAccounts.contains(email, subject)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "This account was deleted: contact an administrator");
         }
+    }
+
+    private Customer create(String email, Jwt jwt) {
         return customers.save(new Customer(
                 required(jwt, "given_name"), required(jwt, "family_name"), email, null));
     }
