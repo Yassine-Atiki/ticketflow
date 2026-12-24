@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -17,6 +18,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.server.ResponseStatusException;
 
 @SpringBootTest
 class CurrentCustomerConcurrencyTest {
@@ -44,7 +46,7 @@ class CurrentCustomerConcurrencyTest {
             for (int i = 0; i < 2; i++) {
                 calls.add(pool.submit(() -> {
                     start.await();
-                    return current.getOrCreate(jwt);
+                    return current.initialize(jwt);
                 }));
             }
             start.countDown();
@@ -55,6 +57,45 @@ class CurrentCustomerConcurrencyTest {
         }
         assertThat(jdbc.queryForObject("select count(*) from customer_identities where subject = ?",
                 Integer.class, jwt.getSubject())).isEqualTo(1);
+    }
+
+    @Test
+    void deletionDuringLinkingKeepsTheSubjectTrace() throws Exception {
+        for (int i = 0; i < 20; i++) {
+            String email = UUID.randomUUID() + "@example.com";
+            Long id = customers.create(new CustomerRequest("Test", "User", email, null)).getId();
+            Jwt jwt = token(email);
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            CountDownLatch start = new CountDownLatch(1);
+            boolean linked;
+            try {
+                Future<CustomerResponse> link = pool.submit(() -> {
+                    start.await();
+                    return current.initialize(jwt);
+                });
+                Future<?> deletion = pool.submit(() -> {
+                    start.await();
+                    customers.delete(id);
+                    return null;
+                });
+                start.countDown();
+                deletion.get(10, TimeUnit.SECONDS);
+                try {
+                    link.get(10, TimeUnit.SECONDS);
+                    linked = true;
+                } catch (ExecutionException refused) {
+                    assertThat(refused.getCause()).isInstanceOf(ResponseStatusException.class);
+                    linked = false;
+                }
+            } finally {
+                pool.shutdownNow();
+            }
+            // Linked before the deletion: its subject must be traced.
+            assertThat(jdbc.queryForObject("select count(*) from deleted_accounts where marker = ?",
+                    Integer.class, "sub:" + jwt.getSubject())).isEqualTo(linked ? 1 : 0);
+            assertThat(jdbc.queryForObject("select count(*) from customers where email = ?",
+                    Integer.class, email)).isZero();
+        }
     }
 
     @Test

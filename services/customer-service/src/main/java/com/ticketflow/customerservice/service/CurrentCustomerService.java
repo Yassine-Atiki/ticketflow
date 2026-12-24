@@ -8,28 +8,43 @@ import com.ticketflow.customerservice.exceptions.IncompleteTokenException;
 import com.ticketflow.customerservice.repos.CustomerIdentityRepo;
 import com.ticketflow.customerservice.repos.CustomerRepo;
 import java.util.Locale;
+import java.util.Optional;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
-/** Profile of the connected user: found by JWT subject, linked or created on the first call. */
+/** Profile of the connected user: read by JWT subject, initialized (linked or created) on PUT. */
 @Service
 public class CurrentCustomerService {
 
     private final CustomerRepo customers;
     private final CustomerIdentityRepo identities;
+    private final DeletedAccounts deletedAccounts;
     private final TransactionTemplate transaction;
 
     public CurrentCustomerService(CustomerRepo customers, CustomerIdentityRepo identities,
+                                  DeletedAccounts deletedAccounts,
                                   PlatformTransactionManager transactionManager) {
         this.customers = customers;
         this.identities = identities;
+        this.deletedAccounts = deletedAccounts;
         this.transaction = new TransactionTemplate(transactionManager);
     }
 
-    public CustomerResponse getOrCreate(Jwt jwt) {
+    /** Read only: never creates or links anything. */
+    public CustomerResponse get(Jwt jwt) {
+        return transaction.execute(status -> identities.findCustomerBySubject(jwt.getSubject())
+                .map(CustomerResponse::from)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Profile not initialized")));
+    }
+
+    /** Idempotent: returns the linked profile, otherwise links or creates it. */
+    public CustomerResponse initialize(Jwt jwt) {
         try {
             return transaction.execute(status -> resolve(jwt));
         } catch (DataIntegrityViolationException | AccountLinkConflictException firstFailure) {
@@ -40,26 +55,50 @@ public class CurrentCustomerService {
     }
 
     private CustomerResponse resolve(Jwt jwt) {
+        // Required on every PUT, even when the profile already exists.
+        String email = required(jwt, "email").toLowerCase(Locale.ROOT);
+        if (!Boolean.TRUE.equals(jwt.getClaimAsBoolean("email_verified"))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Email must be verified");
+        }
         String subject = jwt.getSubject();
         Customer customer = identities.findCustomerBySubject(subject)
-                .orElseGet(() -> linkOrCreate(subject, jwt));
+                .map(linked -> synchronizeEmail(linked, email))
+                .orElseGet(() -> linkOrCreate(subject, email, jwt));
         return CustomerResponse.from(customer);
     }
 
-    private Customer linkOrCreate(String subject, Jwt jwt) {
-        String email = required(jwt, "email").toLowerCase(Locale.ROOT);
-        Customer customer = customers.findByEmail(email)
-                .map(existing -> checkLinkable(existing, jwt))
-                .orElseGet(() -> customers.save(new Customer(
-                        required(jwt, "given_name"), required(jwt, "family_name"), email, null)));
+    /** Keycloak is the reference for the email of a linked profile. */
+    private Customer synchronizeEmail(Customer customer, String email) {
+        if (!customer.getEmail().equals(email)) {
+            if (customers.existsByEmail(email)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "This email is used by another customer");
+            }
+            customer.update(customer.getFirstName(), customer.getLastName(), email, customer.getPhone());
+        }
+        return customer;
+    }
+
+    private Customer linkOrCreate(String subject, String email, Jwt jwt) {
+        // Row lock shared with the deletion. It is read before the deletion traces.
+        Optional<Customer> existing = customers.findByEmailForUpdate(email);
+        Customer customer = existing.map(this::checkNotLinked)
+                .orElseGet(() -> create(subject, email, jwt));
         identities.save(new CustomerIdentity(subject, customer));
         return customer;
     }
 
-    /** An existing profile is only given to a caller who proved ownership of its email. */
-    private Customer checkLinkable(Customer existing, Jwt jwt) {
-        if (!Boolean.TRUE.equals(jwt.getClaimAsBoolean("email_verified"))
-                || identities.isCustomerLinked(existing.getId())) {
+    private Customer create(String subject, String email, Jwt jwt) {
+        if (deletedAccounts.contains(email, subject)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This account was deleted: contact an administrator");
+        }
+        return customers.save(new Customer(
+                required(jwt, "given_name"), required(jwt, "family_name"), email, null));
+    }
+
+    private Customer checkNotLinked(Customer existing) {
+        if (identities.isCustomerLinked(existing.getId())) {
             throw new AccountLinkConflictException();
         }
         return existing;

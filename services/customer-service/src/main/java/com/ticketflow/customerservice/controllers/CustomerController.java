@@ -37,10 +37,16 @@ public class CustomerController {
         this.currentCustomer = currentCustomer;
     }
 
-    // CUSTOMER role (SecurityConfig): creates or links the profile on the first call
+    // CUSTOMER role (SecurityConfig): read only
     @GetMapping("/me")
     CustomerResponse me(@AuthenticationPrincipal Jwt jwt) {
-        return currentCustomer.getOrCreate(jwt);
+        return currentCustomer.get(jwt);
+    }
+
+    // CUSTOMER role (SecurityConfig): idempotent, creates or links the profile
+    @PutMapping("/me")
+    CustomerResponse initializeMe(@AuthenticationPrincipal Jwt jwt) {
+        return currentCustomer.initialize(jwt);
     }
 
     // ADMIN only (SecurityConfig)

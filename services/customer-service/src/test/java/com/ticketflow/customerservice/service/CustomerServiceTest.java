@@ -25,6 +25,9 @@ class CustomerServiceTest {
     @Mock
     CustomerRepo repo;
 
+    @Mock
+    DeletedAccounts deletedAccounts;
+
     @InjectMocks
     CustomerService service;
 

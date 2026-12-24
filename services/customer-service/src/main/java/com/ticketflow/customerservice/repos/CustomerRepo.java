@@ -12,7 +12,9 @@ public interface CustomerRepo extends JpaRepository<Customer, Long> {
 
     boolean existsByEmail(String email);
 
-    Optional<Customer> findByEmail(String email);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Customer c where c.email = :email")
+    Optional<Customer> findByEmailForUpdate(@Param("email") String email);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from Customer c where c.id = :id")
