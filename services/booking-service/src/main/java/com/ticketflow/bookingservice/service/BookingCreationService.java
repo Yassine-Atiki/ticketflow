@@ -25,8 +25,10 @@ public class BookingCreationService {
     private final BookingEventCatalog catalog;
     private final BookingPricing pricing;
     private final BookingCapacity capacity;
+    private final BookingCustomerEligibility customerEligibility;
     private final Duration holdDuration;
     private final TransactionTemplate transaction;
+
 
     public BookingCreationService(
             BookingAttemptRepository attempts,
@@ -36,6 +38,7 @@ public class BookingCreationService {
             BookingEventCatalog catalog,
             BookingPricing pricing,
             BookingCapacity capacity,
+            BookingCustomerEligibility customerEligibility,
             @Value("${booking.hold-duration:PT15M}") Duration holdDuration,
             PlatformTransactionManager transactionManager
     ) {
@@ -46,6 +49,7 @@ public class BookingCreationService {
         this.catalog = catalog;
         this.pricing = pricing;
         this.capacity = capacity;
+        this.customerEligibility = customerEligibility;
         this.holdDuration = holdDuration;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -66,7 +70,28 @@ public class BookingCreationService {
             return new Result(replay.get(), false);
         }
 
+        // Vérifier l'éligibilité avant toute nouvelle tentative.
         String fingerprint = BookingIdempotency.fingerprint(request);
+
+        validateExistingAttempt(customerId, key, fingerprint);
+
+        try {
+            customerEligibility.requireEligible(customerId);
+
+        } catch (BookingCreationRules.Violation refusal) {
+
+            // Une demande concurrente a pu terminer la réservation
+            // pendant la vérification Customer.
+            var completed = idempotency.findReplay(customerId, key, request);
+
+            if (completed.isPresent()) {
+                return new Result(completed.get(), false);
+            }
+
+            validateExistingAttempt(customerId, key, fingerprint);
+
+            throw refusal;
+        }
 
         // La tentative doit être enregistrée avant tout appel de retenue.
         var attempt = transaction.execute(
@@ -154,6 +179,32 @@ public class BookingCreationService {
      * n’est jamais clôturée à tort, et une tentative clôturée ne peut plus
      * servir à une nouvelle retenue.
      */
+
+    private void validateExistingAttempt(
+            UUID customerId,
+            String key,
+            String fingerprint
+    ) {
+        attempts.findState(customerId, key).ifPresent(state -> {
+
+            if (!fingerprint.equals(state.requestFingerprint())) {
+
+                throw new BookingCreationRules.Violation(
+                        "IDEMPOTENCY_CONFLICT",
+                        "Cette clé est déjà utilisée pour une autre demande."
+                );
+            }
+
+            if (state.releaseRequested()) {
+
+                throw new BookingCreationRules.Violation(
+                        "IDEMPOTENCY_CONFLICT",
+                        "Cette tentative est définitivement clôturée. "
+                                + "Utilise une nouvelle clé."
+                );
+            }
+        });
+    }
     private void closeRefusedAttempt(UUID bookingId, UUID eventId, BookingCreationRules.Violation refusal) {
         if (!BookingCapacity.ALREADY_RELEASED_CODE.equals(refusal.code())) {
             return;

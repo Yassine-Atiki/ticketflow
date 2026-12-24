@@ -141,13 +141,7 @@ techniques (`/actuator/health`, Swagger UI, `/v3/api-docs/**`, `/openapi.yml`)
 restent publics et toute autre route est refusée. La validation issuer/audience/
 signature reste portée par la configuration OAuth2 du dépôt de configuration.
 
-> **Réconciliation à prévoir :** la branche d'intégration Booking–Notification
-> (`feature/booking-notification-integration`) introduit ses propres routes internes
-> M2M (instantanés Notification) et une variante de `BookingSecurityConfig`. Lors de
-> sa réintégration sur cette branche corrigée, il faut fusionner les deux fichiers
-> pour conserver simultanément l'exigence `ROLE_CUSTOMER` sur les endpoints clients,
-> le `denyAll` par défaut et les règles dédiées des routes internes M2M (autorité
-> de service dédiée, jamais exposées par le Gateway).
+> Les routes internes Notification disposent de leurs propres autorisations M2M. Les routes clients conservent l'exigence ROLE_CUSTOMER et les routes non autorisees restent refusees.
 
 ### Consommateur `payment.succeeded` : reprise bornée et DLT
 
@@ -180,6 +174,43 @@ sans `correlationId` est refusé (message invalide, acheminé vers le DLT) ; ce
 comportement est à confirmer avec le responsable Payment. Les autres événements
 Booking (`BookingCreated`, `BookingExpired`, `BookingCancelled`) n'emportent pas
 encore de `correlationId` : extension à valider en équipe.
+
+### Vérification de l'éligibilité Customer
+
+Avant toute nouvelle retenue de places, Booking vérifie
+l'éligibilité du client auprès de Customer Service via OpenFeign.
+
+Endpoint interne :
+
+`GET /api/v1/internal/customers/{customerId}/eligibility`
+
+Le customerId correspond au claim sub du JWT utilisateur.
+
+| Réponse Customer | Résultat Booking |
+|---|---|
+| 200 avec eligible=true | Poursuite de la réservation |
+| 200 avec eligible=false | 422 CUSTOMER_NOT_ELIGIBLE |
+| 404 | 422 CUSTOMER_NOT_FOUND |
+| 401 ou 403 | 503 CUSTOMER_AUTHENTICATION_FAILED |
+| Timeout, 5xx ou réponse invalide | 503 DEPENDENCY_UNAVAILABLE |
+
+Un refus Customer empêche toute nouvelle retenue auprès d'Event.
+Un rejeu d'une réservation existante ne nécessite pas de nouvel
+appel Customer. Les compensations des anciennes tentatives restent
+indépendantes de la disponibilité de Customer.
+
+#### Authentification interservices
+
+Le client technique booking-service-m2m est partagé, avec deux
+registrations OAuth2 distinctes :
+
+- booking-m2m : scope event-api, audience event-service.
+- booking-customer-m2m : scopes customer-api et roles,
+  audience customer-service, rôle customer:eligibility:read.
+
+Les deux registrations utilisent client_credentials et
+client_secret_basic. Le secret est fourni par la variable
+BOOKING_M2M_CLIENT_SECRET.
 
 ## 7. Documentation associée
 

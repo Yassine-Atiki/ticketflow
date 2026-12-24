@@ -19,6 +19,31 @@ public class BookingAttemptRepository {
         this.jdbc = jdbc;
     }
 
+    public Optional<AttemptState> findState(
+            UUID customerId,
+            String idempotencyKey
+    ) {
+        return jdbc.query("""
+            SELECT request_fingerprint,
+                   release_event_id IS NOT NULL AS release_requested
+            FROM booking_attempt
+            WHERE customer_id = ?
+              AND idempotency_key = ?
+            """,
+                (rs, rowNum) -> new AttemptState(
+                        rs.getString("request_fingerprint"),
+                        rs.getBoolean("release_requested")
+                ),
+                customerId,
+                idempotencyKey
+        ).stream().findFirst();
+    }
+
+    public record AttemptState(
+            String requestFingerprint,
+            boolean releaseRequested
+    ) {}
+
     @Transactional
     public Attempt getOrCreate(
             UUID customerId, String idempotencyKey, String requestFingerprint

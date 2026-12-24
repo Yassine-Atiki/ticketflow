@@ -2,7 +2,6 @@ spring:
   application:
     name: booking-service
 
-  # Desactiver Config Server pour les tests
   cloud:
     config:
       enabled: false
@@ -10,7 +9,6 @@ spring:
   config:
     import: ""
 
-  # H2 en memoire
   datasource:
     url: jdbc:h2:mem:testdb;DB_CLOSE_DELAY=-1
     driver-class-name: org.h2.Driver
@@ -26,14 +24,12 @@ spring:
   flyway:
     enabled: false
 
-  # Desactiver Kafka
   autoconfigure:
     exclude: org.springframework.boot.kafka.autoconfigure.KafkaAutoConfiguration
 
-  # Configuration OAuth2 reservee aux tests
   security:
     oauth2:
-       client:
+      client:
         registration:
           booking-m2m:
             provider: keycloak
@@ -44,9 +40,20 @@ spring:
             scope:
               - event-api
 
+          booking-customer-m2m:
+            provider: keycloak
+            client-id: booking-service-m2m
+            client-secret: test-secret
+            authorization-grant-type: client_credentials
+            client-authentication-method: client_secret_basic
+            scope:
+              - customer-api
+              - roles
+
         provider:
           keycloak:
             token-uri: http://127.0.0.1:1/token
+
 server:
   port: 0
 

@@ -65,7 +65,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Stock insuffisant (`INSUFFICIENT_CAPACITY`), conflit d'idempotence (`IDEMPOTENCY_CONFLICT`) ou tentative d�j� lib�r�e c�t� Event (`RESERVATION_ALREADY_RELEASED`)
+          description: Stock insuffisant (`INSUFFICIENT_CAPACITY`), conflit d'idempotence (`IDEMPOTENCY_CONFLICT`) ou tentative deja liberee cote Event (`RESERVATION_ALREADY_RELEASED`)
           content:
             application/json:
               schema:
@@ -78,8 +78,11 @@ paths:
                     message: Il ne reste pas assez de places pour la catégorie demandée.
                     timestamp: '2026-11-11T10:15:30Z'
                     path: /api/v1/bookings
-        '422':
-          description: Règle de vente non respectée (`EVENT_NOT_BOOKABLE`, `QUANTITY_LIMIT_EXCEEDED`)
+                '422':
+          description: >-
+            Règle de vente ou d'éligibilité non respectée
+            (`EVENT_NOT_BOOKABLE`, `QUANTITY_LIMIT_EXCEEDED`,
+            `CUSTOMER_NOT_FOUND`, `CUSTOMER_NOT_ELIGIBLE`).
           content:
             application/json:
               schema:
@@ -525,8 +528,11 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
-    ServiceUnavailable:
-      description: Service dépendant indisponible (`DEPENDENCY_UNAVAILABLE`)
+       ServiceUnavailable:
+      description: >-
+        Service dépendant indisponible ou authentification
+        interservices impossible (`DEPENDENCY_UNAVAILABLE`,
+        `CUSTOMER_AUTHENTICATION_FAILED`).
       content:
         application/json:
           schema:

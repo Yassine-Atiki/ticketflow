@@ -62,52 +62,123 @@ public class BookingController {
 
     @ExceptionHandler(BookingCreationRules.Violation.class)
     public ResponseEntity<ErrorResponse> businessError(BookingCreationRules.Violation error) {
+
         HttpStatus status = switch (error.code()) {
-            case "VALIDATION_ERROR" -> HttpStatus.BAD_REQUEST;
-            case "EVENT_NOT_FOUND" -> HttpStatus.NOT_FOUND;
-            case "INSUFFICIENT_CAPACITY", "IDEMPOTENCY_CONFLICT", "RESERVATION_ALREADY_RELEASED" -> HttpStatus.CONFLICT;
-            case "EVENT_NOT_BOOKABLE", "QUANTITY_LIMIT_EXCEEDED" -> HttpStatus.UNPROCESSABLE_CONTENT;
-            case "DEPENDENCY_UNAVAILABLE" -> HttpStatus.SERVICE_UNAVAILABLE;
-            default -> HttpStatus.INTERNAL_SERVER_ERROR;
+
+            case "VALIDATION_ERROR" ->
+                    HttpStatus.BAD_REQUEST;
+
+            case "EVENT_NOT_FOUND" ->
+                    HttpStatus.NOT_FOUND;
+
+            case "INSUFFICIENT_CAPACITY",
+                 "IDEMPOTENCY_CONFLICT",
+                 "RESERVATION_ALREADY_RELEASED" ->
+                    HttpStatus.CONFLICT;
+
+            case "EVENT_NOT_BOOKABLE",
+                 "QUANTITY_LIMIT_EXCEEDED",
+                 "CUSTOMER_NOT_FOUND",
+                 "CUSTOMER_NOT_ELIGIBLE" ->
+                    HttpStatus.UNPROCESSABLE_CONTENT;
+
+            case "DEPENDENCY_UNAVAILABLE",
+                 "CUSTOMER_AUTHENTICATION_FAILED" ->
+                    HttpStatus.SERVICE_UNAVAILABLE;
+
+            default ->
+                    HttpStatus.INTERNAL_SERVER_ERROR;
         };
+
         String message = status == HttpStatus.INTERNAL_SERVER_ERROR
                 ? "La réservation n’a pas pu être traitée." : error.getMessage();
+
         return error(status, error.code(), message, PATH);
     }
 
-    @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
-            MissingRequestHeaderException.class})
+    @ExceptionHandler({
+            MethodArgumentNotValidException.class,
+            HttpMessageNotReadableException.class,
+            MissingRequestHeaderException.class
+    })
     public ResponseEntity<ErrorResponse> invalidRequest(HttpServletRequest request) {
-        return error(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
-                "Vérifie le corps de la demande et l’en-tête Idempotency-Key.", request.getRequestURI());
+        return error(
+                HttpStatus.BAD_REQUEST,
+                "VALIDATION_ERROR",
+                "Vérifie le corps de la demande et l’en-tête Idempotency-Key.",
+                request.getRequestURI()
+        );
     }
 
     private static ResponseEntity<ErrorResponse> unauthorized() {
-        return error(HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "Authentification requise.", PATH);
+        return error(
+                HttpStatus.UNAUTHORIZED,
+                "UNAUTHORIZED",
+                "Authentification requise.",
+                PATH
+        );
     }
 
-    private static ResponseEntity<ErrorResponse> error(HttpStatus status, String code,
-                                                        String message, String path) {
-        return ResponseEntity.status(status).body(new ErrorResponse(code, message, Instant.now(), path));
+    private static ResponseEntity<ErrorResponse> error(
+            HttpStatus status,
+            String code,
+            String message,
+            String path
+    ) {
+        return ResponseEntity.status(status)
+                .body(new ErrorResponse(code, message, Instant.now(), path));
     }
 
-    public record ErrorResponse(String code, String message, Instant timestamp, String path) {}
+    public record ErrorResponse(
+            String code,
+            String message,
+            Instant timestamp,
+            String path
+    ) {}
 
-    public record BookingResponse(UUID id, UUID eventId, String status, List<LineResponse> lines,
-                                  BigDecimal totalAmount, String currency, Instant expiresAt,
-                                  Instant createdAt, Instant updatedAt) {
+    public record BookingResponse(
+            UUID id,
+            UUID eventId,
+            String status,
+            List<LineResponse> lines,
+            BigDecimal totalAmount,
+            String currency,
+            Instant expiresAt,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
         static BookingResponse from(Booking booking) {
             var lines = booking.getLines().stream()
-                    .map(line -> new LineResponse(line.getId(), line.getTicketTierId(), line.getQuantity(),
+                    .map(line -> new LineResponse(
+                            line.getId(),
+                            line.getTicketTierId(),
+                            line.getQuantity(),
                             line.getUnitPriceSnapshot(),
-                            line.getUnitPriceSnapshot().multiply(BigDecimal.valueOf(line.getQuantity()))))
+                            line.getUnitPriceSnapshot().multiply(
+                                    BigDecimal.valueOf(line.getQuantity())
+                            )
+                    ))
                     .toList();
-            return new BookingResponse(booking.getId(), booking.getEventId(), booking.getStatus(),
-                    lines, booking.getTotalAmount(), booking.getCurrency(), booking.getExpiresAt(),
-                    booking.getCreatedAt(), booking.getUpdatedAt());
+
+            return new BookingResponse(
+                    booking.getId(),
+                    booking.getEventId(),
+                    booking.getStatus(),
+                    lines,
+                    booking.getTotalAmount(),
+                    booking.getCurrency(),
+                    booking.getExpiresAt(),
+                    booking.getCreatedAt(),
+                    booking.getUpdatedAt()
+            );
         }
     }
 
-    public record LineResponse(UUID id, UUID ticketTierId, int quantity,
-                               BigDecimal unitPrice, BigDecimal lineTotal) {}
+    public record LineResponse(
+            UUID id,
+            UUID ticketTierId,
+            int quantity,
+            BigDecimal unitPrice,
+            BigDecimal lineTotal
+    ) {}
 }
