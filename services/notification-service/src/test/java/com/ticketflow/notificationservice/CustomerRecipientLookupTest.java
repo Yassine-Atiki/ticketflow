@@ -19,7 +19,7 @@ class CustomerRecipientLookupTest {
     @Test
     void mapsTheAuthorizedRecipientResponse() {
         var lookup = new CustomerRecipientLookup(
-                clientReturning(new CustomerRecipientResponse("customer@example.com", true)));
+                clientReturning(new CustomerRecipientResponse("customer@example.com", true, true, true)));
         assertThat(lookup.findByCustomerId(CUSTOMER_ID)).contains(
                 new BookingConfirmationEmailPreparer.Recipient("customer@example.com", true));
     }
@@ -27,7 +27,7 @@ class CustomerRecipientLookupTest {
     @Test
     void mapsAnExplicitlyDisabledConfirmationPreference() {
         var lookup = new CustomerRecipientLookup(
-                clientReturning(new CustomerRecipientResponse("customer@example.com", false)));
+                clientReturning(new CustomerRecipientResponse("customer@example.com", false, false, false)));
         assertThat(lookup.findByCustomerId(CUSTOMER_ID)).contains(
                 new BookingConfirmationEmailPreparer.Recipient("customer@example.com", false));
     }
@@ -35,7 +35,7 @@ class CustomerRecipientLookupTest {
     @Test
     void reportsAnAbsentPreferenceAsAnIncompleteResponse() {
         var lookup = new CustomerRecipientLookup(
-                clientReturning(new CustomerRecipientResponse("customer@example.com", null)));
+                clientReturning(new CustomerRecipientResponse("customer@example.com", null, true, true)));
         assertThatThrownBy(() -> lookup.findByCustomerId(CUSTOMER_ID))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("incomplete");
@@ -50,7 +50,7 @@ class CustomerRecipientLookupTest {
     @Test
     void reportsAnIncompleteResponseAsARetryableFailure() {
         var lookup = new CustomerRecipientLookup(
-                clientReturning(new CustomerRecipientResponse(" ", true)));
+                clientReturning(new CustomerRecipientResponse(" ", true, true, true)));
         assertThatThrownBy(() -> lookup.findByCustomerId(CUSTOMER_ID))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("incomplete");
@@ -66,6 +66,54 @@ class CustomerRecipientLookupTest {
         assertThatThrownBy(() -> lookup.findByCustomerId(CUSTOMER_ID))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Customer recipient lookup failed");
+    }
+
+    @Test
+    void returnsEnabledReminderPreference() {
+        var lookup = new CustomerRecipientLookup(
+                clientReturning(new CustomerRecipientResponse(
+                        "customer@example.com", false, true, false)));
+
+        var recipient = lookup.findReminderRecipient(CUSTOMER_ID)
+                .orElseThrow();
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                Boolean.TRUE, recipient.remindersEnabled());
+    }
+
+    @Test
+    void respectsDisabledReminderPreference() {
+        var lookup = new CustomerRecipientLookup(
+                clientReturning(new CustomerRecipientResponse(
+                        "customer@example.com", true, false, true)));
+
+        var recipient = lookup.findReminderRecipient(CUSTOMER_ID)
+                .orElseThrow();
+
+        org.junit.jupiter.api.Assertions.assertEquals(
+                Boolean.FALSE, recipient.remindersEnabled());
+    }
+
+    @Test
+    void rejectsMissingReminderPreference() {
+        var lookup = new CustomerRecipientLookup(
+                clientReturning(new CustomerRecipientResponse(
+                        "customer@example.com", true, null, true)));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> lookup.findReminderRecipient(CUSTOMER_ID));
+    }
+
+    @Test
+    void rejectsMissingEventChangesPreference() {
+        var lookup = new CustomerRecipientLookup(
+                clientReturning(new CustomerRecipientResponse(
+                        "customer@example.com", true, true, null)));
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+                IllegalStateException.class,
+                () -> lookup.findRecipient(CUSTOMER_ID));
     }
 
     private static CustomerClient clientReturning(CustomerRecipientResponse response) {

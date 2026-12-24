@@ -8,12 +8,6 @@ import java.util.UUID;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
-/**
- * Authorized adapter over the Customer Service contract. A 404 means the customer is unknown:
- * the confirmation request is then permanently skipped. Any other HTTP failure (5xx, timeout,
- * connectivity) is reported as a retryable error so the delivery policy bounds the attempts.
- * Messages deliberately never embed provider or Customer Service response bodies.
- */
 @Component
 @ConditionalOnProperty(name = "notification.customer.enabled", havingValue = "true")
 public class CustomerRecipientLookup
@@ -25,23 +19,55 @@ public class CustomerRecipientLookup
         this.customerClient = customerClient;
     }
 
-    @Override
-    public Optional<BookingConfirmationEmailPreparer.Recipient> findByCustomerId(UUID customerId) {
+    Optional<CustomerRecipientResponse> findRecipient(UUID customerId) {
+
         CustomerRecipientResponse response;
+
         try {
             response = customerClient.findRecipient(customerId);
         } catch (FeignException.NotFound notFound) {
             return Optional.empty();
         } catch (FeignException otherFailure) {
-            throw new IllegalStateException("Customer recipient lookup failed");
+            throw new IllegalStateException(
+                    "Customer recipient lookup failed"
+            );
         }
-        if (response == null || response.email() == null || response.email().isBlank()
-                || response.bookingConfirmationEnabled() == null) {
-            throw new IllegalStateException("Customer recipient response is incomplete");
+
+        if (response == null
+                || response.email() == null
+                || response.email().isBlank()
+                || response.bookingConfirmationEnabled() == null
+                || response.remindersEnabled() == null
+                || response.eventChangesEnabled() == null) {
+
+            throw new IllegalStateException(
+                    "Customer recipient response is incomplete"
+            );
         }
-        return Optional.of(new BookingConfirmationEmailPreparer.Recipient(
-                response.email(),
-                response.bookingConfirmationEnabled()
-        ));
+
+        return Optional.of(response);
+    }
+
+    @Override
+    public Optional<BookingConfirmationEmailPreparer.Recipient> findByCustomerId(
+            UUID customerId
+    ) {
+        return findRecipient(customerId)
+                .map(response ->
+                        new BookingConfirmationEmailPreparer.Recipient(
+                                response.email(),
+                                response.bookingConfirmationEnabled()
+                        ));
+    }
+
+    public Optional<EventReminderContextLookup.Recipient> findReminderRecipient(
+            UUID customerId
+    ) {
+        return findRecipient(customerId)
+                .map(response ->
+                        new EventReminderContextLookup.Recipient(
+                                response.email(),
+                                response.remindersEnabled()
+                        ));
     }
 }
