@@ -48,7 +48,9 @@ public class CustomerService {
     }
 
     public Customer update(Long id, CustomerRequest request) {
-        Customer customer = get(id);
+        // Row lock first: the checks below see the latest committed state.
+        Customer customer = repo.findByIdForUpdate(id)
+                .orElseThrow(() -> new CustomerNotFoundException(id));
         String email = normalize(request.email());
         if (!customer.getEmail().equals(email)) {
             if (identities.isCustomerLinked(id)) {

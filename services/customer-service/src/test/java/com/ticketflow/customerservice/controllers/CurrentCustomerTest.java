@@ -57,6 +57,18 @@ class CurrentCustomerTest {
                 .authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"));
     }
 
+    @Test
+    void deletedAccountCannotLinkAnotherProfile() throws Exception {
+        mvc.perform(put("/api/customers/me").with(token(subject, email, true))).andExpect(status().isOk());
+        customers.delete(identities.findCustomerBySubject(subject).orElseThrow().getId());
+        String otherEmail = "other-" + email;
+        customers.create(new CustomerRequest("Other", "Profile", otherEmail, null));
+
+        mvc.perform(put("/api/customers/me").with(token(subject, otherEmail, true)))
+                .andExpect(status().isConflict());
+        assertThat(identities.findCustomerBySubject(subject)).isEmpty();
+    }
+
     private Customer existingCustomer() {
         return customers.create(new CustomerRequest("Sara", "Existing", email, null));
     }

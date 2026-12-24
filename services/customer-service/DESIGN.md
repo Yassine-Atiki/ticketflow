@@ -19,7 +19,7 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 - Préférences absentes : valeurs par défaut `fr`, `EMAIL` (non persistées).
 - Langue limitée à fr, en, ar. Client inconnu : 404.
 - Suppression d'un client : réservée à ADMIN ; ses préférences et son identité Keycloak sont supprimées par cascade.
-- Création concurrente des préférences : verrou pessimiste sur la ligne du client (SELECT ... FOR UPDATE) afin d'éviter les doublons. Le comportement doit encore être confirmé sur PostgreSQL réel.
+- Création concurrente des préférences : verrou pessimiste sur la ligne du client (SELECT ... FOR UPDATE) afin d'éviter les doublons. Vérifié sur PostgreSQL 17.
 
 ## 4. Interactions avec les autres services
 - Config Server : configuration non secrète (`customer-service.yml`).
@@ -37,7 +37,7 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 - Endpoints internes `/internal/...` non exposés par le Gateway ?
 - Éligibilité pour Booking : `GET /api/v1/internal/customers/{sub}/eligibility`, rôle `customer:eligibility:read` et claim `azp` = `booking-service-m2m`. Première version : éligible si le profil existe ; le statut actif/inactif viendra avec la fermeture de compte. Le Gateway ne doit pas exposer `/api/v1/internal/**`.
 - Migrations versionnées (Flyway) à la place de `ddl-auto: update` ?
-- Tests sur PostgreSQL réel (Testcontainers) pour valider le verrou `FOR UPDATE`.
+- Automatiser les tests sur PostgreSQL (Testcontainers) ; ils sont pour l'instant lancés à la main sur la base `customer_test`.
 - Mot de passe PostgreSQL externalisé via la variable d'environnement CUSTOMER_DB_PASSWORD dans la configuration.
 - Liaison Telegram (code à usage unique, révocable) : emplacement et sécurité de la confirmation.
 - Contrat OpenAPI : `static/openapi.yaml` (Ticket, Payment) ou `docs/openapi.yaml` (AI Assistant) ?
@@ -69,9 +69,10 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 - Un administrateur peut consulter et modifier les profils, mais ne peut pas consulter ou modifier les préférences d'un autre client.
 - Pour les accès soumis au contrôle de propriété, un utilisateur non propriétaire reçoit 403. Le contrôle effectué avant la vérification d'existence évite de révéler les identifiants des clients.
 - `PUT /api/customers/me` (rôle `CUSTOMER`, email vérifié) crée ou rattache le profil de façon idempotente ; `GET` lit seulement (404 sinon).
-- Premiers appels simultanés : les contraintes uniques rejettent le second, qui est rejoué une fois dans une nouvelle transaction. À confirmer sur PostgreSQL réel.
+- Premiers appels simultanés : les contraintes uniques rejettent le second, qui est rejoué une fois dans une nouvelle transaction. Vérifié sur PostgreSQL 17.
 - Email d'un profil lié : Keycloak est la référence. `PUT /api/customers/{id}` refuse de le changer (409), même pour ADMIN ; `PUT /api/customers/me` exige un email vérifié à chaque appel et synchronise le profil.
 - Suppression et rattachement prennent le même verrou `PESSIMISTIC_WRITE` sur la ligne du client ; lecture du `sub`, traces et suppression sont dans la même transaction. Si la suppression passe avant tout rattachement, seule l'empreinte de l'email est tracée.
+- Modification et synchronisation de l'email prennent aussi ce verrou et vérifient les règles après l'avoir acquis. Les traces sont vérifiées avant tout rattachement ou création automatique (409), même vers un profil existant.
 - Suppression par ADMIN : le `sub` et une empreinte SHA-256 de l'email sont gardés dans `deleted_accounts` pour empêcher la recréation automatique (409). Pas d'expiration automatique ; les traces sont supprimées quand un ADMIN recrée le client. Une politique de conservation et de purge sera définie avant la production.
 
 ### Gestion des accès
@@ -84,4 +85,4 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 Notification ne peut pas lire les préférences d'un client sans son identité. Deux solutions restent à discuter : un jeton de service (client credentials) avec un rôle dédié, ou un endpoint interne non exposé par le Gateway.
 
 ### Tests
-Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 56 tests, sans échec.
+Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 58 tests, sans échec.

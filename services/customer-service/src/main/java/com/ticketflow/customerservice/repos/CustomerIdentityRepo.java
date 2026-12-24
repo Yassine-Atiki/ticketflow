@@ -16,6 +16,9 @@ public interface CustomerIdentityRepo extends JpaRepository<CustomerIdentity, Lo
     @Query("select c from CustomerIdentity i join i.customer c where i.subject = :subject")
     Optional<Customer> findCustomerBySubject(@Param("subject") String subject);
 
+    @Query("select i.customer.id from CustomerIdentity i where i.subject = :subject")
+    Optional<Long> findCustomerIdBySubject(@Param("subject") String subject);
+
     @Query("select count(i) > 0 from CustomerIdentity i where i.customer.id = :customerId")
     boolean isCustomerLinked(@Param("customerId") Long customerId);
 
