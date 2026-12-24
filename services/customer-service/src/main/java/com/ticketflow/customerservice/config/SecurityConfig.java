@@ -22,16 +22,17 @@ import org.springframework.security.web.access.intercept.RequestAuthorizationCon
 @Configuration
 public class SecurityConfig {
 
-    private static final String BOOKING_CLIENT = "booking-service-m2m";
-    private static final String ELIGIBILITY_AUTHORITY = "ROLE_customer:eligibility:read";
-
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/v1/internal/**").access(bookingService())
+                        .requestMatchers("/api/v1/internal/customers/*/eligibility")
+                                .access(serviceClient("booking-service-m2m", "ROLE_customer:eligibility:read"))
+                        .requestMatchers("/api/v1/internal/customers/*/notification-recipient")
+                                .access(serviceClient("notification-service-m2m", "ROLE_customer:notification:read"))
+                        .requestMatchers("/api/v1/internal/**").denyAll()
                         // before the generic /api/customers/* rules, which also match "me"
                         .requestMatchers("/api/customers/me").hasRole("CUSTOMER")
                         .requestMatchers("/api/customers/*/preferences").authenticated()
@@ -45,12 +46,12 @@ public class SecurityConfig {
         return http.build();
     }
 
-    private static AuthorizationManager<RequestAuthorizationContext> bookingService() {
+    private static AuthorizationManager<RequestAuthorizationContext> serviceClient(String client, String role) {
         return (authentication, context) -> new AuthorizationDecision(
                 authentication.get() instanceof JwtAuthenticationToken token
-                        && BOOKING_CLIENT.equals(token.getToken().getClaimAsString("azp"))
+                        && client.equals(token.getToken().getClaimAsString("azp"))
                         && token.getAuthorities().stream()
-                                .anyMatch(a -> ELIGIBILITY_AUTHORITY.equals(a.getAuthority())));
+                                .anyMatch(a -> role.equals(a.getAuthority())));
     }
 
     private static JwtAuthenticationConverter authenticationConverter() {
