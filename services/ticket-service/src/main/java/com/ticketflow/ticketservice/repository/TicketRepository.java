@@ -32,6 +32,10 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
 
     Optional<Ticket> findByControlCodeFingerprint(String fingerprint);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from Ticket t where t.controlCodeFingerprint = :fingerprint")
+    Optional<Ticket> findForCheckIn(@Param("fingerprint") String fingerprint);
+
     boolean existsByBookingIdAndBookingLineIdAndUnitIndex(
             UUID bookingId,
             UUID bookingLineId,

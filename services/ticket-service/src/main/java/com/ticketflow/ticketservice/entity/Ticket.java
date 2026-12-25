@@ -47,6 +47,9 @@ public class Ticket {
     @Column(nullable = false)
     private Instant issuedAt;
 
+    @Column
+    private Instant usedAt;
+
     @Column(name = "control_code_encrypted")
     private String encryptedControlCode;
 
@@ -108,6 +111,18 @@ public class Ticket {
 
     public Instant getIssuedAt() {
         return issuedAt;
+    }
+
+    public Instant getUsedAt() {
+        return usedAt;
+    }
+
+    public void markUsed(Instant usedAt) {
+        if (status != TicketStatus.ISSUED) {
+            throw new IllegalStateException("Seul un billet émis peut être utilisé");
+        }
+        this.usedAt = java.util.Objects.requireNonNull(usedAt);
+        this.status = TicketStatus.USED;
     }
 
     public Long getVersion() {
