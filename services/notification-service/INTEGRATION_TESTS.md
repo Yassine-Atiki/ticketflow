@@ -723,3 +723,55 @@ complet de la Saga restent a valider avec Event et Booking.
 
 L'indisponibilite du broker pendant la publication dans le DLT
 n'a pas ete testee dans ce scenario.
+
+## 17. Real Kafka and Resend delivery integration test
+
+Date: 2026-12-25
+
+### Test environment
+
+- Dedicated PostgreSQL test database.
+- Dedicated Kafka topic and consumer group.
+- Isolated Notification Service instance on port 18089.
+- Real Customer Service on port 8082.
+- Real Keycloak OAuth2 client credentials authentication.
+- Real Resend email provider.
+- Synthetic BookingConfirmed event.
+- Reminder planning and event change notifications disabled.
+
+### Results
+
+| Scenario | Result |
+|---|---|
+| Customer recipient lookup | PASS |
+| Customer email validation | PASS |
+| Booking confirmation preference | PASS |
+| Kafka message consumption | PASS |
+| Notification persistence | PASS |
+| Resend delivery acceptance | PASS |
+| Notification status SENT | PASS |
+| Duplicate event replay | PASS |
+| Single notification request | PASS |
+| Single delivery attempt | PASS |
+| Kafka consumer lag equal to zero | PASS |
+
+### Idempotency verification
+
+The same BookingConfirmed event was published twice.
+
+Final database state:
+- Notification requests: 1
+- Status: SENT
+- Delivery attempt count: 1
+
+Final Kafka state:
+- Current offset: 2
+- Log end offset: 2
+- Lag: 0
+
+### Limitations
+
+- BookingConfirmed was generated manually, not by Booking Service.
+- Actual inbox reception requires manual confirmation.
+- Redirected application log files were unavailable.
+- Database and Kafka state were used to verify processing.
