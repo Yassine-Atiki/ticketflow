@@ -2,6 +2,7 @@ package com.ticketflow.customerservice.controllers;
 
 import com.ticketflow.customerservice.dto.CustomerRequest;
 import com.ticketflow.customerservice.dto.CustomerResponse;
+import com.ticketflow.customerservice.service.AuditLog;
 import com.ticketflow.customerservice.service.CurrentCustomerService;
 import com.ticketflow.customerservice.service.CustomerAccess;
 import com.ticketflow.customerservice.service.CustomerService;
@@ -29,9 +30,11 @@ public class CustomerController {
     private final CustomerService service;
     private final CustomerAccess access;
     private final CurrentCustomerService currentCustomer;
+    private final AuditLog audit;
 
     public CustomerController(CustomerService service, CustomerAccess access,
-                              CurrentCustomerService currentCustomer) {
+                              CurrentCustomerService currentCustomer, AuditLog audit) {
+        this.audit = audit;
         this.service = service;
         this.access = access;
         this.currentCustomer = currentCustomer;
@@ -53,6 +56,7 @@ public class CustomerController {
     @PostMapping
     ResponseEntity<CustomerResponse> create(@Valid @RequestBody CustomerRequest request) {
         CustomerResponse created = CustomerResponse.from(service.create(request));
+        audit.admin("CUSTOMER_CREATE", created.id());
         URI location = ServletUriComponentsBuilder.fromCurrentRequest()
                 .path("/{id}").buildAndExpand(created.id()).toUri();
         return ResponseEntity.created(location).body(created);
@@ -62,13 +66,17 @@ public class CustomerController {
     @GetMapping("/{id}")
     CustomerResponse get(@PathVariable Long id, Authentication authentication) {
         access.checkOwnerOrAdmin(id, authentication);
-        return CustomerResponse.from(service.get(id));
+        CustomerResponse found = CustomerResponse.from(service.get(id));
+        audit.admin("CUSTOMER_READ", id);
+        return found;
     }
 
     // ADMIN only (SecurityConfig)
     @GetMapping
     List<CustomerResponse> list() {
-        return service.list().stream().map(CustomerResponse::from).toList();
+        List<CustomerResponse> all = service.list().stream().map(CustomerResponse::from).toList();
+        audit.admin("CUSTOMER_LIST", "customers");
+        return all;
     }
 
     // owner or ADMIN
@@ -76,13 +84,16 @@ public class CustomerController {
     CustomerResponse update(@PathVariable Long id, @Valid @RequestBody CustomerRequest request,
                             Authentication authentication) {
         access.checkOwnerOrAdmin(id, authentication);
-        return CustomerResponse.from(service.update(id, request));
+        CustomerResponse updated = CustomerResponse.from(service.update(id, request));
+        audit.admin("CUSTOMER_UPDATE", id);
+        return updated;
     }
 
     // ADMIN only (SecurityConfig): refused before the service is called
     @DeleteMapping("/{id}")
     ResponseEntity<Void> delete(@PathVariable Long id) {
         service.delete(id);
+        audit.admin("CUSTOMER_DELETE", id);
         return ResponseEntity.noContent().build();
     }
 }

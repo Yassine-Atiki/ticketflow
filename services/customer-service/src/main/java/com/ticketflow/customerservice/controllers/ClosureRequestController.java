@@ -2,6 +2,7 @@ package com.ticketflow.customerservice.controllers;
 
 import com.ticketflow.customerservice.dto.ClosureRequestResponse;
 import com.ticketflow.customerservice.dto.PendingClosureResponse;
+import com.ticketflow.customerservice.service.AuditLog;
 import com.ticketflow.customerservice.service.ClosureRequestService;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
@@ -18,8 +19,10 @@ public class ClosureRequestController {
     private static final String MINE = "/api/customers/me/closure-request";
 
     private final ClosureRequestService service;
+    private final AuditLog audit;
 
-    public ClosureRequestController(ClosureRequestService service) {
+    public ClosureRequestController(ClosureRequestService service, AuditLog audit) {
+        this.audit = audit;
         this.service = service;
     }
 
@@ -43,6 +46,8 @@ public class ClosureRequestController {
     // ADMIN only (SecurityConfig)
     @GetMapping("/api/customers/closure-requests")
     List<PendingClosureResponse> pending() {
-        return service.pending();
+        List<PendingClosureResponse> pending = service.pending();
+        audit.admin("CLOSURE_REQUEST_LIST", "closure-requests");
+        return pending;
     }
 }
