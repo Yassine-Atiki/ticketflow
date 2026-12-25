@@ -54,6 +54,54 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/CustomerResponse' }
+  /api/customers/me:
+    get:
+      tags: [Customers]
+      summary: Consulter son propre profil (lecture seule)
+      description: Réservé au rôle CUSTOMER. Ne crée et ne rattache rien.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Profil de l'utilisateur connecté
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Profil non initialisé (appeler PUT)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+    put:
+      tags: [Customers]
+      summary: Initialiser ou rattacher son profil (idempotent)
+      description: Réservé au rôle CUSTOMER avec un email vérifié. L'email vérifié est exigé à chaque appel. Sans corps de requête, les données viennent du jeton ; l'email du profil est synchronisé avec Keycloak.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Profil créé, rattaché ou déjà existant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Rôle CUSTOMER absent ou email non vérifié
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '409':
+          description: Profil déjà lié à un autre compte, client supprimé par un administrateur, ou email déjà utilisé
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: Le jeton n'a pas les informations nécessaires (email, given_name, family_name)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /api/customers/{id}:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -93,7 +141,7 @@ paths:
               schema: { $ref: '#/components/schemas/CustomerResponse' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { description: Email déjà utilisé, ou modification de l'email d'un profil lié à Keycloak }
     delete:
       tags: [Customers]
       summary: Supprimer un client
