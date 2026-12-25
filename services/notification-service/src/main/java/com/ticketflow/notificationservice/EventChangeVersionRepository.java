@@ -46,7 +46,33 @@ public class EventChangeVersionRepository {
             );
         }
 
-        return jdbc.update("""
+        var processedAtOffset =
+                processedAt.atOffset(ZoneOffset.UTC);
+
+        // Strictly increasing update first: the row lock taken by this
+        // statement serialises concurrent advances on the same event, so a
+        // later writer can never overwrite a newer processed version.
+        if (jdbc.update("""
+                UPDATE event_change_version
+                SET last_processed_version = ?,
+                    last_message_id = ?,
+                    updated_at = ?
+                WHERE event_id = ?
+                  AND last_processed_version < ?
+                """,
+                eventVersion,
+                messageId,
+                processedAtOffset,
+                eventId,
+                eventVersion
+        ) == 1) {
+            return true;
+        }
+
+        // First processing of this event: insert the cursor. A concurrent
+        // winner turns the insert into a no-op, and the strict update below
+        // then settles the race in favour of the highest version.
+        boolean inserted = jdbc.update("""
                 INSERT INTO event_change_version (
                     event_id,
                     last_processed_version,
@@ -54,23 +80,33 @@ public class EventChangeVersionRepository {
                     updated_at
                 )
                 VALUES (?, ?, ?, ?)
-
-                ON CONFLICT (event_id)
-                DO UPDATE SET
-                    last_processed_version =
-                        EXCLUDED.last_processed_version,
-                    last_message_id =
-                        EXCLUDED.last_message_id,
-                    updated_at =
-                        EXCLUDED.updated_at
-
-                WHERE event_change_version.last_processed_version
-                    < EXCLUDED.last_processed_version
+                ON CONFLICT DO NOTHING
                 """,
                 eventId,
                 eventVersion,
                 messageId,
-                processedAt.atOffset(ZoneOffset.UTC)
+                processedAtOffset
+        ) == 1;
+
+        if (inserted) {
+            return true;
+        }
+
+        // Lost insert race (or replay of an older message): only a strictly
+        // higher version still moves the cursor.
+        return jdbc.update("""
+                UPDATE event_change_version
+                SET last_processed_version = ?,
+                    last_message_id = ?,
+                    updated_at = ?
+                WHERE event_id = ?
+                  AND last_processed_version < ?
+                """,
+                eventVersion,
+                messageId,
+                processedAtOffset,
+                eventId,
+                eventVersion
         ) == 1;
     }
 }

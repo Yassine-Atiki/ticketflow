@@ -217,3 +217,21 @@ Les cinq tests ignorés correspondent à des tests nécessitant un environnement
 Les quatre tests réels Booking ont été validés séparément avec Booking Service et Keycloak.
 
 La suite Maven standard ne déclenche aucun envoi réel d'email.
+## Derniere validation technique
+
+Date : 25 decembre 2026.
+
+- 289 tests recenses.
+- 279 tests reussis.
+- 0 echec.
+- 0 erreur.
+- 10 tests conditionnels ignores.
+- BUILD SUCCESS.
+- 8 scenarios SQL PostgreSQL sequentiels valides.
+- 1 scenario SQL PostgreSQL concurrent valide.
+
+La progression monotone des versions, le rollback et le rejeu
+ont ete verifies.
+
+La validation distribuee complete reste a finaliser avant
+l'activation des fonctionnalites desactivees par defaut.

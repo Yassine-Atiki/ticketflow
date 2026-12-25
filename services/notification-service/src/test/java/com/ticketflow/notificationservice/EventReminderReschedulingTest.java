@@ -47,7 +47,8 @@ class EventReminderReschedulingTest {
                 "V5__add_event_reminder_delivery.sql",
                 "V6__create_event_change_notice.sql",
                 "V7__one_reminder_per_booking.sql",
-                "V8__add_reminder_planning.sql"
+                "V8__add_reminder_planning.sql",
+                "V11__add_reminder_cancellation.sql"
         }) {
             migrations.addScript(new ClassPathResource(
                     "db/migration/" + migration
@@ -208,5 +209,113 @@ class EventReminderReschedulingTest {
         );
 
         assertEquals("SKIPPED", status(bookingId));
+    }
+
+    @Test
+    void reschedulesAReminderInBoundedRetryWhoseDeliveryHasNotStarted() {
+
+        UUID bookingId = createReminder(now.minusSeconds(3600));
+
+        jdbc.update("""
+                UPDATE event_reminder
+                SET attempt_count = 1,
+                    next_attempt_at = ?
+                WHERE booking_id = ?
+                """, Timestamp.from(now.plusSeconds(30)), bookingId);
+
+        Instant revisedStart = now.plus(Duration.ofHours(96));
+
+        assertEquals(1,
+                repository.reschedulePendingForEvent(
+                        eventId, revisedStart, now));
+
+        assertEquals(revisedStart, eventStart(bookingId));
+        assertEquals("SCHEDULED", status(bookingId));
+
+        Integer attempts = jdbc.queryForObject(
+                "SELECT attempt_count FROM event_reminder WHERE booking_id = ?",
+                Integer.class, bookingId);
+
+        // The attempt history is preserved by the rescheduling update.
+        assertEquals(1, attempts);
+
+        var nextAttempt = jdbc.queryForObject(
+                "SELECT next_attempt_at FROM event_reminder WHERE booking_id = ?",
+                java.sql.Timestamp.class, bookingId);
+
+        // The retry back-off is cleared: the new due date now drives eligibility.
+        assertNull(nextAttempt);
+    }
+
+    @Test
+    void severalConsecutiveStartDateChangesKeepOnlyTheLatestDate() {
+
+        UUID bookingId = createReminder(now.minusSeconds(3600));
+
+        Instant firstStart = now.plus(Duration.ofHours(48));
+        Instant secondStart = now.plus(Duration.ofHours(120));
+        Instant thirdStart = now.plus(Duration.ofHours(72));
+
+        repository.reschedulePendingForEvent(eventId, firstStart, now);
+        repository.reschedulePendingForEvent(eventId, secondStart, now);
+        repository.reschedulePendingForEvent(eventId, thirdStart, now);
+
+        assertEquals(thirdStart, eventStart(bookingId));
+        assertEquals("SCHEDULED", status(bookingId));
+
+        Instant dueAt = jdbc.queryForObject(
+                "SELECT due_at FROM event_reminder WHERE booking_id = ?",
+                (row, i) -> row.getTimestamp(1).toInstant(),
+                bookingId
+        );
+
+        assertEquals(
+                thirdStart.minus(Duration.ofHours(24)),
+                dueAt
+        );
+    }
+
+    @Test
+    void doesNotReactivateAReminderNeutralisedByCancellation() {
+
+        UUID bookingId = createReminder(now.minusSeconds(3600));
+
+        jdbc.update("""
+                UPDATE event_reminder
+                SET status = 'SKIPPED', cancelled_at = ?
+                WHERE booking_id = ?
+                """, Timestamp.from(now), bookingId);
+
+        assertEquals(0,
+                repository.reschedulePendingForEvent(
+                        eventId,
+                        now.plus(Duration.ofHours(48)),
+                        now
+                ));
+
+        assertEquals(originalStart, eventStart(bookingId));
+        assertEquals("SKIPPED", status(bookingId));
+    }
+
+    @Test
+    void doesNotRescheduleAReminderInRetryWhoseDeliveryHasStarted() {
+
+        UUID bookingId = createReminder(now.minusSeconds(3600));
+
+        jdbc.update("""
+                UPDATE event_reminder
+                SET attempt_count = 1,
+                    first_delivery_started_at = ?
+                WHERE booking_id = ?
+                """, Timestamp.from(now), bookingId);
+
+        assertEquals(0,
+                repository.reschedulePendingForEvent(
+                        eventId,
+                        now.plus(Duration.ofHours(48)),
+                        now
+                ));
+
+        assertEquals(originalStart, eventStart(bookingId));
     }
 }

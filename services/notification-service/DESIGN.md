@@ -326,3 +326,29 @@ Notification Service n'annonce ni ne déclenche de remboursement. L'email inform
 uniquement de l'annulation de l'événement. Payment Service (Yahya) est responsable
 du flux payment.refund.requested / PaymentRefunded / PaymentRefundFailed, dont le
 contrat reste à valider.
+
+## Validation finale des rappels et des versions Event
+
+Le traitement des versions Event utilise une progression strictement
+croissante. Une mise a jour conditionnelle, suivie si necessaire
+d'une insertion et d'une nouvelle mise a jour conditionnelle,
+permet de gerer les courses concurrentes sans regression de version.
+
+Les rappels SCHEDULED dont la livraison n'a pas commence peuvent
+etre replanifies ou neutralises par une annulation.
+
+Un rappel dont le traitement a deja commence conserve son historique
+et sa fenetre d'idempotence. Si sa date change, il passe en
+REVIEW_REQUIRED plutot que de risquer un double envoi.
+
+Le worker enregistre first_delivery_started_at avant la revalidation
+du contexte. Les reprises normales possedent donc deja ce marqueur.
+Elles ne sont pas automatiquement replanifiees.
+
+Une annulation en cours ou definitive bloque les nouveaux envois
+lors de la revalidation du contexte. Une requete deja transmise
+au fournisseur ne peut toutefois pas etre retiree.
+
+Le cas d'une reservation initialement confirmee moins de 24 heures
+avant un evenement, puis devenue eligible apres un report,
+reste soumis a validation metier.

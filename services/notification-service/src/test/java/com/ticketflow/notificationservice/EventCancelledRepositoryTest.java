@@ -96,6 +96,29 @@ class EventCancelledRepositoryTest {
     }
 
     @Test
+    void alsoNeutralisesAReminderInBoundedRetry() {
+        scheduleReminder(bookingId1, customerId1);
+        // A temporary provider failure left the reminder in bounded retry:
+        // attempts were recorded but the delivery itself never started.
+        jdbc.update("""
+                UPDATE event_reminder
+                SET attempt_count = 1,
+                    next_attempt_at = ?
+                WHERE booking_id = ?
+                """, now.plusSeconds(30), bookingId1);
+
+        int updated = reminderRepo.cancelPendingForEvent(eventId, now);
+
+        assertThat(updated).isEqualTo(1);
+        assertThat(reminderStatus(bookingId1)).isEqualTo("SKIPPED");
+
+        Integer attempts = jdbc.queryForObject(
+                "SELECT attempt_count FROM event_reminder WHERE booking_id = ?",
+                Integer.class, bookingId1);
+        assertThat(attempts).isEqualTo(1);
+    }
+
+    @Test
     void doesNotTouchTerminalReminders() {
         scheduleReminder(bookingId1, customerId1);
         jdbc.update("UPDATE event_reminder SET status = 'SENT' WHERE booking_id = ?", bookingId1);

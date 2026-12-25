@@ -623,3 +623,58 @@ n'intègre pas Payment.
 - Test de bout en bout avec envoi Resend réel : non réalisé (désactivé par défaut).
 - Test de bout en bout avec EventCancelled réel : bloqué par l'absence de publication côté Event Service.
 - Validation de concurrence réelle entre workers : garantie par SELECT FOR UPDATE, non mesurée.
+
+## 15. Validation des rappels et EventUpdated
+
+Date : 25 decembre 2026.
+
+### Resultats Maven
+
+- Tests recenses : 289.
+- Tests reussis : 279.
+- Echecs : 0.
+- Erreurs : 0.
+- Tests ignores : 10.
+- BUILD SUCCESS.
+
+### Tests conditionnels ignores
+
+- BookingNotificationLiveTest : 4.
+- CustomerRecipientLiveTest : 5.
+- ResendEmailSenderLiveTest : 1.
+
+### Validation PostgreSQL
+
+Huit scenarios SQL sequentiels ont ete executes avec succes :
+
+- Premiere version acceptee.
+- Version superieure acceptee.
+- Version identique rejetee.
+- Version inferieure rejetee.
+- Version maximale preservee.
+- Rollback transactionnel.
+- Rejeu apres rollback.
+- Independance des evenements.
+
+Un scenario concurrent supplementaire a ete execute sur PostgreSQL :
+
+- Transaction 1 : version 7.
+- Transaction 2 : version 9.
+- Attente observee : environ 20 secondes.
+- Version finale : 9.
+- Identifiant du dernier message : correct.
+
+Ces tests valident la logique SQL reproduite dans PostgreSQL.
+Ils ne constituent pas une execution du repository Java
+via JDBC sur PostgreSQL.
+
+### Limites
+
+La validation complete de la Saga EventCancelled reste dependante
+de la publication Event Service et de la disponibilite des
+destinataires persistants Booking.
+
+Les rappels dont le traitement a commence sont proteges contre
+une replanification risquant un double envoi.
+
+Les tests reels de livraison Resend restent a finaliser.

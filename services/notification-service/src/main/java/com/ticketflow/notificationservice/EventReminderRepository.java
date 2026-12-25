@@ -59,10 +59,12 @@ public boolean reschedule(
 }
 
     /**
-     * Neutralises all SCHEDULED, not-yet-started reminders for a cancelled event.
+     * Neutralises every reminder still awaiting delivery for a cancelled event.
      * Reminders whose delivery has already started (first_delivery_started_at IS NOT NULL)
      * are intentionally left untouched: their delivery window will expire naturally.
      * Terminal statuses (SENT, SKIPPED, FAILED, REVIEW_REQUIRED) are unaffected.
+     * Reminders in bounded retry (attempt_count > 0) are also neutralised: their next
+     * attempt must never fire after a definitive cancellation.
      *
      * @param eventId    the event that was cancelled
      * @param cancelledAt the instant the cancellation was processed
@@ -75,7 +77,6 @@ public boolean reschedule(
                     cancelled_at = ?
                 WHERE event_id = ?
                   AND status = 'SCHEDULED'
-                  AND attempt_count = 0
                   AND first_delivery_started_at IS NULL
                 """,
                 Timestamp.from(cancelledAt),
@@ -86,6 +87,9 @@ public boolean reschedule(
     /**
      * Reconciles pending reminders with the current event start date.
      * A reminder whose delivery has started is never rescheduled.
+     * Reminders in bounded retry (attempt_count > 0, delivery not started) are
+     * rescheduled too: they are still awaiting delivery on the old date. The
+     * attempt history (attempt_count) is preserved by the update.
      */
     public int reschedulePendingForEvent(
             UUID eventId,
@@ -115,7 +119,6 @@ public boolean reschedule(
                 WHERE event_id = ?
                   AND event_start <> ?
                   AND status = 'SCHEDULED'
-                  AND attempt_count = 0
                   AND first_delivery_started_at IS NULL
                 """,
                 Timestamp.from(newStart),
