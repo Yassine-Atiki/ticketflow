@@ -2,8 +2,11 @@ package com.ticketflow.notificationservice;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.support.KafkaHeaders;
+import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
 
 /**
  * Kafka listener for the {@code event.cancelled} topic.
@@ -19,7 +22,7 @@ import tools.jackson.databind.ObjectMapper;
  *
  * <h3>Message key</h3>
  * <p>Expected Kafka key: {@code aggregateId.toString()} (the cancelled event id).
- * Key coherence is validated in {@link EventCancelledProcessor#process} by comparing
+ * Key coherence is validated in this listener by comparing
  * the Kafka key with {@code message.aggregateId()}.</p>
  *
  * <h3>Contract assumption</h3>
@@ -56,12 +59,24 @@ public class EventCancelledListener {
                     "value.deserializer=org.apache.kafka.common.serialization.StringDeserializer"
             }
     )
-    public void onEventCancelled(String message) {
+    public void onEventCancelled(
+            @Header(name = KafkaHeaders.RECEIVED_KEY, required = false)
+            String key,
+            String message
+    ) {
 
-        var event = objectMapper.readValue(
-                message,
-                EventCancelledEvent.class
-        );
+        EventCancelledEvent event;
+
+        try {
+            event = objectMapper.readValue(
+                    message,
+                    EventCancelledEvent.class
+            );
+        } catch (JacksonException exception) {
+            throw new IllegalArgumentException(
+                    "Invalid EventCancelled JSON message"
+            );
+        }
 
         if (event == null) {
             throw new IllegalArgumentException(
@@ -69,6 +84,12 @@ public class EventCancelledListener {
         }
 
         event.validate();
+
+        if (!event.aggregateId().toString().equals(key)) {
+            throw new IllegalArgumentException(
+                    "Kafka key does not match aggregateId"
+            );
+        }
 
         processor.process(event);
     }

@@ -24,7 +24,7 @@ class EventCancelledListenerTest {
 
     @Test
     void delegatesValidMessageToProcessor() {
-        listener.onEventCancelled(validJson());
+        listener.onEventCancelled(EVENT_ID.toString(), validJson());
         verify(processor).process(any(EventCancelledEvent.class));
     }
 
@@ -34,21 +34,21 @@ class EventCancelledListenerTest {
 
     @Test
     void rejectsNullBody() {
-        assertThatThrownBy(() -> listener.onEventCancelled(null))
+        assertThatThrownBy(() -> listener.onEventCancelled(EVENT_ID.toString(), null))
                 .isInstanceOf(Exception.class);
         verifyNoInteractions(processor);
     }
 
     @Test
     void rejectsBlankBody() {
-        assertThatThrownBy(() -> listener.onEventCancelled("   "))
+        assertThatThrownBy(() -> listener.onEventCancelled(EVENT_ID.toString(), "   "))
                 .isInstanceOf(Exception.class);
         verifyNoInteractions(processor);
     }
 
     @Test
     void rejectsInvalidJson() {
-        assertThatThrownBy(() -> listener.onEventCancelled("{not-json}"))
+        assertThatThrownBy(() -> listener.onEventCancelled(EVENT_ID.toString(), "{not-json}"))
                 .isInstanceOf(Exception.class);
         verifyNoInteractions(processor);
     }
@@ -56,7 +56,7 @@ class EventCancelledListenerTest {
     @Test
     void rejectsWrongEventType() {
         String json = validJsonWith("eventType", "EventUpdated");
-        assertThatThrownBy(() -> listener.onEventCancelled(json))
+        assertThatThrownBy(() -> listener.onEventCancelled(EVENT_ID.toString(), json))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(processor);
     }
@@ -64,7 +64,7 @@ class EventCancelledListenerTest {
     @Test
     void rejectsWrongSchemaVersion() {
         String json = validJsonWith("schemaVersion", "2");
-        assertThatThrownBy(() -> listener.onEventCancelled(json))
+        assertThatThrownBy(() -> listener.onEventCancelled(EVENT_ID.toString(), json))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(processor);
     }
@@ -79,7 +79,7 @@ class EventCancelledListenerTest {
                 + "\"correlationId\":\"corr\","
                 + "\"schemaVersion\":1,"
                 + "\"payload\":{\"status\":\"CANCELLED\",\"cancellationId\":null}}";
-        assertThatThrownBy(() -> listener.onEventCancelled(json))
+        assertThatThrownBy(() -> listener.onEventCancelled(EVENT_ID.toString(), json))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(processor);
     }
@@ -87,6 +87,29 @@ class EventCancelledListenerTest {
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    @Test
+    void rejectsMissingKafkaKey() {
+        assertThatThrownBy(() ->
+                listener.onEventCancelled(null, validJson())
+        ).isInstanceOf(IllegalArgumentException.class)
+         .hasMessageContaining("Kafka key");
+
+        verifyNoInteractions(processor);
+    }
+
+    @Test
+    void rejectsMismatchedKafkaKey() {
+        assertThatThrownBy(() ->
+                listener.onEventCancelled(
+                        UUID.randomUUID().toString(),
+                        validJson()
+                )
+        ).isInstanceOf(IllegalArgumentException.class)
+         .hasMessageContaining("Kafka key");
+
+        verifyNoInteractions(processor);
+    }
 
     private String validJson() {
         return "{\"eventId\":\"" + MESSAGE_ID + "\","

@@ -2,8 +2,11 @@ package com.ticketflow.notificationservice;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.support.KafkaHeaders;
+import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
 
 @Component
 @ConditionalOnProperty(
@@ -34,12 +37,24 @@ public class EventUpdatedListener {
             "value.deserializer=org.apache.kafka.common.serialization.StringDeserializer"
         }
     )
-    public void onEventUpdated(String message) {
+    public void onEventUpdated(
+            @Header(name = KafkaHeaders.RECEIVED_KEY, required = false)
+            String key,
+            String message
+    ) {
 
-        var event = objectMapper.readValue(
-                message,
-                EventUpdatedEvent.class
-        );
+        EventUpdatedEvent event;
+
+        try {
+            event = objectMapper.readValue(
+                    message,
+                    EventUpdatedEvent.class
+            );
+        } catch (JacksonException exception) {
+            throw new IllegalArgumentException(
+                    "Invalid EventUpdated JSON message"
+            );
+        }
 
         if (event == null) {
             throw new IllegalArgumentException(
@@ -48,6 +63,12 @@ public class EventUpdatedListener {
         }
 
         event.validate();
+
+        if (!event.aggregateId().toString().equals(key)) {
+            throw new IllegalArgumentException(
+                    "Kafka key does not match aggregateId"
+            );
+        }
 
         processor.process(event);
     }

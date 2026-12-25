@@ -43,6 +43,18 @@ public class EventUpdatedKafkaConfiguration {
                 new FixedBackOff(3000L, 3L)
         );
 
+        errorHandler.setRetryListeners(
+                (record, failure, deliveryAttempt) ->
+                    org.slf4j.LoggerFactory.getLogger(EventUpdatedKafkaConfiguration.class)
+                        .warn(
+                            "Kafka delivery failed: topic={}, partition={}, offset={}, attempt={}, error={}",
+                            record.topic(),
+                            record.partition(),
+                            record.offset(),
+                            deliveryAttempt,
+                            failure.getClass().getSimpleName()
+                        )
+        );
         errorHandler.addNotRetryableExceptions(
                 IllegalArgumentException.class
         );

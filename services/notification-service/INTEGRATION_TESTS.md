@@ -678,3 +678,48 @@ Les rappels dont le traitement a commence sont proteges contre
 une replanification risquant un double envoi.
 
 Les tests reels de livraison Resend restent a finaliser.
+
+## 16. Validation reelle des consommateurs Kafka
+
+Date : 25 decembre 2026.
+
+### Environnement
+
+- Kafka 3.9.0.
+- PostgreSQL 17.
+- Trois consommateurs actifs simultanement.
+- Topics, groupes et base PostgreSQL de test isoles.
+- Livraison email desactivee.
+
+### Resultats
+
+- Demarrage simultane des trois consommateurs : valide.
+- Health Check : UP.
+- Validation des cles Kafka EventUpdated et EventCancelled : validee.
+- Cle incorrecte : une seule tentative.
+- Erreur temporaire : quatre tentatives par consommateur.
+- Trois nouvelles tentatives espacees d'environ trois secondes.
+- EventUpdated : 9,21 secondes entre premiere et derniere tentative.
+- EventCancelled : 9,18 secondes entre premiere et derniere tentative.
+- Publication dans les DLT et absence de retard consommateur : validees.
+- Absence de persistance des notifications et versions en echec : validee.
+
+### Tests automatises
+
+- Tests recenses : 295.
+- Tests reussis : 285.
+- Tests ignores : 10.
+- Echecs : 0.
+- Erreurs : 0.
+- BUILD SUCCESS.
+
+### Limites
+
+Les erreurs OAuth2 ont ete provoquees volontairement pour valider
+les mecanismes de reprise et de transfert vers les DLT.
+
+La publication metier reelle EventCancelled et le traitement
+complet de la Saga restent a valider avec Event et Booking.
+
+L'indisponibilite du broker pendant la publication dans le DLT
+n'a pas ete testee dans ce scenario.
