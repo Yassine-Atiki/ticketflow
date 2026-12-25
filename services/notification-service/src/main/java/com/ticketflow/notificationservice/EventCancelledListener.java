@@ -47,7 +47,7 @@ public class EventCancelledListener {
 
     @KafkaListener(
             topics = "${notification.kafka.topics.event-cancelled:event.cancelled}",
-            groupId = "${notification.kafka.group-id:notification-service}",
+            groupId = "${notification.kafka.event-cancelled-group-id:notification-service-event-cancelled}",
             containerFactory = "eventCancelledKafkaListenerContainerFactory",
             properties = {
                     "enable.auto.commit=false",

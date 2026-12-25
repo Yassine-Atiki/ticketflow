@@ -557,3 +557,69 @@ La propriété `notification.event-cancelled.enabled` reste `false` par défaut.
 Un `EventUpdated` reçu après un `EventCancelled` ne peut pas réactiver les rappels :
 `EventUpdatedProcessor` sort silencieusement si le statut du snapshot est `CANCELLED`.
 Un rappel en `SKIPPED` n'est jamais ramené en `SCHEDULED` par `reschedulePendingForEvent`.
+
+## 14. Livraison des emails d'annulation collective (Mission 4)
+
+Date : 25 décembre 2026.
+
+### 14.1. Composants modifiés
+
+| Fichier | Modification |
+|---|---|
+| `EventChangeContextLookup.java` | Ajout du chemin `CANCELLED` dans `resolve()` |
+| `EventChangeNoticeRepository.java` | Contenu de l'email mis à jour (objet professionnel, corps structuré) |
+
+### 14.2. Comportement du chemin CANCELLED
+
+| Condition | Résultat |
+|---|---|
+| Event CANCELLED + eventChangesEnabled=true | SENT |
+| Event CANCELLED + eventChangesEnabled=false | SKIPPED |
+| Event CANCELLATION_PENDING | SKIPPED (retryable) |
+| Event PUBLISHED ou CLOSED | SKIPPED |
+| Event introuvable | IllegalStateException (retryable) |
+| Booking CANCELLED (attendu) | Pas vérifié — livraison normale |
+| Customer 404 | SKIPPED |
+| Customer indisponible | IllegalStateException (retryable) |
+| Réponse Customer incomplète | IllegalStateException (retryable) |
+
+### 14.3. Résultats des tests
+
+| Classe | Nouveaux tests | Résultat |
+|---|---:|---|
+| `CancellationNoticeDeliveryTest` | 15 | 15/15 OK |
+| `EventChangeContextLookupTest` | 0 (non-régression) | 9/9 OK |
+| `EventChangeNoticeRepositoryTest` | 0 (non-régression) | 4/4 OK |
+
+### 14.4. Suite Maven complète
+
+- Tests recensés : 271.
+- Tests réussis : 261.
+- Échecs : 0.
+- Erreurs : 0.
+- Tests ignorés : 10.
+- BUILD SUCCESS.
+
+### 14.5. Garanties d'idempotence
+
+- Clé d'enfilement : PK `(cancellationId, bookingId)` — un rejeu de EventCancelled ne crée pas de doublon en DB.
+- Clé d'envoi email : `UUID.nameUUIDFromBytes("event-change/" + cancellationId + "/" + bookingId)` — stable entre redémarrages.
+- Fenêtre sûre : 23 h depuis `first_delivery_started_at` → `REVIEW_REQUIRED` si dépassée.
+
+### 14.6. Garanties de concurrence
+
+- `markStarted` dans une transaction séparée (`REQUIRES_NEW`) avant `lockDue` → le statut `first_delivery_started_at` est visible par tous les workers concurrents.
+- `lockDue` utilise `SELECT FOR UPDATE` → un seul worker traite chaque notice à la fois.
+- La neutralisation des rappels (`cancelPendingForEvent`) s'exécute dans la transaction de `EventCancelledProcessor`, **avant** l'enfilement des notices → aucun rappel ne peut être envoyé après l'enfilement de la notice d'annulation.
+
+### 14.7. Remboursements
+
+L'email d'annulation n'annonce aucun remboursement. Le contrat Payment
+(PaymentRefundRequested) n'est pas encore finalisé par Yahya. Notification Service
+n'intègre pas Payment.
+
+### 14.8. Limitations restantes
+
+- Test de bout en bout avec envoi Resend réel : non réalisé (désactivé par défaut).
+- Test de bout en bout avec EventCancelled réel : bloqué par l'absence de publication côté Event Service.
+- Validation de concurrence réelle entre workers : garantie par SELECT FOR UPDATE, non mesurée.

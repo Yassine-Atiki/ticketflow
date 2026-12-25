@@ -45,12 +45,22 @@ public class EventChangeContextLookup
                 "Missing event change metadata"
         ));
 
-        if (!"UPDATED".equals(metadata.type())) {
-            throw new IllegalStateException(
-                    "Unsupported event change type"
-            );
-        }
+        return switch (metadata.type()) {
+            case "UPDATED"   -> resolveUpdated(metadata, changeId, bookingId, customerId, eventId);
+            case "CANCELLED" -> resolveCancelled(bookingId, customerId, eventId);
+            default          -> throw new IllegalStateException(
+                    "Unsupported event change type: " + metadata.type());
+        };
+    }
 
+    // -------------------------------------------------------------------------
+    // UPDATED path — requires CONFIRMED booking, version-consistent snapshot
+    // -------------------------------------------------------------------------
+
+    private EventChangeNoticeWorker.Recipient resolveUpdated(
+            EventChangeNoticeRepository.NoticeMetadata metadata,
+            UUID changeId, UUID bookingId, UUID customerId, UUID eventId
+    ) {
         if (metadata.eventVersion() == null
                 || metadata.eventVersion() < 0) {
             throw new IllegalStateException(
@@ -120,6 +130,60 @@ public class EventChangeContextLookup
         if (!Boolean.TRUE.equals(
                 recipient.eventChangesEnabled()
         )) {
+            return skipped();
+        }
+
+        return new EventChangeNoticeWorker.Recipient(
+                recipient.email(),
+                true,
+                true
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // CANCELLED path — booking may already be CANCELLED, event must be CANCELLED
+    // -------------------------------------------------------------------------
+
+    /**
+     * Resolves the delivery context for a cancellation notice.
+     *
+     * <p>Key differences from the UPDATED path:</p>
+     * <ul>
+     *   <li>The booking status is <em>not</em> required to be CONFIRMED. The durable
+     *       Booking recipients list was built before compensation, so the booking may
+     *       already be CANCELLED by the time we deliver.</li>
+     *   <li>The event snapshot must have status {@code CANCELLED}. Any other status
+     *       (PUBLISHED, CLOSED, CANCELLATION_PENDING) makes the notice inapplicable.</li>
+     *   <li>No {@code eventVersion} check is performed: cancellation notices carry no
+     *       version ({@code event_version IS NULL} as enforced by V9 migration).</li>
+     *   <li>The customer's {@code eventChangesEnabled} preference is respected: if disabled,
+     *       the notice is SKIPPED. No default is assumed.</li>
+     * </ul>
+     */
+    private EventChangeNoticeWorker.Recipient resolveCancelled(
+            UUID bookingId, UUID customerId, UUID eventId
+    ) {
+        // Verify the event is definitively cancelled.
+        var event = events.findSnapshot(eventId)
+                .orElseThrow(() -> new IllegalStateException(
+                        "Event snapshot unavailable for cancellation notice"
+                ));
+
+        if (!"CANCELLED".equals(event.status())) {
+            // Event is not yet CANCELLED (may be CANCELLATION_PENDING) — retryable.
+            return skipped();
+        }
+
+        // Retrieve the customer's email and preferences.
+        var recipientResult = customers.findRecipient(customerId);
+
+        if (recipientResult.isEmpty()) {
+            return skipped();
+        }
+
+        var recipient = recipientResult.orElseThrow();
+
+        if (!Boolean.TRUE.equals(recipient.eventChangesEnabled())) {
             return skipped();
         }
 

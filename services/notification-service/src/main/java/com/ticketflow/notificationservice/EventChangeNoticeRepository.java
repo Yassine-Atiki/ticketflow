@@ -78,10 +78,14 @@ public class EventChangeNoticeRepository {
         java.util.Objects.requireNonNull(customerId);
         java.util.Objects.requireNonNull(eventId);
 
-        String subject = "Information importante TicketFlow";
+        String subject = "Annulation de votre événement — TicketFlow";
 
-        String body = "L'événement associé à votre réservation "
-                + bookingId + " a été annulé.";
+        String body = "Bonjour,\n\n"
+                + "Nous vous informons que l'événement associé à votre réservation "
+                + "a été annulé.\n\n"
+                + "Référence de réservation : " + bookingId + "\n\n"
+                + "Nous vous remercions pour votre compréhension.\n\n"
+                + "L'équipe TicketFlow.";
 
         return jdbc.update("""
                 INSERT INTO event_change_notice (

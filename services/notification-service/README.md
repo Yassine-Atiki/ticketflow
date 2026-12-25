@@ -20,9 +20,13 @@ Le document [DESIGN.md](DESIGN.md) présente l'architecture, les règles métier
 | Intégration Event avec OAuth2 M2M | Implémentée et testée |
 | Planification automatique des rappels | Implémentée et testée |
 | Revalidation des rappels avant envoi | Implémentée et testée unitairement |
-| Intégration Customer complète | En attente de validation interservices |
-| Notifications de changements et d'annulation | Socle implémenté, contrats Kafka en attente |
-| Validation de bout en bout | À finaliser |
+| Intégration Customer complète | Validée en intégration réelle |
+| Consommateur EventUpdated (replanification des rappels) | Implémenté et testé, désactivé par défaut |
+| Récupération des destinataires d'annulation collective | Implémentée et testée |
+| Consommateur EventCancelled | Implémenté et testé, désactivé par défaut |
+| Neutralisation des rappels à l'annulation | Implémentée et testée |
+| Livraison des notifications CANCELLED | Implémentée et testée unitairement |
+| Validation de bout en bout | À finaliser (publieur EventCancelled manquant côté Event Service) |
 
 Les traitements dont les dépendances interservices ne sont pas encore validées restent désactivés par défaut.
 
@@ -55,6 +59,34 @@ Le scope OAuth2 `event-api` et l'audience JWT `event-service` ont été vérifi�
 L'intégration de cette configuration dans le realm partagé reste à vérifier avant activation définitive. La livraison des rappels et les notifications de changement restent désactivées tant que leurs dépendances ne sont pas entièrement validées.
 
 L'adaptateur Resend peut être sélectionné explicitement avec `NOTIFICATION_EMAIL_PROVIDER=resend`. Fournir `NOTIFICATION_RESEND_API_KEY` et `NOTIFICATION_EMAIL_FROM` uniquement dans l'environnement d'exécution, jamais dans Git. Sans sélection, aucun adaptateur réel n'est créé. Conserver `NOTIFICATION_DELIVERY_ENABLED=false` jusqu'à validation du contrat Customer et du fournisseur. La date du premier traitement est persistée avant tout envoi. Une demande encore en attente après 23 heures passe à `REVIEW_REQUIRED` sans renvoi automatique, par prudence, vis-à-vis de la fenêtre d'idempotence de 24 heures du fournisseur ; vérifier son résultat auprès du fournisseur avant toute intervention manuelle. Le statut `SENT` représente une acceptation par le fournisseur, pas une confirmation de réception dans la boîte du client.
+
+## Notifications d'annulation collective
+
+L'annulation collective d'un événement suit trois étapes : consommation de l'événement final `EventCancelled`, neutralisation des rappels en attente, puis livraison des emails d'annulation.
+
+### Consommateur EventCancelled
+
+Le consommateur écoute `${notification.kafka.topics.event-cancelled:event.cancelled}` et est activé par `notification.event-cancelled.enabled=true` (variable `NOTIFICATION_EVENT_CANCELLED_ENABLED`). Il reste désactivé par défaut : Event Service ne publie pas encore ce message, et le contrat suppose une extension du schéma (`payload.cancellationId`) à valider avec l'équipe Event.
+
+Le traitement est transactionnel : neutralisation des rappels puis enfilement des notices, avec reprises bornées (trois tentatives espacées de trois secondes) et transfert en DLT (`event.cancelled.DLT`) pour les messages invalides ou épuisés. L'offset Kafka n'est confirmé qu'après persistance réussie ou publication confirmée dans le DLT (`AckMode.RECORD`).
+
+Un statut Booking 409 (saga encore en cours) est réessayé ; un 404 ou une indisponibilité temporaire reste une erreur réessayable sans perte silencieuse de notification.
+
+### Destinataires
+
+Les destinataires proviennent exclusivement de la liste persistante construite par Booking avant compensation (`GET /api/v1/internal/events/{eventId}/cancellations/{cancellationId}/recipients`), jamais de la liste des réservations actuellement confirmées. Une réservation déjà annulée reste éligible à la notification si elle figure dans cette liste.
+
+### Rappels
+
+À la réception d'une annulation définitive, les rappels en attente (`SCHEDULED`, sans tentative ni livraison démarrée) passent à `SKIPPED`. Les rappels déjà envoyés sont conservés à des fins d'historique, et aucun rappel n'est recréé après annulation. Les statuts `CANCELLATION_PENDING` et `CANCELLED` bloquent par ailleurs tout envoi de rappel lors de la revalidation avant livraison.
+
+### Livraison des emails d'annulation
+
+Les notices de type `CANCELLED` sont traitées par le worker commun des changements (`notification.changes.enabled=true`), qui vérifie avant chaque envoi que le statut Event est `CANCELLED`, récupère l'adresse email et la préférence `eventChangesEnabled` auprès de Customer, et respecte cette préférence : si elle est désactivée, aucun email n'est envoyé.
+
+La clé d'idempotence de l'envoi est stable : elle dérive de `(cancellationId, bookingId)` et est transmise au fournisseur dans la fenêtre d'idempotence de 23 heures. Au-delà, la notice passe à `REVIEW_REQUIRED` pour vérification manuelle.
+
+L'email d'annulation informe le client de l'annulation et rappelle la référence de sa réservation. Il ne mentionne aucun remboursement : les remboursements relèvent de Payment Service, dont le contrat reste à finaliser.
 
 ## Docker Desktop
 

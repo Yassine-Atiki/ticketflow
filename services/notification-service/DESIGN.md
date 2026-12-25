@@ -250,3 +250,79 @@ Les trois consommateurs utilisent des `ContainerFactory` distincts avec leur pro
 ### Migration V11
 
 La migration `V11__add_reminder_cancellation.sql` ajoute la colonne `cancelled_at` à `event_reminder` et un index sur `(event_id, status)` pour accélérer `cancelPendingForEvent`.
+
+## Livraison des notifications d'annulation collective (Mission 4)
+
+### Chemin CANCELLED dans EventChangeContextLookup
+
+`EventChangeContextLookup.resolve()` délègue au chemin approprié selon `notice_type` :
+
+| `notice_type` | Chemin |
+|---|---|
+| `UPDATED` | `resolveUpdated` — booking CONFIRMED requis, vérification de version |
+| `CANCELLED` | `resolveCancelled` — booking peut être CANCELLED, event doit être CANCELLED |
+| autre | `IllegalStateException` non-retryable |
+
+**Chemin CANCELLED :**
+
+1. Récupère le snapshot Event via OpenFeign (M2M).
+2. Si statut ≠ `CANCELLED` → SKIPPED (retryable si `CANCELLATION_PENDING`, définitif si `PUBLISHED`/`CLOSED`).
+3. Consulte Customer pour l'adresse email et `eventChangesEnabled`.
+4. Si `eventChangesEnabled=false` → SKIPPED.
+5. Si Customer 404 → SKIPPED.
+6. Si Customer indisponible → `IllegalStateException` (retryable).
+7. Retourne `Recipient(email, changesEnabled=true, stillApplicable=true)`.
+
+**Différences clés par rapport à UPDATED :**
+- La réservation n'est pas interrogée. Elle peut déjà être CANCELLED : c'est attendu.
+- Aucune vérification de `eventVersion` (les notices CANCELLED n'ont pas de version).
+- Le statut cible de l'événement est `CANCELLED` (et non `PUBLISHED`/`CLOSED`).
+
+### Contenu de l'email d'annulation
+
+Stocké par `EventChangeNoticeRepository.enqueueCancellation()` :
+
+```
+Objet : Annulation de votre événement — TicketFlow
+
+Bonjour,
+
+Nous vous informons que l'événement associé à votre réservation
+a été annulé.
+
+Référence de réservation : {bookingId}
+
+Nous vous remercions pour votre compréhension.
+
+L'équipe TicketFlow.
+```
+
+Le corps ne contient aucune mention de remboursement. Les remboursements relèvent de
+Payment Service dont le contrat (PaymentRefundRequested) n'est pas encore finalisé.
+
+### Clé d'idempotence pour l'envoi email
+
+Le worker calcule :
+```java
+UUID deliveryId = UUID.nameUUIDFromBytes(
+    ("event-change/" + cancellationId + "/" + bookingId).getBytes(UTF_8));
+```
+
+Cette clé est stable entre les reprises et les redémarrages. Elle est transmise au
+fournisseur email (header `Idempotency-Key`). Dans la fenêtre d'idempotence du fournisseur,
+un double envoi est absorbé. Au-delà de la fenêtre sûre (23 h), le statut passe en
+`REVIEW_REQUIRED` pour vérification manuelle.
+
+### Protection contre les EventUpdated obsolètes
+
+Un `EventUpdated` reçu après annulation :
+- `EventUpdatedProcessor` vérifie que le snapshot est `PUBLISHED` ou `CLOSED` (garde ligne 3).
+- Si le snapshot est `CANCELLED`, le processor sort silencieusement sans écriture.
+- Les rappels en `SKIPPED` ne sont jamais ramenés en `SCHEDULED`.
+
+### Remboursements
+
+Notification Service n'annonce ni ne déclenche de remboursement. L'email informe
+uniquement de l'annulation de l'événement. Payment Service (Yahya) est responsable
+du flux payment.refund.requested / PaymentRefunded / PaymentRefundFailed, dont le
+contrat reste à valider.
