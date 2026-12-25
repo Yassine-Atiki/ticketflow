@@ -196,7 +196,7 @@ paths:
     get:
       tags: [Customers]
       summary: Éligibilité d'un client (appel interne de Booking)
-      description: Réservé au rôle de service customer:eligibility:read, pour le client booking-service-m2m uniquement (claim azp). customerId est le sub Keycloak.
+      description: Réservé au rôle de service customer:eligibility:read, pour le client booking-service-m2m uniquement (claim azp). customerId est le sub Keycloak. eligible=false si une demande de fermeture est en attente.
       security:
         - bearerAuth: []
       parameters:
@@ -248,6 +248,56 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/customers/me/closure-request:
+    put:
+      tags: [Customers]
+      summary: Demander la fermeture de son compte (idempotent)
+      description: Réservé au rôle CUSTOMER.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Demande enregistrée
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requestedAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    get:
+      tags: [Customers]
+      summary: Consulter sa demande de fermeture
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { description: Demande en attente (requestedAt) }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Customers]
+      summary: Annuler sa demande de fermeture
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { description: Aucune demande en attente }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/customers/closure-requests:
+    get:
+      tags: [Customers]
+      summary: Lister les demandes de fermeture en attente
+      description: Réservé au rôle ADMIN (customerId, email, requestedAt).
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { description: Demandes en attente }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/config/message:
     get:
       tags: [Config]

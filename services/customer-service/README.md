@@ -103,6 +103,9 @@ Les tests (`.\mvnw.cmd -pl services/customer-service -am verify`) utilisent H2 e
 ## Contrat avec Notification
 `GET /api/v1/internal/customers/{customerId}/notification-recipient` (`customerId` = `sub` Keycloak) répond `{"email", "notificationChannel", "bookingConfirmationEnabled", "remindersEnabled", "eventChangesEnabled"}`, ou 404 si aucun profil n'est lié à ce `sub`. Accès réservé au rôle realm `customer:notification:read`, à l'audience `customer-service` et au client `notification-service-m2m` (claim `azp`). Sans choix du client : confirmation activée, rappels et changements désactivés. `PUT /preferences` accepte ces trois champs ; un champ absent garde la valeur actuelle. Notification doit respecter `notificationChannel` (`EMAIL` ou `TELEGRAM`) et ne pas envoyer d'email à un client qui a choisi `TELEGRAM`.
 
+## Fermeture de compte
+Le client (rôle `CUSTOMER`) demande la fermeture avec `PUT /api/customers/me/closure-request`, la consulte avec `GET` et l'annule avec `DELETE`. L'ADMIN liste les demandes avec `GET /api/customers/closure-requests` et ferme le compte avec `DELETE /api/customers/{id}`. Tant qu'une demande est en attente, l'éligibilité répond `eligible: false`. Rien n'est supprimé automatiquement.
+
 ## Sécurité (Keycloak)
 
 Tous les endpoints métier `/api/customers` et `/api/customers/{id}/preferences` exigent un access token Keycloak valide (realm `ticketflow`, audience `customer-service`). Les rôles du realm sont convertis en autorités Spring Security (`ROLE_ADMIN`, `ROLE_CUSTOMER`).

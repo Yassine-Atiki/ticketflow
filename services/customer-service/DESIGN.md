@@ -11,6 +11,7 @@ DTO (records) séparés des entités JPA. Erreurs en ProblemDetail (RFC 9457) vi
 | `customer_preferences` | id, customer_id (FK vers customers, unique, ON DELETE CASCADE), language, notificationChannel, bookingConfirmationEnabled, remindersEnabled, eventChangesEnabled |
 | `customer_identities` | id, subject (claim `sub` Keycloak, unique), customer_id (FK vers customers, unique, ON DELETE CASCADE) |
 | `deleted_accounts` | id, marker (`sub` ou empreinte de l'email, unique), emailMarker, deletedAt |
+| `closure_requests` | id, customer_id (FK vers customers, unique, ON DELETE CASCADE), requestedAt |
 
 Le lien préférences -> client est une relation JPA `@OneToOne` côté `CustomerPreferences` uniquement : l'entité `Customer` existante n'est pas modifiée. La colonne `customer_id` et le contrat JSON (`customerId`) sont inchangés.
 
@@ -35,7 +36,7 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 ## 6. Points à discuter
 - Sécurité : l'authentification JWT et les règles d'autorisation CUSTOMER/ADMIN et propriétaire sont implémentées. Le rattachement sub -> client se fait via `PUT /api/customers/me`. Notification utilise l'endpoint interne `notification-recipient`.
 - Endpoints internes `/internal/...` non exposés par le Gateway ?
-- Éligibilité pour Booking : `GET /api/v1/internal/customers/{sub}/eligibility`, rôle `customer:eligibility:read` et claim `azp` = `booking-service-m2m`. Première version : éligible si le profil existe ; le statut actif/inactif viendra avec la fermeture de compte. Le Gateway ne doit pas exposer `/api/v1/internal/**`.
+- Éligibilité pour Booking : `GET /api/v1/internal/customers/{sub}/eligibility`, rôle `customer:eligibility:read` et claim `azp` = `booking-service-m2m`. Première version : éligible si le profil existe et n'a pas de demande de fermeture en attente (règle à valider). Le Gateway ne doit pas exposer `/api/v1/internal/**`.
 - Migrations versionnées (Flyway) à la place de `ddl-auto: update` ?
 - Automatiser les tests sur PostgreSQL (Testcontainers) ; ils sont pour l'instant lancés à la main sur la base `customer_test`.
 - Mot de passe PostgreSQL externalisé via la variable d'environnement CUSTOMER_DB_PASSWORD dans la configuration.
@@ -85,4 +86,4 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 Notification appelle `GET /api/v1/internal/customers/{sub}/notification-recipient` avec un jeton de service (client `notification-service-m2m`, rôle `customer:notification:read`). Chaque chemin interne n'accepte que son client ; les autres chemins internes sont refusés. La réponse contient le canal choisi (`notificationChannel`), que Notification doit respecter. Le Gateway ne doit pas exposer `/api/v1/internal/**`.
 
 ### Tests
-Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 65 tests, sans échec, sur H2 et sur PostgreSQL 17.
+Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 71 tests, sans échec, sur H2 et sur PostgreSQL 17.
