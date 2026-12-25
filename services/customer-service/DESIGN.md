@@ -16,7 +16,7 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 
 ## 3. Règles métier
 - Email normalisé (trim, minuscules) et unique : 409 sinon.
-- Préférences absentes : valeurs par défaut `fr`, `EMAIL`, confirmation activée (à valider), rappels et changements désactivés (non persistées).
+- Préférences absentes : valeurs par défaut `fr`, `EMAIL`, confirmation activée, rappels et changements désactivés (non persistées).
 - Langue limitée à fr, en, ar. Client inconnu : 404.
 - Suppression d'un client : réservée à ADMIN ; ses préférences et son identité Keycloak sont supprimées par cascade.
 - Création concurrente des préférences : verrou pessimiste sur la ligne du client (SELECT ... FOR UPDATE) afin d'éviter les doublons. Vérifié sur PostgreSQL 17.
@@ -82,7 +82,7 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 - Les erreurs métier et de validation conservent leurs réponses HTTP prévues (400 et 409 notamment).
 
 ### Impact sur les autres services
-Notification appelle `GET /api/v1/internal/customers/{sub}/notification-recipient` avec un jeton de service (client `notification-service-m2m`, rôle `customer:notification:read`). Chaque chemin interne n'accepte que son client ; les autres chemins internes sont refusés. Le Gateway ne doit pas exposer `/api/v1/internal/**`.
+Notification appelle `GET /api/v1/internal/customers/{sub}/notification-recipient` avec un jeton de service (client `notification-service-m2m`, rôle `customer:notification:read`). Chaque chemin interne n'accepte que son client ; les autres chemins internes sont refusés. La réponse contient le canal choisi (`notificationChannel`), que Notification doit respecter. Le Gateway ne doit pas exposer `/api/v1/internal/**`.
 
 ### Tests
 Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 65 tests, sans échec, sur H2 et sur PostgreSQL 17.

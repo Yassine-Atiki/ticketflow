@@ -80,7 +80,8 @@ class NotificationRecipientSecurityTest {
     void recipientWithoutChoicesGetsTheDefaults() throws Exception {
         mvc.perform(get(PATH, subject).with(token(CLIENT, ROLE)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(4))
+                .andExpect(jsonPath("$.length()").value(5))
+                .andExpect(jsonPath("$.notificationChannel").value("EMAIL"))
                 .andExpect(jsonPath("$.email").value(customer.getEmail()))
                 .andExpect(jsonPath("$.bookingConfirmationEnabled").value(true))
                 .andExpect(jsonPath("$.remindersEnabled").value(false))
@@ -90,9 +91,10 @@ class NotificationRecipientSecurityTest {
     @Test
     void recipientReturnsTheStoredChoices() throws Exception {
         preferences.put(customer.getId(),
-                new PreferencesRequest("fr", NotificationChannel.EMAIL, false, true, true));
+                new PreferencesRequest("fr", NotificationChannel.TELEGRAM, false, true, true));
         mvc.perform(get(PATH, subject).with(token(CLIENT, ROLE)))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.notificationChannel").value("TELEGRAM"))
                 .andExpect(jsonPath("$.bookingConfirmationEnabled").value(false))
                 .andExpect(jsonPath("$.remindersEnabled").value(true))
                 .andExpect(jsonPath("$.eventChangesEnabled").value(true));

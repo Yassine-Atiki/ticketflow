@@ -20,7 +20,7 @@ import org.hibernate.annotations.OnDeleteAction;
 @Table(name = "customer_preferences")
 public class CustomerPreferences {
 
-    // Defaults for a customer who has not chosen. To be confirmed for the booking confirmation.
+    // Defaults for a customer who has not chosen.
     private static final String CONFIRMATION_SQL_DEFAULT = "true";
     public static final boolean DEFAULT_BOOKING_CONFIRMATION = Boolean.parseBoolean(CONFIRMATION_SQL_DEFAULT);
     public static final boolean DEFAULT_REMINDERS = false;

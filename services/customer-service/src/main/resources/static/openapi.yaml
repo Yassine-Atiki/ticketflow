@@ -237,9 +237,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [email, bookingConfirmationEnabled, remindersEnabled, eventChangesEnabled]
+                required: [email, notificationChannel, bookingConfirmationEnabled, remindersEnabled, eventChangesEnabled]
                 properties:
                   email: { type: string, format: email }
+                  notificationChannel: { type: string, enum: [EMAIL, TELEGRAM] }
                   bookingConfirmationEnabled: { type: boolean }
                   remindersEnabled: { type: boolean }
                   eventChangesEnabled: { type: boolean }

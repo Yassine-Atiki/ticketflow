@@ -31,7 +31,7 @@ public class NotificationRecipientService {
         PreferencesResponse choices = preferences.findByCustomerId(customer.getId())
                 .map(PreferencesResponse::from)
                 .orElseGet(() -> PreferencesResponse.defaults(customer.getId()));
-        return new NotificationRecipientResponse(customer.getEmail(),
+        return new NotificationRecipientResponse(customer.getEmail(), choices.notificationChannel(),
                 choices.bookingConfirmationEnabled(), choices.remindersEnabled(),
                 choices.eventChangesEnabled());
     }
