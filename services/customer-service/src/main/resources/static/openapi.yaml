@@ -192,6 +192,32 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/internal/customers/{customerId}/eligibility:
+    get:
+      tags: [Customers]
+      summary: Éligibilité d'un client (appel interne de Booking)
+      description: Réservé au rôle de service customer:eligibility:read, pour le client booking-service-m2m uniquement (claim azp). customerId est le sub Keycloak.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Client éligible
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customerId: { type: string, format: uuid }
+                  eligible: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/config/message:
     get:
       tags: [Config]
