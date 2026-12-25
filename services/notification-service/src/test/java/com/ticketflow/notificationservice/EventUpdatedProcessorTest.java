@@ -1,0 +1,470 @@
+package com.ticketflow.notificationservice;
+
+import com.ticketflow.notificationservice.dto.EventNotificationSnapshotResponse;
+import com.ticketflow.notificationservice.dto.NotificationBookingSummaryResponse;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+class EventUpdatedProcessorTest {
+
+    private final UUID eventId = UUID.randomUUID();
+    private final UUID messageId = UUID.randomUUID();
+    private final UUID bookingId = UUID.randomUUID();
+    private final UUID customerId = UUID.randomUUID();
+
+    private final Instant oldStart =
+            Instant.parse("2027-02-10T18:00:00Z");
+
+    private final Instant newStart =
+            Instant.parse("2027-02-11T19:00:00Z");
+
+    private final Instant oldEnd =
+            Instant.parse("2027-02-10T20:00:00Z");
+
+    private final Instant newEnd =
+            Instant.parse("2027-02-11T21:30:00Z");
+
+    private EventChangeVersionRepository versions;
+    private EventNotificationLookup events;
+    private BookingNotificationLookup bookings;
+    private EventReminderRepository reminders;
+    private EventChangeNoticeRepository notices;
+    private EventUpdatedProcessor processor;
+
+    @BeforeEach
+    void setUp() {
+
+        versions = mock(EventChangeVersionRepository.class);
+        events = mock(EventNotificationLookup.class);
+        bookings = mock(BookingNotificationLookup.class);
+        reminders = mock(EventReminderRepository.class);
+        notices = mock(EventChangeNoticeRepository.class);
+
+        processor = new EventUpdatedProcessor(
+                versions, events, bookings,
+                reminders, notices
+        );
+
+        when(versions.advance(
+                eq(eventId),
+                eq(7L),
+                eq(messageId),
+                any(Instant.class)
+        )).thenReturn(true);
+    }
+
+    private EventUpdatedEvent message() {
+
+        return new EventUpdatedEvent(
+                messageId,
+                eventId,
+                "EventUpdated",
+                Instant.parse("2027-02-01T10:30:00Z"),
+                "test-correlation",
+                1,
+                new EventUpdatedEvent.Payload(
+                        7L,
+                        new EventUpdatedEvent.Changes(
+                                new EventUpdatedEvent.DateChange(
+                                        oldStart, newStart
+                                ),
+                                new EventUpdatedEvent.DateChange(
+                                        oldEnd, newEnd
+                                ),
+                                null
+                        )
+                )
+        );
+    }
+
+    private EventNotificationSnapshotResponse snapshot(
+            Long version,
+            String status
+    ) {
+        return new EventNotificationSnapshotResponse(
+                eventId,
+                status,
+                newStart,
+                newEnd,
+                1L,
+                "Salle Atlas",
+                version
+        );
+    }
+
+    @Test
+    void validUpdateReschedulesAndEnqueuesNotice() {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        snapshot(7L, "PUBLISHED")
+                ));
+
+        when(bookings.confirmedBookings(eventId, 0, 50))
+                .thenReturn(List.of(
+                        new NotificationBookingSummaryResponse(
+                                bookingId,
+                                customerId,
+                                "CONFIRMED"
+                        )
+                ));
+
+        processor.process(message());
+
+        verify(reminders).reschedulePendingForEvent(
+                eq(eventId),
+                eq(newStart),
+                any(Instant.class)
+        );
+
+        verify(notices).enqueueUpdated(
+                eq(messageId),
+                eq(7L),
+                any(EventChangePlanner.Change.class),
+                eq(new EventReminderPlanner.BookingSnapshot(
+                        bookingId,
+                        customerId,
+                        eventId,
+                        "CONFIRMED"
+                ))
+        );
+    }
+
+    @Test
+    void duplicateMessageIsIgnored() {
+
+        when(versions.advance(
+                eq(eventId),
+                eq(7L),
+                eq(messageId),
+                any(Instant.class)
+        )).thenReturn(false);
+
+        processor.process(message());
+
+        verifyNoInteractions(
+                events, bookings, reminders, notices
+        );
+    }
+
+    @Test
+    void newerSnapshotReschedulesWithoutOldNotice() {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        snapshot(8L, "PUBLISHED")
+                ));
+
+        processor.process(message());
+
+        verify(reminders).reschedulePendingForEvent(
+                eq(eventId),
+                eq(newStart),
+                any(Instant.class)
+        );
+
+        verifyNoInteractions(bookings, notices);
+    }
+
+    @Test
+    void olderSnapshotIsRejected() {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        snapshot(6L, "PUBLISHED")
+                ));
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> processor.process(message())
+        );
+
+        verifyNoInteractions(
+                bookings, reminders, notices
+        );
+    }
+
+    @Test
+    void missingVersionIsRejected() {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        snapshot(null, "PUBLISHED")
+                ));
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> processor.process(message())
+        );
+
+        verifyNoInteractions(
+                bookings, reminders, notices
+        );
+    }
+
+    @Test
+    void cancellationPendingDoesNotPlanNotifications() {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        snapshot(7L, "CANCELLATION_PENDING")
+                ));
+
+        processor.process(message());
+
+        verifyNoInteractions(
+                bookings, reminders, notices
+        );
+    }
+
+    @Test
+    void closedEventCanReceiveChangeNotice() {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        snapshot(7L, "CLOSED")
+                ));
+
+        when(bookings.confirmedBookings(eventId, 0, 50))
+                .thenReturn(List.of(
+                        new NotificationBookingSummaryResponse(
+                                bookingId,
+                                customerId,
+                                "CONFIRMED"
+                        )
+                ));
+
+        processor.process(message());
+
+        verify(notices).enqueueUpdated(
+                eq(messageId),
+                eq(7L),
+                any(EventChangePlanner.Change.class),
+                any(EventReminderPlanner.BookingSnapshot.class)
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Change variants: endDate only, venue only, combined changes
+    // -------------------------------------------------------------------------
+
+    private EventUpdatedEvent endDateOnlyMessage() {
+        return new EventUpdatedEvent(
+                messageId, eventId, "EventUpdated",
+                Instant.parse("2027-02-01T10:30:00Z"),
+                "test-correlation", 1,
+                new EventUpdatedEvent.Payload(
+                        7L,
+                        new EventUpdatedEvent.Changes(
+                                null,
+                                new EventUpdatedEvent.DateChange(
+                                        oldEnd, newEnd
+                                ),
+                                null
+                        )
+                )
+        );
+    }
+
+    private EventUpdatedEvent venueOnlyMessage() {
+        return new EventUpdatedEvent(
+                messageId, eventId, "EventUpdated",
+                Instant.parse("2027-02-01T10:30:00Z"),
+                "test-correlation", 1,
+                new EventUpdatedEvent.Payload(
+                        7L,
+                        new EventUpdatedEvent.Changes(
+                                null, null,
+                                new EventUpdatedEvent.VenueChange(
+                                        new EventUpdatedEvent.Venue(
+                                                1L, "Salle Atlas"
+                                        ),
+                                        new EventUpdatedEvent.Venue(
+                                                2L, "Salle Phoceen"
+                                        )
+                                )
+                        )
+                )
+        );
+    }
+
+    private EventUpdatedEvent combinedEndAndVenueMessage() {
+        return new EventUpdatedEvent(
+                messageId, eventId, "EventUpdated",
+                Instant.parse("2027-02-01T10:30:00Z"),
+                "test-correlation", 1,
+                new EventUpdatedEvent.Payload(
+                        7L,
+                        new EventUpdatedEvent.Changes(
+                                null,
+                                new EventUpdatedEvent.DateChange(
+                                        oldEnd, newEnd
+                                ),
+                                new EventUpdatedEvent.VenueChange(
+                                        new EventUpdatedEvent.Venue(
+                                                1L, "Salle Atlas"
+                                        ),
+                                        new EventUpdatedEvent.Venue(
+                                                2L, "Salle Phoceen"
+                                        )
+                                )
+                        )
+                )
+        );
+    }
+
+    /** Snapshot whose dates/venue reflect only the endDate change. */
+    private EventNotificationSnapshotResponse endDateChangedSnapshot() {
+        return new EventNotificationSnapshotResponse(
+                eventId, "PUBLISHED",
+                oldStart, newEnd,
+                1L, "Salle Atlas", 7L
+        );
+    }
+
+    /** Snapshot whose venue reflects only the venue change. */
+    private EventNotificationSnapshotResponse venueChangedSnapshot() {
+        return new EventNotificationSnapshotResponse(
+                eventId, "PUBLISHED",
+                oldStart, oldEnd,
+                2L, "Salle Phoceen", 7L
+        );
+    }
+
+    /** Snapshot reflecting both the endDate and venue changes. */
+    private EventNotificationSnapshotResponse endAndVenueChangedSnapshot() {
+        return new EventNotificationSnapshotResponse(
+                eventId, "PUBLISHED",
+                oldStart, newEnd,
+                2L, "Salle Phoceen", 7L
+        );
+    }
+
+    @Test
+    void endDateOnlyChangeEnqueuesOneNotice() {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(endDateChangedSnapshot()));
+
+        when(bookings.confirmedBookings(eventId, 0, 50))
+                .thenReturn(List.of(bookingSummary()));
+        when(bookings.confirmedBookings(eventId, 1, 50))
+                .thenReturn(List.of());
+
+        processor.process(endDateOnlyMessage());
+
+        verify(notices, times(1)).enqueueUpdated(
+                eq(messageId), eq(7L),
+                any(EventChangePlanner.Change.class),
+                any(EventReminderPlanner.BookingSnapshot.class)
+        );
+    }
+
+    @Test
+    void venueOnlyChangeEnqueuesOneNotice() {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(venueChangedSnapshot()));
+
+        when(bookings.confirmedBookings(eventId, 0, 50))
+                .thenReturn(List.of(bookingSummary()));
+        when(bookings.confirmedBookings(eventId, 1, 50))
+                .thenReturn(List.of());
+
+        processor.process(venueOnlyMessage());
+
+        verify(notices, times(1)).enqueueUpdated(
+                eq(messageId), eq(7L),
+                any(EventChangePlanner.Change.class),
+                any(EventReminderPlanner.BookingSnapshot.class)
+        );
+    }
+
+    @Test
+    void combinedEndAndVenueChangesEnqueueASingleNoticePerBooking() {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(endAndVenueChangedSnapshot()));
+
+        when(bookings.confirmedBookings(eventId, 0, 50))
+                .thenReturn(List.of(bookingSummary()));
+        when(bookings.confirmedBookings(eventId, 1, 50))
+                .thenReturn(List.of());
+
+        processor.process(combinedEndAndVenueMessage());
+
+        verify(notices, times(1)).enqueueUpdated(
+                eq(messageId), eq(7L),
+                any(EventChangePlanner.Change.class),
+                any(EventReminderPlanner.BookingSnapshot.class)
+        );
+    }
+
+    private NotificationBookingSummaryResponse bookingSummary() {
+        return new NotificationBookingSummaryResponse(
+                bookingId, customerId, "CONFIRMED"
+        );
+    }
+
+    // -------------------------------------------------------------------------
+    // Concurrency with cancellation
+    // -------------------------------------------------------------------------
+
+    @Test
+    void cancelledSnapshotLeavesRemindersAndNoticesUntouched() {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        snapshot(7L, "CANCELLED")
+                ));
+
+        processor.process(message());
+
+        // An EventUpdated whose snapshot is CANCELLED must not reschedule
+        // reminders nor enqueue change notices: EventCancelled owns that flow.
+        verifyNoInteractions(bookings, reminders, notices);
+    }
+
+    // -------------------------------------------------------------------------
+    // Multi-page recipients
+    // -------------------------------------------------------------------------
+
+    @Test
+    void enqueuesANoticeForEveryRecipientAcrossBookingPages() {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(snapshot(7L, "PUBLISHED")));
+
+        var firstPage = new java.util.ArrayList<
+                NotificationBookingSummaryResponse>();
+        for (int i = 0; i < 50; i++) {
+            firstPage.add(new NotificationBookingSummaryResponse(
+                    UUID.randomUUID(), UUID.randomUUID(), "CONFIRMED"
+            ));
+        }
+        var lastPage = List.of(bookingSummary());
+
+        when(bookings.confirmedBookings(eventId, 0, 50))
+                .thenReturn(List.copyOf(firstPage));
+        when(bookings.confirmedBookings(eventId, 1, 50))
+                .thenReturn(lastPage);
+
+        processor.process(message());
+
+        verify(notices, times(51)).enqueueUpdated(
+                eq(messageId), eq(7L),
+                any(EventChangePlanner.Change.class),
+                any(EventReminderPlanner.BookingSnapshot.class)
+        );
+    }
+}
