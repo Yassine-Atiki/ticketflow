@@ -200,7 +200,7 @@ et du mécanisme de conservation des destinataires avant compensation.
 
 
 
-Date : 24 décembre 2026.
+Date : 25 décembre 2026.
 
 
 
@@ -208,7 +208,7 @@ Date : 24 décembre 2026.
 
 |---|---:|
 
-| Tests recensés | 199 |
+| Tests recensés | 204 |
 
 | Tests réussis | 194 |
 
@@ -216,9 +216,15 @@ Date : 24 décembre 2026.
 
 | Erreurs | 0 |
 
-| Tests ignorés | 5 |
+| Tests ignorés | 10 |
 
 | Résultat Maven | BUILD SUCCESS |
+
+
+
+Les 5 nouveaux tests ignorés correspondent au test live `CustomerRecipientLiveTest`,
+
+désactivé par défaut (nécessite `NOTIFICATION_CUSTOMER_LIVE=true` et les services actifs).
 
 
 
@@ -236,7 +242,7 @@ Date : 24 décembre 2026.
 
 \- Planification automatique des rappels : implémentée et testée.
 
-\- Intégration complète Customer : en attente.
+\- Intégration Customer complète : validée (commit da80b46, branche feature/customer-notification-recipient).
 
 \- Contrat Kafka EventUpdated : validé. Contrats d'annulation : en attente.
 
@@ -318,3 +324,80 @@ font l'objet d'une intégration distincte.
 
 La fonctionnalité EventUpdated reste désactivée par défaut
 dans la configuration centrale avant validation collective.
+
+## 11. Validation de l'intégration Customer Service
+
+Date : 25 décembre 2026.
+
+### 11.1. Contexte
+
+Branche Customer testée : `feature/customer-notification-recipient`, commit `da80b46` (Nour).
+Endpoint validé : `GET /api/v1/internal/customers/{sub}/notification-recipient`.
+
+### 11.2. Configuration Keycloak M2M validée
+
+| Paramètre | Valeur vérifiée |
+|---|---|
+| Client | notification-service-m2m |
+| Rôle realm | customer:notification:read |
+| Scope OAuth2 | customer-api |
+| Audience JWT | customer-service |
+| azp dans le token | notification-service-m2m |
+
+Le rôle `customer:notification:read` a été créé et assigné au service account
+dans le realm actif. Le scope `customer-api` a été ajouté en scope optionnel
+du client `notification-service-m2m`.
+
+### 11.3. Tests HTTP manuels réels
+
+| ID | Scénario | Résultat observé | État |
+|---|---|---|---|
+| CST-01 | Toutes préférences activées | bookingConf=true, reminders=true, eventChanges=true | Validé |
+| CST-02 | Toutes préférences désactivées | bookingConf=false, reminders=false, eventChanges=false | Validé |
+| CST-03 | Seul bookingConfirmation activé | bookingConf=true, reminders=false, eventChanges=false | Validé |
+| CST-04 | Seul reminders activé | bookingConf=false, reminders=true, eventChanges=false | Validé |
+| CST-05 | Seul eventChanges activé | bookingConf=false, reminders=false, eventChanges=true | Validé |
+| CST-06 | Sans token | HTTP 401 | Validé |
+| CST-07 | Token CUSTOMER (mauvais azp) | HTTP 403 | Validé |
+| CST-08 | UUID inexistant | HTTP 404 | Validé |
+| CST-09 | UUID invalide (not-a-uuid) | HTTP 400 | Validé |
+
+### 11.4. Test live Feign Notification → Customer (`CustomerRecipientLiveTest`)
+
+5 tests, 0 échec, 0 erreur. Activables avec `NOTIFICATION_CUSTOMER_LIVE=true`.
+
+| Test | Résultat |
+|---|---|
+| customerClientObtainsTokenAndCallsRecipientEndpoint | PASSED |
+| lookupMapsBookingConfirmationPreference | PASSED |
+| lookupMapsReminderPreference | PASSED |
+| lookupReturnsEmptyForUnknownCustomer | PASSED |
+| allPreferencesEnabledOnTestAccount | PASSED |
+
+### 11.5. Suite Maven complète
+
+- Tests recensés : 204.
+- Tests réussis : 194.
+- Échecs : 0.
+- Erreurs : 0.
+- Tests ignorés : 10 (5 existants + 5 live Customer).
+- BUILD SUCCESS.
+
+### 11.6. Anomalies observées côté infrastructure
+
+Le scope `customer-api` n'était pas dans les scopes optionnels du client
+`notification-service-m2m` dans le realm actif. Ajouté manuellement (voir section 11.2).
+Le realm JSON de référence (`fix/notification-m2m-realm`, commit `aeedfe9`) est à jour.
+
+Le rôle `customer:notification:read` n'était pas assigné au service account dans le
+realm actif. Créé et assigné manuellement. La mise à jour du realm JSON est nécessaire
+pour la prochaine installation propre.
+
+### 11.7. Préférences par défaut confirmées
+
+Lorsqu'aucune préférence n'est enregistrée pour un client, le service retourne :
+- `bookingConfirmationEnabled: true` (en attente de validation de Yassine).
+- `remindersEnabled: false`.
+- `eventChangesEnabled: false`.
+
+Ces valeurs correspondent à l'implémentation `PreferencesResponse.defaults()` de Nour.
