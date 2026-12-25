@@ -34,7 +34,8 @@ public class SecurityConfig {
                                 .access(serviceClient("notification-service-m2m", "ROLE_customer:notification:read"))
                         .requestMatchers("/api/v1/internal/**").denyAll()
                         // before the generic /api/customers/* rules, which also match "me"
-                        .requestMatchers("/api/customers/me").hasRole("CUSTOMER")
+                        .requestMatchers("/api/customers/me", "/api/customers/me/**").hasRole("CUSTOMER")
+                        .requestMatchers("/api/customers/closure-requests").hasRole("ADMIN")
                         .requestMatchers("/api/customers/*/preferences").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/customers").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/customers").hasRole("ADMIN")
