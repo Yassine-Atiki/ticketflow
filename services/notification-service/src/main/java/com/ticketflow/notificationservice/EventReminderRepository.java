@@ -59,6 +59,31 @@ public boolean reschedule(
 }
 
     /**
+     * Neutralises all SCHEDULED, not-yet-started reminders for a cancelled event.
+     * Reminders whose delivery has already started (first_delivery_started_at IS NOT NULL)
+     * are intentionally left untouched: their delivery window will expire naturally.
+     * Terminal statuses (SENT, SKIPPED, FAILED, REVIEW_REQUIRED) are unaffected.
+     *
+     * @param eventId    the event that was cancelled
+     * @param cancelledAt the instant the cancellation was processed
+     * @return number of rows updated
+     */
+    public int cancelPendingForEvent(UUID eventId, Instant cancelledAt) {
+        return jdbc.update("""
+                UPDATE event_reminder
+                SET status = 'SKIPPED',
+                    cancelled_at = ?
+                WHERE event_id = ?
+                  AND status = 'SCHEDULED'
+                  AND attempt_count = 0
+                  AND first_delivery_started_at IS NULL
+                """,
+                Timestamp.from(cancelledAt),
+                eventId
+        );
+    }
+
+    /**
      * Reconciles pending reminders with the current event start date.
      * A reminder whose delivery has started is never rescheduled.
      */

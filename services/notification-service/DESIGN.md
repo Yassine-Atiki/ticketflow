@@ -181,3 +181,72 @@ L'intégration avec le snapshot Event versionné et la publication
 réelle de EventUpdated reste à valider de bout en bout.
 
 La Saga d'annulation est traitée séparément.
+
+
+## Consommation de EventCancelled
+
+**Statut : implémenté, désactivé par défaut. Contrat Event Service à valider avant activation.**
+
+### Hypothèse de contrat
+
+Event Service ne publie pas encore de message `EventCancelled` sur Kafka. L'implémentation suppose une extension de `EventLifecycleMessage` :
+
+```json
+{
+  "eventId": "uuid-du-message",
+  "eventType": "EventCancelled",
+  "schemaVersion": 1,
+  "occurredAt": "2025-01-15T10:30:00Z",
+  "aggregateId": "uuid-de-l-evenement-metier",
+  "correlationId": "uuid-de-la-saga",
+  "payload": {
+    "status": "CANCELLED",
+    "cancellationId": "uuid-de-la-saga-booking"
+  }
+}
+```
+
+Le champ `payload.cancellationId` est une extension hypothétique à valider avec Oumaima. Sans ce champ, Notification ne peut pas interroger Booking pour la liste des destinataires. Cette fonctionnalité restera désactivée (`notification.event-cancelled.enabled=false`) tant que le contrat n'est pas confirmé.
+
+### Flux de traitement
+
+1. `EventCancelledListener` désérialise le message depuis `${notification.kafka.topics.event-cancelled:event.cancelled}`.
+2. Validation : `eventType="EventCancelled"`, `schemaVersion=1`, `payload.status="CANCELLED"`, `payload.cancellationId` non-null, `correlationId` non-blank. Toute violation → `IllegalArgumentException` → DLT direct.
+3. `EventCancelledProcessor.process()` :
+   a. Neutralise tous les rappels SCHEDULED non encore démarrés pour cet événement (`EventReminderRepository.cancelPendingForEvent()`).
+   b. Interroge `CancellationRecipientLookup.findAll(eventId, cancellationId)` → liste durable pré-compensation.
+   c. Pour chaque destinataire, appelle `EventChangeNoticeRepository.enqueueCancellation()` (idempotent, PK `(cancellationId, bookingId)`).
+4. `EventChangeNoticeWorker` livre les notices `CANCELLED` comme les notices `UPDATED` (lit `subject`/`body` depuis la DB).
+
+### Neutralisation des rappels
+
+La méthode `EventReminderRepository.cancelPendingForEvent(eventId, cancelledAt)` (migration V11) passe en `SKIPPED` tous les rappels `SCHEDULED` dont `attempt_count = 0` et `first_delivery_started_at IS NULL`. Les rappels déjà commencés ou terminaux sont intentionnellement conservés en l'état.
+
+Cette neutralisation a lieu **avant** la récupération des destinataires, ce qui garantit qu'aucun rappel ne peut être envoyé après l'annulation même en cas de concurrence entre le worker de rappel et le processor.
+
+### Protection contre EventUpdated obsolètes
+
+Un `EventUpdated` reçu après un `EventCancelled` ne peut pas réactiver un rappel : `EventUpdatedProcessor` vérifie que le statut du snapshot est `PUBLISHED` ou `CLOSED` et sort silencieusement pour `CANCELLED`. Un rappel en `SKIPPED` n'est jamais ramené en `SCHEDULED` par `reschedulePendingForEvent`.
+
+### Coexistence des consommateurs
+
+| Propriété | Consommateur activé |
+|---|---|
+| `notification.booking-listener.enabled=true` | `BookingConfirmedListener` (groupe `notification-service-booking`) |
+| `notification.event-updated.enabled=true` | `EventUpdatedListener` (factory `eventUpdatedKafkaListenerContainerFactory`) |
+| `notification.event-cancelled.enabled=true` | `EventCancelledListener` (factory `eventCancelledKafkaListenerContainerFactory`) |
+
+Les trois consommateurs utilisent des `ContainerFactory` distincts avec leur propre `DefaultErrorHandler` et DLT. Ils partagent le même `ConsumerFactory` et `KafkaTemplate` Spring Boot auto-configurés.
+
+### Idempotence et fiabilité
+
+- Clé de notice : `(cancellationId, bookingId)` — un rejeu complet produit zéro doublon.
+- La neutralisation des rappels est idempotente (UPDATE WHERE status='SCHEDULED' ne touche rien la seconde fois).
+- La transaction Spring inclut la neutralisation des rappels + toutes les insertions de notices. Un rollback laisse le message Kafka non acquitté → retry automatique par le `DefaultErrorHandler`.
+- Booking 409 (saga encore PENDING) → `CancellationStillPendingException` → retryable, 3 tentatives × 3 s, puis DLT.
+- Booking 404 → `IllegalStateException` retryable.
+- Booking 5xx/timeout → `IllegalStateException` retryable.
+
+### Migration V11
+
+La migration `V11__add_reminder_cancellation.sql` ajoute la colonne `cancelled_at` à `event_reminder` et un index sur `(event_id, status)` pour accélérer `cancelPendingForEvent`.

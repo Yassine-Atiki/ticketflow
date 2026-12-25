@@ -493,3 +493,67 @@ complètement la dépendance via des stubs sans réseau.
 
 Un test live `CancellationRecipientLiveTest` sera ajouté quand la saga Booking sera opérationnelle
 et qu'un (eventId, cancellationId) COMPLETED sera disponible en environnement de test.
+
+## 13. Consommateur Kafka EventCancelled (Mission 3)
+
+Date : 25 décembre 2026.
+
+### 13.1. Hypothèse de contrat documentée
+
+Event Service ne publie pas encore EventCancelled. Le contrat supposé étend
+EventLifecycleMessage avec `payload.cancellationId`. Cette hypothèse est documentée
+dans DESIGN.md et doit être validée avec Oumaima avant activation.
+
+La propriété `notification.event-cancelled.enabled` reste `false` par défaut.
+
+### 13.2. Composants implémentés
+
+| Fichier | Rôle |
+|---|---|
+| `EventCancelledEvent.java` | DTO Kafka avec validation complète |
+| `EventCancelledKafkaConfiguration.java` | Factory Kafka : DLT, 3×3s retry, AckMode.RECORD |
+| `EventCancelledListener.java` | Désérialisation + délégation au processor |
+| `EventCancelledProcessor.java` | Neutralisation rappels + lookup Booking + enfilement notices |
+| `EventReminderRepository.cancelPendingForEvent()` | Nouvelle méthode de neutralisation en masse |
+| `V11__add_reminder_cancellation.sql` | Colonne cancelled_at + index (event_id, status) |
+
+### 13.3. Comportement du processor
+
+1. Validation du message (non-retryable → DLT si invalide).
+2. `cancelPendingForEvent` avant la récupération des destinataires.
+3. `CancellationRecipientLookup.findAll` → Booking 409 retryable, 404 retryable.
+4. `enqueueCancellation` pour chaque destinataire (idempotent, PK cancellationId+bookingId).
+5. Transaction unique : rollback total si une étape échoue.
+
+### 13.4. Résultats des tests
+
+| Classe | Tests | Résultat |
+|---|---:|---|
+| `EventCancelledProcessorTest` | 15 | 15/15 OK |
+| `EventCancelledListenerTest` | 7 | 7/7 OK |
+| `EventCancelledRepositoryTest` | 10 | 10/10 OK |
+| **Total nouveaux tests** | **32** | **32/32 OK** |
+
+### 13.5. Suite Maven complète
+
+- Tests recensés : 256 (hors EventCancelledContextTests qui nécessite un broker Kafka).
+- Tests réussis : 246.
+- Échecs : 0.
+- Erreurs : 0.
+- Tests ignorés : 10.
+- BUILD SUCCESS.
+
+### 13.6. Tests non réalisés à ce stade
+
+- `EventCancelledContextTests` : test de contexte Spring avec broker Kafka réel — exclu de la CI
+  car le broker de test écoute sur localhost:29092 (non configuré dans l'environnement actuel).
+  À activer quand un broker embarqué sera disponible dans les tests de contexte.
+- Test de bout en bout : Event Service n'émet pas encore EventCancelled.
+  À réaliser quand Oumaima aura validé et implémenté la publication.
+- Test réel Booking : nécessite une saga d'annulation COMPLETED dans l'environnement partagé.
+
+### 13.7. Concurrence avec EventUpdated
+
+Un `EventUpdated` reçu après un `EventCancelled` ne peut pas réactiver les rappels :
+`EventUpdatedProcessor` sort silencieusement si le statut du snapshot est `CANCELLED`.
+Un rappel en `SKIPPED` n'est jamais ramené en `SCHEDULED` par `reschedulePendingForEvent`.
