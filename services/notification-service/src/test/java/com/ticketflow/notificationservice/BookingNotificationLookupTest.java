@@ -104,6 +104,12 @@ class BookingNotificationLookupTest {
                     UUID eventId, String status, int page, int size) {
                 throw new UnsupportedOperationException("Not used by the snapshot tests");
             }
+
+            @Override
+            public com.ticketflow.notificationservice.dto.CancellationRecipientsPageResponse findCancellationRecipients(
+                    UUID eventId, UUID cancellationId, int page, int size) {
+                throw new UnsupportedOperationException("Not used by the snapshot tests");
+            }
         };
     }
 
@@ -117,6 +123,12 @@ class BookingNotificationLookupTest {
             @Override
             public com.ticketflow.notificationservice.dto.NotificationEventBookingsPageResponse listEventBookings(
                     UUID eventId, String status, int page, int size) {
+                throw failure;
+            }
+
+            @Override
+            public com.ticketflow.notificationservice.dto.CancellationRecipientsPageResponse findCancellationRecipients(
+                    UUID eventId, UUID cancellationId, int page, int size) {
                 throw failure;
             }
         };
@@ -138,6 +150,12 @@ class BookingNotificationLookupTest {
                 assertThat(page).isGreaterThanOrEqualTo(0);
                 assertThat(size).isBetween(1, 50);
                 return pageResponse;
+            }
+
+            @Override
+            public com.ticketflow.notificationservice.dto.CancellationRecipientsPageResponse findCancellationRecipients(
+                    UUID eventId, UUID cancellationId, int page, int size) {
+                throw new UnsupportedOperationException("Not used by the listing tests");
             }
         };
     }

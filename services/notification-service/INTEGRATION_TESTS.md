@@ -401,3 +401,95 @@ Lorsqu'aucune préférence n'est enregistrée pour un client, le service retourn
 - `eventChangesEnabled: false`.
 
 Ces valeurs correspondent à l'implémentation `PreferencesResponse.defaults()` de Nour.
+
+## 12. Récupération des destinataires d'une annulation collective (Mission 2)
+
+Date : 25 décembre 2026.
+
+### 12.1. Contrat Booking validé
+
+Endpoint : `GET /api/v1/internal/events/{eventId}/cancellations/{cancellationId}/recipients`
+
+| Paramètre | Valeur |
+|---|---|
+| Client OAuth2 | notification-service-m2m |
+| Audience JWT | booking-service |
+| Scope OAuth2 | booking-api |
+| Rôle realm | booking:notification:read |
+| azp | notification-service-m2m |
+| Pagination max | size ≤ 50, page ≥ 0 |
+
+Codes HTTP retournés par Booking :
+- 200 : annulation COMPLETED, réponse valide
+- 400 : pagination invalide (size > 50 ou page < 0)
+- 401 : token absent ou invalide
+- 403 : token valide mais droits insuffisants
+- 404 : (eventId, cancellationId) inconnus
+- 409 : annulation encore PENDING
+
+Structure de réponse : `cancellationId`, `eventId`, `content` (liste de `{bookingId, customerId}`),
+`page`, `size`, `totalElements`, `totalPages`.
+
+### 12.2. Composants implémentés côté Notification
+
+| Fichier | Rôle |
+|---|---|
+| `dto/CancellationRecipientResponse.java` | Entrée individuelle : bookingId + customerId |
+| `dto/CancellationRecipientsPageResponse.java` | Réponse paginée avec validation d'enveloppe |
+| `client/BookingNotificationClient.java` | Méthode Feign `findCancellationRecipients()` ajoutée |
+| `CancellationRecipientLookup.java` | Adaptateur : pagination complète, déduplication, Result scellé |
+
+### 12.3. Comportement de CancellationRecipientLookup
+
+- Parcourt toutes les pages (DEFAULT_PAGE_SIZE = 50) jusqu'à la dernière.
+- Accumule les entrées dans une liste immuable ordonnée.
+- Maintient un `HashSet<UUID>` de bookingIds vus pour détecter les doublons inter-pages.
+- Retourne un `Result` scellé :
+  - `Found(List<CancellationRecipientResponse>)` : annulation complète, liste durable.
+  - `NotFound()` : HTTP 404 de Booking.
+  - `Pending()` : HTTP 409 de Booking (saga encore en cours).
+- 400 Booking → `IllegalArgumentException` (erreur de programmation côté Notification).
+- 401, 403, 5xx, timeout → `IllegalStateException` sans corps de réponse (retryable borné).
+
+### 12.4. Résultats des tests unitaires
+
+| Classe de test | Tests |
+|---|---|
+| `CancellationRecipientLookupTest` | 18 tests unitaires, 0 échec |
+| `BookingNotificationLookupTest` | tests existants mis à jour pour implémenter `findCancellationRecipients()` |
+
+Scénarios couverts :
+- Page unique avec plusieurs entrées
+- Liste vide
+- Accumulation de deux pages (50 + 3 entrées)
+- 50 pages × 50 entrées (2500 entrées, boundary)
+- NotFound (404) et Pending (409)
+- Null eventId / cancellationId → IllegalArgumentException
+- Pagination invalide dans fetchPage (-1, 0, 51)
+- 400 Booking → IllegalArgumentException
+- 5xx, 401, 403, timeout → IllegalStateException sans corps
+- Réponse null
+- Enveloppe incomplète (champs manquants)
+- Identifiants incohérents (eventId ou cancellationId différents)
+- Métadonnées de pagination incohérentes (page echo, totalPages erroné)
+- Entrée incomplète (bookingId null, customerId null)
+- Doublon dans la même page
+- Doublon entre deux pages
+
+### 12.5. Suite Maven complète
+
+- Tests recensés : 222.
+- Tests réussis : 212.
+- Échecs : 0.
+- Erreurs : 0.
+- Tests ignorés : 10.
+- BUILD SUCCESS.
+
+### 12.6. Tests réels avec Booking Service
+
+Non réalisés à ce stade : la saga d'annulation (retainConfirmedRecipient + passage à COMPLETED)
+n'est pas encore déclenchée depuis les données de test disponibles. Les tests unitaires isolent
+complètement la dépendance via des stubs sans réseau.
+
+Un test live `CancellationRecipientLiveTest` sera ajouté quand la saga Booking sera opérationnelle
+et qu'un (eventId, cancellationId) COMPLETED sera disponible en environnement de test.
