@@ -110,13 +110,9 @@ class EventUpdatedProcessorTest {
                         snapshot(7L, "PUBLISHED")
                 ));
 
-        when(bookings.confirmedBookings(eventId, 0, 50))
-                .thenReturn(List.of(
-                        new NotificationBookingSummaryResponse(
-                                bookingId,
-                                customerId,
-                                "CONFIRMED"
-                        )
+        when(bookings.confirmedBookingsPage(eventId, 0, 50))
+                .thenReturn(recipientsPage(
+                        List.of(bookingSummary()), 0, 1L
                 ));
 
         processor.process(message());
@@ -235,13 +231,9 @@ class EventUpdatedProcessorTest {
                         snapshot(7L, "CLOSED")
                 ));
 
-        when(bookings.confirmedBookings(eventId, 0, 50))
-                .thenReturn(List.of(
-                        new NotificationBookingSummaryResponse(
-                                bookingId,
-                                customerId,
-                                "CONFIRMED"
-                        )
+        when(bookings.confirmedBookingsPage(eventId, 0, 50))
+                .thenReturn(recipientsPage(
+                        List.of(bookingSummary()), 0, 1L
                 ));
 
         processor.process(message());
@@ -356,10 +348,10 @@ class EventUpdatedProcessorTest {
         when(events.findSnapshot(eventId))
                 .thenReturn(Optional.of(endDateChangedSnapshot()));
 
-        when(bookings.confirmedBookings(eventId, 0, 50))
-                .thenReturn(List.of(bookingSummary()));
-        when(bookings.confirmedBookings(eventId, 1, 50))
-                .thenReturn(List.of());
+        when(bookings.confirmedBookingsPage(eventId, 0, 50))
+                .thenReturn(recipientsPage(
+                        List.of(bookingSummary()), 0, 1L
+                ));
 
         processor.process(endDateOnlyMessage());
 
@@ -376,10 +368,10 @@ class EventUpdatedProcessorTest {
         when(events.findSnapshot(eventId))
                 .thenReturn(Optional.of(venueChangedSnapshot()));
 
-        when(bookings.confirmedBookings(eventId, 0, 50))
-                .thenReturn(List.of(bookingSummary()));
-        when(bookings.confirmedBookings(eventId, 1, 50))
-                .thenReturn(List.of());
+        when(bookings.confirmedBookingsPage(eventId, 0, 50))
+                .thenReturn(recipientsPage(
+                        List.of(bookingSummary()), 0, 1L
+                ));
 
         processor.process(venueOnlyMessage());
 
@@ -396,10 +388,10 @@ class EventUpdatedProcessorTest {
         when(events.findSnapshot(eventId))
                 .thenReturn(Optional.of(endAndVenueChangedSnapshot()));
 
-        when(bookings.confirmedBookings(eventId, 0, 50))
-                .thenReturn(List.of(bookingSummary()));
-        when(bookings.confirmedBookings(eventId, 1, 50))
-                .thenReturn(List.of());
+        when(bookings.confirmedBookingsPage(eventId, 0, 50))
+                .thenReturn(recipientsPage(
+                        List.of(bookingSummary()), 0, 1L
+                ));
 
         processor.process(combinedEndAndVenueMessage());
 
@@ -454,10 +446,10 @@ class EventUpdatedProcessorTest {
         }
         var lastPage = List.of(bookingSummary());
 
-        when(bookings.confirmedBookings(eventId, 0, 50))
-                .thenReturn(List.copyOf(firstPage));
-        when(bookings.confirmedBookings(eventId, 1, 50))
-                .thenReturn(lastPage);
+        when(bookings.confirmedBookingsPage(eventId, 0, 50))
+                .thenReturn(recipientsPage(List.copyOf(firstPage), 0, 51L));
+        when(bookings.confirmedBookingsPage(eventId, 1, 50))
+                .thenReturn(recipientsPage(lastPage, 1, 51L));
 
         processor.process(message());
 
@@ -467,4 +459,85 @@ class EventUpdatedProcessorTest {
                 any(EventReminderPlanner.BookingSnapshot.class)
         );
     }
+
+
+    private com.ticketflow.notificationservice.dto.NotificationEventBookingsPageResponse recipientsPage(
+            List<NotificationBookingSummaryResponse> content,
+            int page,
+            long totalElements
+    ) {
+        int totalPages = (int) (totalElements / 50
+                + (totalElements % 50 == 0 ? 0 : 1));
+
+        return new com.ticketflow.notificationservice.dto.NotificationEventBookingsPageResponse(
+                content, page, 50, totalElements, totalPages
+        );
+    }
+
+
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            ints = {0, 49, 50, 51, 100, 150}
+    )
+    void stopsAtLastDeclaredPage(int totalRecipients) {
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(snapshot(7L, "PUBLISHED")));
+
+        var client = mock(
+                com.ticketflow.notificationservice.client.BookingNotificationClient.class
+        );
+
+        var actualLookup = new BookingNotificationLookup(client);
+
+        var actualProcessor = new EventUpdatedProcessor(
+                versions, events, actualLookup, reminders, notices
+        );
+
+        int totalPages = (totalRecipients + 49) / 50;
+        int expectedRequests = Math.max(1, totalPages);
+
+        for (int page = 0; page < expectedRequests; page++) {
+
+            int currentSize = Math.min(
+                    50, totalRecipients - page * 50
+            );
+
+            var entries = new java.util.ArrayList<
+                    NotificationBookingSummaryResponse>();
+
+            for (int index = 0; index < currentSize; index++) {
+                entries.add(new NotificationBookingSummaryResponse(
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        "CONFIRMED"
+                ));
+            }
+
+            when(client.listEventBookings(
+                    eventId, "CONFIRMED", page, 50
+            )).thenReturn(
+                    recipientsPage(entries, page, totalRecipients)
+            );
+        }
+
+        actualProcessor.process(message());
+
+        for (int page = 0; page < expectedRequests; page++) {
+            verify(client).listEventBookings(
+                    eventId, "CONFIRMED", page, 50
+            );
+        }
+
+        verifyNoMoreInteractions(client);
+
+        verify(notices, times(totalRecipients)).enqueueUpdated(
+                eq(messageId),
+                eq(7L),
+                any(EventChangePlanner.Change.class),
+                any(EventReminderPlanner.BookingSnapshot.class)
+        );
+    }
+
 }

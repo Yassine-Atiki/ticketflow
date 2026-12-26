@@ -62,7 +62,15 @@ public class BookingNotificationLookup {
      * notification or compensation is triggered here. HTTP or timeout failures never imply
      * that no booking exists: they stay retryable bounded errors.
      */
-    public List<NotificationBookingSummaryResponse> confirmedBookings(UUID eventId, int page, int size) {
+    public List<NotificationBookingSummaryResponse> confirmedBookings(
+            UUID eventId, int page, int size
+    ) {
+        return confirmedBookingsPage(eventId, page, size).content();
+    }
+
+    public NotificationEventBookingsPageResponse confirmedBookingsPage(
+            UUID eventId, int page, int size
+    ) {
         if (eventId == null || page < 0 || size < 1 || size > 50) {
             throw new IllegalArgumentException("Invalid Booking event bookings request");
         }
@@ -94,6 +102,12 @@ public class BookingNotificationLookup {
                         "Booking event bookings response contains a duplicate booking");
             }
         }
-        return List.copyOf(response.content());
+        return new NotificationEventBookingsPageResponse(
+                List.copyOf(response.content()),
+                response.page(),
+                response.size(),
+                response.totalElements(),
+                response.totalPages()
+        );
     }
 }

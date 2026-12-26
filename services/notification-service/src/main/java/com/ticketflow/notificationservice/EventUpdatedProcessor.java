@@ -162,13 +162,13 @@ public class EventUpdatedProcessor {
 
         while (true) {
 
-            var recipients = bookings.confirmedBookings(
+            var recipients = bookings.confirmedBookingsPage(
                     eventId,
                     page,
                     size
             );
 
-            for (var recipient : recipients) {
+            for (var recipient : recipients.content()) {
 
                 var booking =
                         new EventReminderPlanner.BookingSnapshot(
@@ -186,7 +186,7 @@ public class EventUpdatedProcessor {
                 );
             }
 
-            if (recipients.size() < size) {
+            if ((long) page + 1 >= recipients.totalPages()) {
                 break;
             }
 

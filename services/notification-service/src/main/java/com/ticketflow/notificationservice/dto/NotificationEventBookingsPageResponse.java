@@ -30,16 +30,32 @@ public record NotificationEventBookingsPageResponse(
         if (page != requestedPage || size != requestedSize) {
             return false;
         }
-        if (totalElements < 0 || content.size() > size) {
+        if (page < 0 || size < 1 || size > 50
+                || totalElements < 0 || totalPages < 0
+                || content.size() > size) {
             return false;
         }
-        long expectedTotalPages = totalElements == 0 ? 0 : (totalElements + size - 1) / size;
+
+        long expectedTotalPages = totalElements / size
+                + (totalElements % size == 0 ? 0 : 1);
+
         if (totalPages != expectedTotalPages) {
             return false;
         }
+
         if (totalElements == 0) {
             return content.isEmpty() && page == 0;
         }
-        return !content.isEmpty() && page < totalPages;
+
+        if (page >= totalPages) {
+            return false;
+        }
+
+        long offset = (long) page * size;
+        long expectedContentSize = Math.min(
+                (long) size, totalElements - offset
+        );
+
+        return content.size() == expectedContentSize;
     }
 }
