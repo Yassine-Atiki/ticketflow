@@ -33,6 +33,21 @@ class PreferencesIntegrationTest {
                 UUID.randomUUID() + "@example.com", null));
     }
 
+    @Test
+    void emailOptionsAreExplicitAndKeptWhenAbsent() {
+        Long id = newCustomer().getId();
+        assertThat(preferences.get(id).bookingConfirmationEnabled()).isTrue();
+        assertThat(preferences.get(id).remindersEnabled()).isFalse();
+        assertThat(preferences.get(id).eventChangesEnabled()).isFalse();
+
+        preferences.put(id, new PreferencesRequest("fr", NotificationChannel.EMAIL, false, true, true));
+        preferences.put(id, new PreferencesRequest("en", NotificationChannel.EMAIL));
+
+        assertThat(preferences.get(id).bookingConfirmationEnabled()).isFalse();
+        assertThat(preferences.get(id).remindersEnabled()).isTrue();
+        assertThat(preferences.get(id).eventChangesEnabled()).isTrue();
+    }
+
     private int countPreferences(Long customerId) {
         return jdbc.queryForObject(
                 "select count(*) from customer_preferences where customer_id = ?",
