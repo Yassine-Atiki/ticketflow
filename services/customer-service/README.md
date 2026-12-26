@@ -77,7 +77,7 @@ Java 21, Spring Boot 4, Spring Data JPA, Spring Cloud Config, Eureka, springdoc-
 | Config Server | fournit la configuration (`customer-service.yml`, dépôt `ticketflow-config`) |
 | Discovery Server | enregistrement Eureka |
 | Booking Service | Contrat d'intégration à convenir avec Booking (voir la section « Contrat avec Booking ») |
-| Notification Service | appellera `GET /api/customers/{id}/preferences` : jeton de service à définir (voir DESIGN §7) |
+| Notification Service | appelle `GET /api/v1/internal/customers/{sub}/notification-recipient` (client `notification-service-m2m`) |
 | AI Assistant | liaison Telegram (prévue) |
 
 ## Base de données et configuration
@@ -97,8 +97,14 @@ Java 21, Spring Boot 4, Spring Data JPA, Spring Cloud Config, Eureka, springdoc-
 
 Les tests (`.\mvnw.cmd -pl services/customer-service -am verify`) utilisent H2 et ne nécessitent ni Config Server ni Eureka.
 
-## Contrat avec Booking (à convenir)
-`GET /api/customers/{id}` est documenté avec un identifiant numérique (`Long`). Le design de Booking prévoit un endpoint d'éligibilité avec un UUID. Le contrat n'est pas encore aligné : à décider en réunion entre les deux services (type de l'identifiant, endpoint d'éligibilité côté Customer, statut éventuel). Rien n'est implémenté côté Customer pour l'instant.
+## Contrat avec Booking
+`GET /api/v1/internal/customers/{customerId}/eligibility` (`customerId` = `sub` Keycloak) répond `{"customerId": "...", "eligible": true}`, ou 404 si aucun profil n'est lié à ce `sub` (le client doit d'abord appeler `PUT /api/customers/me`). Accès réservé au rôle realm `customer:eligibility:read` avec l'audience `customer-service` et au client `booking-service-m2m` (claim `azp`), sinon 403. Le rôle et le client `booking-service-m2m` sont à valider puis à ajouter au realm commun.
+
+## Contrat avec Notification
+`GET /api/v1/internal/customers/{customerId}/notification-recipient` (`customerId` = `sub` Keycloak) répond `{"email", "notificationChannel", "bookingConfirmationEnabled", "remindersEnabled", "eventChangesEnabled"}`, ou 404 si aucun profil n'est lié à ce `sub`. Accès réservé au rôle realm `customer:notification:read`, à l'audience `customer-service` et au client `notification-service-m2m` (claim `azp`). Sans choix du client : confirmation activée, rappels et changements désactivés. `PUT /preferences` accepte ces trois champs ; un champ absent garde la valeur actuelle. Notification doit respecter `notificationChannel` (`EMAIL` ou `TELEGRAM`) et ne pas envoyer d'email à un client qui a choisi `TELEGRAM`.
+
+## Fermeture de compte
+Le client (rôle `CUSTOMER`) demande la fermeture avec `PUT /api/customers/me/closure-request`, la consulte avec `GET` et l'annule avec `DELETE`. L'ADMIN liste les demandes avec `GET /api/customers/closure-requests` et ferme le compte avec `DELETE /api/customers/{id}`. Tant qu'une demande est en attente, l'éligibilité répond `eligible: false`. Rien n'est supprimé automatiquement.
 
 ## Sécurité (Keycloak)
 

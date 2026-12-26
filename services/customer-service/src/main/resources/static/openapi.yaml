@@ -41,6 +41,9 @@ paths:
     get:
       tags: [Customers]
       summary: Lister les clients
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 0, minimum: 0 } }
+        - { name: size, in: query, schema: { type: integer, default: 20, minimum: 1, maximum: 100 } }
       description: Réservé au rôle ADMIN.
       security:
         - bearerAuth: []
@@ -192,6 +195,135 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/internal/customers/{customerId}/eligibility:
+    get:
+      tags: [Customers]
+      summary: Éligibilité d'un client (appel interne de Booking)
+      description: Réservé au rôle de service customer:eligibility:read, pour le client booking-service-m2m uniquement (claim azp). customerId est le sub Keycloak. eligible=false si une demande de fermeture est en attente.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Client éligible
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customerId: { type: string, format: uuid }
+                  eligible: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/v1/internal/customers/{customerId}/notification-recipient:
+    get:
+      tags: [Customers]
+      summary: Destinataire et choix de notification (appel interne de Notification)
+      description: Réservé au rôle customer:notification:read, pour le client notification-service-m2m uniquement (claim azp). customerId est le sub Keycloak.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: customerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Email et préférences
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [email, notificationChannel, bookingConfirmationEnabled, remindersEnabled, eventChangesEnabled]
+                properties:
+                  email: { type: string, format: email }
+                  notificationChannel: { type: string, enum: [EMAIL, TELEGRAM] }
+                  bookingConfirmationEnabled: { type: boolean }
+                  remindersEnabled: { type: boolean }
+                  eventChangesEnabled: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/customers/me/closure-request:
+    put:
+      tags: [Customers]
+      summary: Demander la fermeture de son compte (idempotent)
+      description: Réservé au rôle CUSTOMER.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Demande enregistrée
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requestedAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    get:
+      tags: [Customers]
+      summary: Consulter sa demande de fermeture
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { description: Demande en attente (requestedAt) }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Customers]
+      summary: Annuler sa demande de fermeture
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { description: Aucune demande en attente }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /api/customers/closure-requests:
+    get:
+      tags: [Customers]
+      summary: Lister les demandes de fermeture en attente
+      parameters:
+        - { name: page, in: query, schema: { type: integer, default: 0, minimum: 0 } }
+        - { name: size, in: query, schema: { type: integer, default: 20, minimum: 1, maximum: 100 } }
+      description: Réservé au rôle ADMIN (customerId, email, requestedAt).
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { description: Demandes en attente }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /api/customers/me/telegram-link-code:
+    post:
+      tags: [Customers]
+      summary: Generer un code de liaison Telegram (10 minutes, remplace le precedent)
+      security:
+        - bearerAuth: []
+      responses:
+        '200': { description: Code et date d''expiration }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Profil non initialise }
+    delete:
+      tags: [Customers]
+      summary: Revoquer le code de liaison Telegram
+      security:
+        - bearerAuth: []
+      responses:
+        '204': { description: Code revoque }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /api/config/message:
     get:
       tags: [Config]
@@ -265,12 +397,18 @@ components:
       properties:
         language: { type: string, enum: [fr, en, ar] }
         notificationChannel: { type: string, enum: [EMAIL, TELEGRAM] }
+        bookingConfirmationEnabled: { type: boolean }
+        remindersEnabled: { type: boolean }
+        eventChangesEnabled: { type: boolean }
     PreferencesResponse:
       type: object
       properties:
         customerId: { type: integer, format: int64 }
         language: { type: string }
         notificationChannel: { type: string, enum: [EMAIL, TELEGRAM] }
+        bookingConfirmationEnabled: { type: boolean }
+        remindersEnabled: { type: boolean }
+        eventChangesEnabled: { type: boolean }
     Problem:
       type: object
       properties:
