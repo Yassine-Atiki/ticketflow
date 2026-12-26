@@ -26,13 +26,14 @@ class BookingConfirmedOutboxTests {
         var payload = new BookingConfirmedPayload(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
                 BigDecimal.TEN, "MAD", List.of(new BookingLine(UUID.randomUUID(), UUID.randomUUID(), 1)));
         var event = new BookingConfirmedEvent(UUID.randomUUID(), "BookingConfirmed", 1, Instant.now(),
-                payload.bookingId(), UUID.randomUUID(), payload);
+                payload.bookingId(), "payment-order-137", payload);
         when(tickets.insertTicketIfAbsent(any(), any(), any(), anyInt(), anyString(), any(), any(),
                 argThat(value -> cipher.decrypt(value).startsWith("tkt_")), anyString()))
                 .thenReturn(1, 0);
         service.handle(event);
         service.handle(event);
         verify(outbox, times(1)).add(argThat(e -> e.payload().bookingId().equals(payload.bookingId())
-                && e.eventType().equals("TicketIssued")));
+                && e.eventType().equals("TicketIssued")
+                && e.correlationId().equals(event.correlationId())));
     }
 }

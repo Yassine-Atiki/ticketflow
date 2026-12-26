@@ -78,7 +78,7 @@ La contrainte de déduplication, l’émission et l’outbox doivent être trans
 
 ## Flux `BookingConfirmed` → émission → `TicketIssued`
 
-1. Booking Service publie un événement contenant au minimum un `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `aggregateId`, `correlationId` et les références minimales de réservation confirmée. Champs et topic exacts à valider.
+1. Booking Service publie un événement contenant `eventId`, `eventType`, `schemaVersion`, `occurredAt`, `aggregateId` et les références de la réservation confirmée. Booking peut inclure un `correlationId` textuel de 100 caractères au plus. Ticket accepte les valeurs UUID comme les autres chaînes et propage la valeur reçue à `TicketIssued`.
 2. Ticket Service valide la version et les champs; un événement invalide ne crée pas de billet.
 3. Le consommateur vérifie l’idempotence persistante; il n’interroge pas la base Booking.
 4. Ticket Service génère les billets pour les unités confirmées, persiste les billets et les messages d’outbox.

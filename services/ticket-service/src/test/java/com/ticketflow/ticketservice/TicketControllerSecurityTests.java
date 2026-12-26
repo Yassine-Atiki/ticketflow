@@ -77,19 +77,25 @@ class TicketControllerSecurityTests {
                 1, "customer-a", UUID.randomUUID(), TicketStatus.ISSUED, Instant.now());
         when(repository.findForCheckIn(ControlCodeFingerprint.of(CODE))).thenReturn(Optional.of(ticket));
         when(repository.findByControlCodeFingerprint(ControlCodeFingerprint.of(CODE))).thenReturn(Optional.of(ticket));
-        var admin = jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"));
-        mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY).with(admin))
+        var admin = jwt().jwt(t -> t.subject("check-in-admin")).authorities(new SimpleGrantedAuthority("ROLE_ADMIN"));
+        var response = mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY).with(admin))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.ticketId").value(ticket.getId().toString()))
                 .andExpect(jsonPath("$.status").value("USED"))
                 .andExpect(jsonPath("$.usedAt").isNotEmpty())
-                .andExpect(jsonPath("$.controlCode").doesNotExist());
+                .andExpect(jsonPath("$.controlCode").doesNotExist())
+                .andExpect(header().exists("X-Correlation-Id"))
+                .andReturn().getResponse();
         var firstUse = ticket.getUsedAt();
         mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY).with(admin))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.status").value(409));
         org.junit.jupiter.api.Assertions.assertEquals(firstUse, ticket.getUsedAt());
         mvc.perform(post(VERIFY_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY).with(admin))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("USED"));
+        verify(jdbcTemplate).update(org.mockito.ArgumentMatchers.contains("INSERT INTO public.ticket_check_in_audit"),
+                eq(ticket.getId()), eq("check-in-admin"),
+                eq(firstUse.atOffset(java.time.ZoneOffset.UTC)),
+                eq(UUID.fromString(response.getHeader("X-Correlation-Id"))));
     }
 
     @Test

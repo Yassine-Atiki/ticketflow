@@ -17,6 +17,7 @@ import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import java.util.UUID;
 
 @RestController
 public class TicketVerificationController {
@@ -47,8 +48,10 @@ public class TicketVerificationController {
         if (retryAfter > 0) {
             return tooManyRequests(retryAfter);
         }
+        UUID correlationId = UUID.randomUUID();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(checkInService.checkIn(request.controlCode()));
+                .header("X-Correlation-Id", correlationId.toString())
+                .body(checkInService.checkIn(request.controlCode(), jwt.getSubject(), correlationId));
     }
 
     private ResponseEntity<ProblemDetail> tooManyRequests(int retryAfter) {

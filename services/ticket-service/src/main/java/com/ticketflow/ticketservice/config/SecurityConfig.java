@@ -1,4 +1,4 @@
-package com.ticketflow.ticketservice.security;
+package com.ticketflow.ticketservice.config;
 
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
@@ -14,7 +14,6 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
@@ -30,12 +29,11 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Map;
 import java.io.IOException;
 import tools.jackson.databind.json.JsonMapper;
 
 @Configuration
-public class TicketSecurityConfiguration {
+public class SecurityConfig {
     @Bean
     SecurityFilterChain ticketSecurityFilterChain(HttpSecurity http, JsonMapper mapper) throws Exception {
         AuthenticationEntryPoint unauthorized = (request, response, exception) -> {
@@ -96,17 +94,11 @@ public class TicketSecurityConfiguration {
 
     private JwtAuthenticationConverter jwtConverter() {
         JwtGrantedAuthoritiesConverter scopes = new JwtGrantedAuthoritiesConverter();
+        KeycloakRealmRolesConverter realmRoles = new KeycloakRealmRolesConverter();
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(jwt -> {
             Collection<GrantedAuthority> authorities = new ArrayList<>(scopes.convert(jwt));
-            Object realmAccess = jwt.getClaim("realm_access");
-            if (realmAccess instanceof Map<?, ?> realm && realm.get("roles") instanceof Collection<?> roles) {
-                for (Object role : roles) {
-                    if (role instanceof String name) {
-                        authorities.add(new SimpleGrantedAuthority("ROLE_" + name));
-                    }
-                }
-            }
+            authorities.addAll(realmRoles.convert(jwt));
             return authorities;
         });
         return converter;

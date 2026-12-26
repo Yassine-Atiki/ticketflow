@@ -10,7 +10,7 @@ info:
     BookingConfirmed sur Kafka; elle n'est pas une commande publique.
 
 servers:
-  - url: http://localhost:8083
+  - url: http://localhost:8084
     description: Environnement local
 
 tags:
@@ -256,6 +256,12 @@ paths:
       responses:
         '200':
           description: Passage enregistré.
+          headers:
+            X-Correlation-Id:
+              description: Identifiant généré par Ticket pour retrouver la trace d'audit.
+              schema:
+                type: string
+                format: uuid
           content:
             application/json:
               schema:

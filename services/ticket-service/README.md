@@ -33,7 +33,7 @@ Le consommateur lit `booking.confirmed` et exige un `bookingLineId` stable pour 
 
 ## Configuration et ports
 
-La configuration locale importe Config Server (`http://localhost:8888`, label `main`). Le dépôt séparé [`ticketflow-config`](https://github.com/Yassine-Atiki/ticketflow-config) contient `ticket-service.yml` : port `8083`, datasource `jdbc:postgresql://localhost:5433/ticket_db`, broker `spring.kafka.bootstrap-servers` (variable `KAFKA_BOOTSTRAP_SERVERS`, défaut `localhost:9092`), topic `ticket.kafka.booking-confirmed-topic=booking.confirmed` et groupe `spring.kafka.consumer.group-id=ticket-service`. Dans Compose, utiliser `KAFKA_BOOTSTRAP_SERVERS=kafka:29092`. Vérifier que la mise à jour du dépôt de configuration est disponible sur `main` avant de lancer Ticket.
+La configuration locale importe Config Server (`http://localhost:8888`, label `main`). Le dépôt séparé [`ticketflow-config`](https://github.com/Yassine-Atiki/ticketflow-config) contient `ticket-service.yml` : port `8084`, datasource `jdbc:postgresql://localhost:5433/ticket_db`, broker `spring.kafka.bootstrap-servers` (variable `KAFKA_BOOTSTRAP_SERVERS`, défaut `localhost:9092`), topic `ticket.kafka.booking-confirmed-topic=booking.confirmed` et groupe `spring.kafka.consumer.group-id=ticket-service`. Dans Compose, utiliser `KAFKA_BOOTSTRAP_SERVERS=kafka:29092`. Vérifier que la mise à jour du dépôt de configuration est disponible sur `main` avant de lancer Ticket.
 
 Les mots de passe, secrets de signature ou jetons doivent venir de la configuration runtime/secrets et ne doivent pas être commités. La cible PostgreSQL est recommandée par le cahier des charges; le détail du schéma et des migrations reste à définir.
 
@@ -76,10 +76,11 @@ Le contrat OpenAPI 3.1 se trouve dans [`src/main/resources/static/openapi.yaml`]
 
 `GET /api/v1/me/tickets/{ticketId}` renvoie le code de contrôle au propriétaire. Voir les [migrations et la configuration de la clé](db/manual/README.md#ticket-control-codes). `POST /api/v1/tickets/verify` exige le rôle de realm `ADMIN` et renvoie `ISSUED`, `CANCELLED`, `USED` ou `UNKNOWN` sans modifier le billet. L'émission des billets est déclenchée par Kafka.
 
-Le check-in local exige aussi `ADMIN` et reçoit `{"controlCode": "..."}` sur `POST /api/v1/tickets/check-in`. Il retourne 200 avec `ticketId`, `status` et `usedAt` au premier passage, 404 si le code est inconnu, 409 si le billet est déjà utilisé ou annulé. Les deux opérations partagent la limite de tentatives par administrateur. Appliquer la migration 007 avant le démarrage. Cette première version ne contrôle pas les horaires ou le périmètre par événement.
+Le check-in local exige aussi `ADMIN` et reçoit `{"controlCode": "..."}` sur `POST /api/v1/tickets/check-in`. Il retourne 200 avec `ticketId`, `status` et `usedAt` au premier passage, 404 si le code est inconnu, 409 si le billet est déjà utilisé ou annulé. Les deux opérations partagent la limite de tentatives par administrateur. Appliquer les migrations 006, 007 et 008 avant le démarrage. La trace de chaque check-in réussi contient le sujet JWT administrateur, le billet, une action CHECK_IN et son horodatage. Elle est écrite dans la même transaction. Le service renvoie la corrélation générée dans `X-Correlation-Id`. Cette première version ne contrôle pas les horaires ou le périmètre par événement.
 
 La vérification applique une limite configurable de 60 demandes valides par minute
-et par sujet ADMIN (`ticket.verification.max-attempts-per-minute`). Le compteur
+et par sujet ADMIN (`ticket.verification.max-attempts-per-minute`, variable
+`TICKET_VERIFICATION_MAX_ATTEMPTS_PER_MINUTE`). Le compteur
 PostgreSQL est partagé entre les instances du service. Une fois la limite atteinte,
 l'API répond 429 avec `Retry-After` jusqu'à la prochaine minute.
 
