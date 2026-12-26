@@ -43,8 +43,8 @@ public class CustomerService {
     }
 
     @Transactional(readOnly = true)
-    public List<Customer> list() {
-        return repo.findAll();
+    public org.springframework.data.domain.Page<Customer> list(org.springframework.data.domain.Pageable pageable) {
+        return repo.findAll(pageable);
     }
 
     public Customer update(Long id, CustomerRequest request) {

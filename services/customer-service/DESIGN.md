@@ -8,15 +8,16 @@ DTO (records) séparés des entités JPA. Erreurs en ProblemDetail (RFC 9457) vi
 | Table | Colonnes principales |
 |---|---|
 | `customers` | id, firstName, lastName, email (unique), phone, createdAt |
-| `customer_preferences` | id, customer_id (FK vers customers, unique, ON DELETE CASCADE), language, notificationChannel |
+| `customer_preferences` | id, customer_id (FK vers customers, unique, ON DELETE CASCADE), language, notificationChannel, bookingConfirmationEnabled, remindersEnabled, eventChangesEnabled |
 | `customer_identities` | id, subject (claim `sub` Keycloak, unique), customer_id (FK vers customers, unique, ON DELETE CASCADE) |
 | `deleted_accounts` | id, marker (`sub` ou empreinte de l'email, unique), emailMarker, deletedAt |
+| `closure_requests` | id, customer_id (FK vers customers, unique, ON DELETE CASCADE), requestedAt |
 
 Le lien préférences -> client est une relation JPA `@OneToOne` côté `CustomerPreferences` uniquement : l'entité `Customer` existante n'est pas modifiée. La colonne `customer_id` et le contrat JSON (`customerId`) sont inchangés.
 
 ## 3. Règles métier
 - Email normalisé (trim, minuscules) et unique : 409 sinon.
-- Préférences absentes : valeurs par défaut `fr`, `EMAIL` (non persistées).
+- Préférences absentes : valeurs par défaut `fr`, `EMAIL`, confirmation activée, rappels et changements désactivés (non persistées).
 - Langue limitée à fr, en, ar. Client inconnu : 404.
 - Suppression d'un client : réservée à ADMIN ; ses préférences et son identité Keycloak sont supprimées par cascade.
 - Création concurrente des préférences : verrou pessimiste sur la ligne du client (SELECT ... FOR UPDATE) afin d'éviter les doublons. Vérifié sur PostgreSQL 17.
@@ -33,9 +34,9 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 - Tests d'intégration sur H2 (contrainte unique, FK, verrou) ; pas de Testcontainers à ce stade.
 
 ## 6. Points à discuter
-- Sécurité : l'authentification JWT et les règles d'autorisation CUSTOMER/ADMIN et propriétaire sont implémentées. Le rattachement sub -> client se fait via `PUT /api/customers/me`. L'accès de Notification aux préférences reste à définir.
+- Sécurité : l'authentification JWT et les règles d'autorisation CUSTOMER/ADMIN et propriétaire sont implémentées. Le rattachement sub -> client se fait via `PUT /api/customers/me`. Notification utilise l'endpoint interne `notification-recipient`.
 - Endpoints internes `/internal/...` non exposés par le Gateway ?
-- Contrat avec Booking : identifiant numérique côté Customer contre UUID prévu côté Booking, et endpoint d'éligibilité à définir.
+- Éligibilité pour Booking : `GET /api/v1/internal/customers/{sub}/eligibility`, rôle `customer:eligibility:read` et claim `azp` = `booking-service-m2m`. Première version : éligible si le profil existe et n'a pas de demande de fermeture en attente (règle à valider). Le Gateway ne doit pas exposer `/api/v1/internal/**`.
 - Migrations versionnées (Flyway) à la place de `ddl-auto: update` ?
 - Automatiser les tests sur PostgreSQL (Testcontainers) ; ils sont pour l'instant lancés à la main sur la base `customer_test`.
 - Mot de passe PostgreSQL externalisé via la variable d'environnement CUSTOMER_DB_PASSWORD dans la configuration.
@@ -82,7 +83,16 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 - Les erreurs métier et de validation conservent leurs réponses HTTP prévues (400 et 409 notamment).
 
 ### Impact sur les autres services
-Notification ne peut pas lire les préférences d'un client sans son identité. Deux solutions restent à discuter : un jeton de service (client credentials) avec un rôle dédié, ou un endpoint interne non exposé par le Gateway.
+Notification appelle `GET /api/v1/internal/customers/{sub}/notification-recipient` avec un jeton de service (client `notification-service-m2m`, rôle `customer:notification:read`). Chaque chemin interne n'accepte que son client ; les autres chemins internes sont refusés. La réponse contient le canal choisi (`notificationChannel`), que Notification doit respecter. Le Gateway ne doit pas exposer `/api/v1/internal/**`.
 
 ### Tests
-Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 51 tests, sans échec, sur H2 et sur PostgreSQL 17.
+Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 77 tests, sans échec, sur H2 (PostgreSQL 17 : 71 tests).
+## Audit des actions administrateur (FR-020)
+
+- Journal `AUDIT` : action, acteur (`sub`), ressource, `correlationId` (en-tête `X-Correlation-Id`, UUID uniquement) ; l'horodatage vient du logger.
+- Aucune donnée personnelle ni jeton. Seules les opérations réussies d'un ADMIN sont notées.
+- Limite : journal applicatif uniquement, sa conservation dépend de la plateforme de logs.
+
+## Pagination
+
+- `page` (défaut 0) et `size` (défaut 20, maximum 100) sur la liste des clients et des demandes de fermeture ; total dans l'en-tête `X-Total-Count`.
