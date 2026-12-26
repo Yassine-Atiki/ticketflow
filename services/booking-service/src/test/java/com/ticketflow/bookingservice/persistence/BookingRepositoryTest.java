@@ -943,7 +943,7 @@ class BookingRepositoryTest {
                 new BookingCapacity(eventCapacity, objectMapper),
                 org.mockito.Mockito.mock(com.ticketflow.bookingservice.service.BookingCustomerEligibility.class),
                 Duration.ofMinutes(15),
-                transactionManager
+                transactionManager, new com.ticketflow.bookingservice.persistence.EventBookingGuard(jdbc)
         );
     }
 
@@ -2088,4 +2088,647 @@ class BookingRepositoryTest {
             producerFactory.destroy();
         }
     }
+
+    @Autowired
+    private com.ticketflow.bookingservice.service.EventCancellationService
+            eventCancellationService;
+
+    private UUID createSagaBooking(UUID eventId, Instant createdAt) {
+        UUID bookingId = UUID.randomUUID();
+
+        var quote = new BookingPricing.Quote(
+                List.of(new BookingPricing.PricedLine(
+                        UUID.randomUUID(),
+                        2,
+                        new BigDecimal("150.00")
+                )),
+                new BigDecimal("300.00"),
+                "MAD"
+        );
+
+        var booking = new Booking(
+                bookingId,
+                UUID.randomUUID(),
+                eventId,
+                "saga-" + bookingId,
+                quote,
+                createdAt,
+                createdAt.plusSeconds(900)
+        );
+
+        repository.saveAndFlush(booking);
+        entityManager.clear();
+
+        return bookingId;
+    }
+
+    private long sagaCount(String table, UUID cancellationId) {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM " + table
+                        + " WHERE cancellation_id = ?",
+                Long.class,
+                cancellationId
+        );
+    }
+
+    @Test
+    void sagaCancelsConfirmedBookingAndRetainsRecipient() {
+        UUID eventId = UUID.randomUUID();
+        UUID cancellationId = UUID.randomUUID();
+        UUID paymentId = UUID.randomUUID();
+
+        Instant now = Instant.parse("2030-06-01T10:00:00Z");
+
+        UUID bookingId = createSagaBooking(eventId, now);
+
+        confirmation.processPayment(
+                bookingId,
+                paymentId.toString(),
+                now.plusSeconds(10),
+                "payment-test"
+        );
+
+        entityManager.clear();
+
+        assertEquals("CONFIRMED",
+                repository.findById(bookingId)
+                        .orElseThrow().getStatus());
+
+        assertTrue(eventCancellationService.register(
+                cancellationId,
+                eventId,
+                "saga-confirmed",
+                now.plusSeconds(20)
+        ));
+
+        assertTrue(eventCancellationService.cancelBooking(
+                cancellationId,
+                eventId,
+                bookingId,
+                now.plusSeconds(30)
+        ));
+
+        entityManager.clear();
+
+        assertEquals("CANCELLED",
+                repository.findById(bookingId)
+                        .orElseThrow().getStatus());
+
+        assertEquals(1L, sagaCount(
+                "booking_event_cancellation_recipient",
+                cancellationId
+        ));
+
+        assertEquals(1L, sagaCount(
+                "booking_event_cancellation_refund",
+                cancellationId
+        ));
+
+        assertEquals(0L, sagaCount(
+                "booking_event_cancellation_pending_payment",
+                cancellationId
+        ));
+
+        assertEquals(
+                paymentId.toString(),
+                jdbc.queryForObject("""
+                        SELECT payment_reference
+                        FROM booking_event_cancellation_refund
+                        WHERE cancellation_id = ?
+                          AND booking_id = ?
+                        """, String.class, cancellationId, bookingId)
+        );
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_outbox
+                WHERE booking_id = ?
+                  AND event_type = 'BookingCancelled'
+                """, Long.class, bookingId));
+
+        // A replay must not create another cancellation.
+        assertFalse(eventCancellationService.cancelBooking(
+                cancellationId,
+                eventId,
+                bookingId,
+                now.plusSeconds(40)
+        ));
+
+        assertEquals(1L, sagaCount(
+                "booking_event_cancellation_recipient",
+                cancellationId
+        ));
+
+        assertEquals(1L, sagaCount(
+                "booking_event_cancellation_refund",
+                cancellationId
+        ));
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_outbox
+                WHERE booking_id = ?
+                  AND event_type = 'BookingCancelled'
+                """, Long.class, bookingId));
+    }
+
+    @Test
+    void sagaCancelsPendingBookingWithoutRetainingRecipient() {
+        UUID eventId = UUID.randomUUID();
+        UUID cancellationId = UUID.randomUUID();
+        Instant now = Instant.parse("2030-06-01T10:00:00Z");
+
+        UUID bookingId = createSagaBooking(eventId, now);
+
+        assertTrue(eventCancellationService.register(
+                cancellationId,
+                eventId,
+                "saga-pending",
+                now
+        ));
+
+        assertTrue(eventCancellationService.cancelBooking(
+                cancellationId,
+                eventId,
+                bookingId,
+                now.plusSeconds(10)
+        ));
+
+        entityManager.clear();
+
+        assertEquals("CANCELLED",
+                repository.findById(bookingId)
+                        .orElseThrow().getStatus());
+
+        assertEquals(0L, sagaCount(
+                "booking_event_cancellation_recipient",
+                cancellationId
+        ));
+
+        assertEquals(0L, sagaCount(
+                "booking_event_cancellation_refund",
+                cancellationId
+        ));
+
+        assertEquals(1L, sagaCount(
+                "booking_event_cancellation_pending_payment",
+                cancellationId
+        ));
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_capacity_release
+                WHERE booking_id = ?
+                  AND released_at IS NULL
+                """, Long.class, bookingId));
+
+        UUID requestId = jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_event_cancellation_pending_payment
+                WHERE cancellation_id = ?
+                  AND booking_id = ?
+                """, UUID.class, cancellationId, bookingId);
+
+        assertNotNull(requestId);
+
+        assertFalse(eventCancellationService.cancelBooking(
+                cancellationId,
+                eventId,
+                bookingId,
+                now.plusSeconds(20)
+        ));
+
+        assertEquals(requestId, jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_event_cancellation_pending_payment
+                WHERE cancellation_id = ?
+                  AND booking_id = ?
+                """, UUID.class, cancellationId, bookingId));
+    }
+
+    @Test
+    void sagaCannotCompleteBeforeCapacityRelease() {
+        UUID eventId = UUID.randomUUID();
+        UUID cancellationId = UUID.randomUUID();
+
+        Instant now = Instant.parse("2030-06-01T10:00:00Z");
+        UUID bookingId = createSagaBooking(eventId, now);
+
+        assertTrue(eventCancellationService.register(
+                cancellationId,
+                eventId,
+                "saga-release",
+                now
+        ));
+
+        // Active booking prevents completion.
+        assertFalse(eventCancellationService.completeCancellation(
+                cancellationId,
+                eventId,
+                now
+        ));
+
+        assertTrue(eventCancellationService.cancelBooking(
+                cancellationId,
+                eventId,
+                bookingId,
+                now.plusSeconds(10)
+        ));
+
+        // Pending release also prevents completion.
+        assertFalse(eventCancellationService.completeCancellation(
+                cancellationId,
+                eventId,
+                now.plusSeconds(20)
+        ));
+
+        assertEquals(0L, sagaCount(
+                "booking_event_cancellation_outbox",
+                cancellationId
+        ));
+
+        // Simulate the acknowledgement from Event Service.
+        var capacity = mock(BookingCapacity.class);
+
+        var releaseService = new BookingExpirationService(
+                repository, jdbc, capacity
+        );
+
+        assertTrue(releaseService.releaseExpiredBooking(bookingId));
+
+        verify(capacity).release(eventId, bookingId);
+
+        assertTrue(eventCancellationService.completeCancellation(
+                cancellationId,
+                eventId,
+                now.plusSeconds(30)
+        ));
+
+        assertEquals(
+                "COMPLETED",
+                jdbc.queryForObject("""
+                        SELECT status
+                        FROM booking_event_cancellation
+                        WHERE cancellation_id = ?
+                        """, String.class, cancellationId)
+        );
+
+        assertEquals(1L, sagaCount(
+                "booking_event_cancellation_outbox",
+                cancellationId
+        ));
+    }
+
+
+    @Test
+    void sagaLatePaymentAfterCompletionNeverReconfirmsBooking() {
+        UUID eventId = UUID.randomUUID();
+        UUID cancellationId = UUID.randomUUID();
+        UUID paymentId = UUID.randomUUID();
+
+        Instant now = Instant.parse("2030-06-01T10:00:00Z");
+        UUID bookingId = createSagaBooking(eventId, now);
+
+        assertTrue(eventCancellationService.register(
+                cancellationId, eventId, "late-payment", now
+        ));
+
+        assertTrue(eventCancellationService.cancelBooking(
+                cancellationId, eventId, bookingId,
+                now.plusSeconds(10)
+        ));
+
+        var capacity = mock(BookingCapacity.class);
+
+        var releaseService = new BookingExpirationService(
+                repository, jdbc, capacity
+        );
+
+        assertTrue(releaseService.releaseExpiredBooking(bookingId));
+
+        assertTrue(eventCancellationService.completeCancellation(
+                cancellationId, eventId, now.plusSeconds(20)
+        ));
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(
+                        bookingId, paymentId.toString(),
+                        now.plusSeconds(30), "late-payment"
+                )
+        );
+
+        entityManager.clear();
+
+        assertEquals("CANCELLED", repository.findById(bookingId)
+                .orElseThrow().getStatus());
+
+        assertEquals("LATE_PAYMENT", jdbc.queryForObject("""
+                SELECT reason
+                FROM booking_payment_review
+                WHERE booking_id = ?
+                  AND payment_reference = ?
+                """, String.class, bookingId, paymentId.toString()));
+
+        UUID requestId = jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_event_cancellation_refund
+                WHERE cancellation_id = ?
+                  AND booking_id = ?
+                  AND payment_reference = ?
+                """, UUID.class, cancellationId,
+                bookingId, paymentId.toString());
+
+        assertNotNull(requestId);
+
+        confirmation.processPayment(
+                bookingId, paymentId.toString(),
+                now.plusSeconds(40), "late-payment"
+        );
+
+        assertEquals(1L, sagaCount(
+                "booking_event_cancellation_refund", cancellationId
+        ));
+
+        assertEquals(requestId, jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_event_cancellation_refund
+                WHERE cancellation_id = ?
+                  AND booking_id = ?
+                  AND payment_reference = ?
+                """, UUID.class, cancellationId,
+                bookingId, paymentId.toString()));
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_payment_review
+                WHERE booking_id = ?
+                """, Long.class, bookingId));
+
+        assertEquals(0L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_outbox
+                WHERE booking_id = ?
+                  AND event_type = 'BookingConfirmed'
+                """, Long.class, bookingId));
+    }
+
+    @Test
+    void sagaPaymentDuringCancellationCannotConfirmBooking() {
+        UUID eventId = UUID.randomUUID();
+        UUID cancellationId = UUID.randomUUID();
+        UUID paymentId = UUID.randomUUID();
+
+        Instant now = Instant.parse("2030-06-01T10:00:00Z");
+        UUID bookingId = createSagaBooking(eventId, now);
+
+        assertTrue(eventCancellationService.register(
+                cancellationId, eventId, "payment-during-saga", now
+        ));
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(
+                        bookingId, paymentId.toString(),
+                        now.plusSeconds(10), "payment-during-saga"
+                )
+        );
+
+        entityManager.clear();
+
+        assertEquals("PENDING_PAYMENT", repository.findById(bookingId)
+                .orElseThrow().getStatus());
+
+        assertEquals(1L, sagaCount(
+                "booking_event_cancellation_refund", cancellationId
+        ));
+
+        assertTrue(eventCancellationService.cancelBooking(
+                cancellationId, eventId, bookingId,
+                now.plusSeconds(20)
+        ));
+
+        entityManager.clear();
+
+        assertEquals("CANCELLED", repository.findById(bookingId)
+                .orElseThrow().getStatus());
+
+        assertEquals(0L, sagaCount(
+                "booking_event_cancellation_recipient", cancellationId
+        ));
+
+        assertEquals(0L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_outbox
+                WHERE booking_id = ?
+                  AND event_type = 'BookingConfirmed'
+                """, Long.class, bookingId));
+    }
+
+    @Test
+    void sagaReplayOfOriginalPaymentDoesNotDuplicateRefund() {
+        UUID eventId = UUID.randomUUID();
+        UUID cancellationId = UUID.randomUUID();
+        UUID paymentId = UUID.randomUUID();
+
+        Instant now = Instant.parse("2030-06-01T10:00:00Z");
+        UUID bookingId = createSagaBooking(eventId, now);
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.CONFIRMED,
+                confirmation.processPayment(
+                        bookingId, paymentId.toString(),
+                        now.plusSeconds(10), "original-payment"
+                )
+        );
+
+        assertTrue(eventCancellationService.register(
+                cancellationId, eventId, "confirmed-refund",
+                now.plusSeconds(20)
+        ));
+
+        assertTrue(eventCancellationService.cancelBooking(
+                cancellationId, eventId, bookingId,
+                now.plusSeconds(30)
+        ));
+
+        UUID requestId = jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_event_cancellation_refund
+                WHERE cancellation_id = ?
+                  AND booking_id = ?
+                """, UUID.class, cancellationId, bookingId);
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.DUPLICATE,
+                confirmation.processPayment(
+                        bookingId, paymentId.toString(),
+                        now.plusSeconds(40), "original-payment"
+                )
+        );
+
+        entityManager.clear();
+
+        assertEquals("CANCELLED", repository.findById(bookingId)
+                .orElseThrow().getStatus());
+
+        assertEquals(1L, sagaCount(
+                "booking_event_cancellation_refund", cancellationId
+        ));
+
+        assertEquals(requestId, jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_event_cancellation_refund
+                WHERE cancellation_id = ?
+                  AND booking_id = ?
+                """, UUID.class, cancellationId, bookingId));
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_outbox
+                WHERE booking_id = ?
+                  AND event_type = 'BookingConfirmed'
+                """, Long.class, bookingId));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void sagaCompensationPublisherPreservesRequestIdentityOnRetry()
+            throws Exception {
+
+        UUID eventId = UUID.randomUUID();
+        UUID cancellationId = UUID.randomUUID();
+        UUID paymentId = UUID.randomUUID();
+
+        Instant now = Instant.parse("2030-06-01T10:00:00Z");
+        UUID bookingId = createSagaBooking(eventId, now);
+
+        assertTrue(eventCancellationService.register(
+                cancellationId, eventId, "publisher-test", now
+        ));
+
+        assertTrue(eventCancellationService.cancelBooking(
+                cancellationId, eventId, bookingId,
+                now.plusSeconds(10)
+        ));
+
+        confirmation.processPayment(
+                bookingId, paymentId.toString(),
+                now.plusSeconds(20), "late-payment"
+        );
+
+        UUID refundRequestId = jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_event_cancellation_refund
+                WHERE cancellation_id = ?
+                """, UUID.class, cancellationId);
+
+        UUID pendingRequestId = jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_event_cancellation_pending_payment
+                WHERE cancellation_id = ?
+                """, UUID.class, cancellationId);
+
+        KafkaTemplate<String, String> kafka =
+                mock(KafkaTemplate.class);
+
+        String topic = "payment.refund.requested.test";
+
+        when(kafka.send(
+                org.mockito.ArgumentMatchers.eq(topic),
+                org.mockito.ArgumentMatchers.eq(bookingId.toString()),
+                org.mockito.ArgumentMatchers.anyString()
+        )).thenReturn(
+                CompletableFuture.failedFuture(
+                        new IllegalStateException("Kafka unavailable")
+                ),
+                CompletableFuture.completedFuture(null),
+                CompletableFuture.completedFuture(null)
+        );
+
+        var publisher =
+                new com.ticketflow.bookingservice.service
+                        .PaymentCompensationPublisher(
+                                jdbc, kafka, objectMapper, topic
+                        );
+
+        assertThrows(IllegalStateException.class,
+                publisher::publishRefund);
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_event_cancellation_refund
+                WHERE request_id = ?
+                  AND published_at IS NULL
+                """, Long.class, refundRequestId));
+
+        publisher.publishRefund();
+        publisher.publishPendingPayment();
+
+        // Both messages are acknowledged: no further publication.
+        publisher.publishRefund();
+        publisher.publishPendingPayment();
+
+        var captor = org.mockito.ArgumentCaptor.forClass(String.class);
+
+        verify(kafka, times(3)).send(
+                org.mockito.ArgumentMatchers.eq(topic),
+                org.mockito.ArgumentMatchers.eq(bookingId.toString()),
+                captor.capture()
+        );
+
+        var values = captor.getAllValues();
+
+        // First failed request and successful retry are identical.
+        assertEquals(values.get(0), values.get(1));
+
+        var refund = objectMapper.readTree(values.get(1));
+        var pending = objectMapper.readTree(values.get(2));
+
+        assertEquals("PaymentRefundRequested",
+                refund.path("eventType").asText());
+
+        assertEquals(1, refund.path("schemaVersion").asInt());
+
+        assertEquals(refundRequestId.toString(),
+                refund.path("eventId").asText());
+
+        assertEquals(refundRequestId.toString(),
+                refund.path("payload").path("requestId").asText());
+
+        assertEquals(cancellationId.toString(),
+                refund.path("payload").path("cancellationId").asText());
+
+        assertEquals(paymentId.toString(),
+                refund.path("payload").path("paymentId").asText());
+
+        assertEquals(bookingId.toString(),
+                refund.path("aggregateId").asText());
+
+        assertEquals(bookingId.toString(),
+                refund.path("payload").path("bookingId").asText());
+
+        assertEquals("publisher-test",
+                refund.path("correlationId").asText());
+
+        assertEquals(pendingRequestId.toString(),
+                pending.path("payload").path("requestId").asText());
+
+        assertFalse(pending.path("payload").has("paymentId"));
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_event_cancellation_refund
+                WHERE request_id = ?
+                  AND published_at IS NOT NULL
+                """, Long.class, refundRequestId));
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_event_cancellation_pending_payment
+                WHERE request_id = ?
+                  AND published_at IS NOT NULL
+                """, Long.class, pendingRequestId));
+    }
+
 }

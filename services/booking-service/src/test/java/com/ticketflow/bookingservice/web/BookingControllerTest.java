@@ -43,7 +43,7 @@ class BookingControllerTest {
             null, // BookingCapacity
             mock(BookingCustomerEligibility.class),
             java.time.Duration.ofMinutes(15),
-            new DataSourceTransactionManager()
+            new DataSourceTransactionManager(), org.mockito.Mockito.mock(com.ticketflow.bookingservice.persistence.EventBookingGuard.class)
     ) {
         @Override
         public Result create(UUID customerId, String key, CreateBookingRequest request) {

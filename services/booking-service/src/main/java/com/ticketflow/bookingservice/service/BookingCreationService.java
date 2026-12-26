@@ -5,6 +5,7 @@ import com.ticketflow.bookingservice.dto.CreateBookingRequest;
 import com.ticketflow.bookingservice.persistence.Booking;
 import com.ticketflow.bookingservice.persistence.BookingAttemptRepository;
 import org.springframework.beans.factory.annotation.Value;
+import com.ticketflow.bookingservice.persistence.EventBookingGuard;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -29,6 +30,8 @@ public class BookingCreationService {
     private final Duration holdDuration;
     private final TransactionTemplate transaction;
 
+    private final EventBookingGuard eventGuard;
+
 
     public BookingCreationService(
             BookingAttemptRepository attempts,
@@ -40,7 +43,8 @@ public class BookingCreationService {
             BookingCapacity capacity,
             BookingCustomerEligibility customerEligibility,
             @Value("${booking.hold-duration:PT15M}") Duration holdDuration,
-            PlatformTransactionManager transactionManager
+            PlatformTransactionManager transactionManager,
+            EventBookingGuard eventGuard
     ) {
         this.attempts = attempts;
         this.bookings = bookings;
@@ -51,6 +55,7 @@ public class BookingCreationService {
         this.capacity = capacity;
         this.customerEligibility = customerEligibility;
         this.holdDuration = holdDuration;
+        this.eventGuard = eventGuard;
         this.transaction = new TransactionTemplate(transactionManager);
         this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -94,9 +99,26 @@ public class BookingCreationService {
         }
 
         // La tentative doit être enregistrée avant tout appel de retenue.
-        var attempt = transaction.execute(
-                status -> attempts.getOrCreate(customerId, key, fingerprint, request.eventId())
-        );
+        BookingAttemptRepository.Attempt attempt;
+
+        try {
+            attempt = transaction.execute(status -> {
+                requireEventOpen(request.eventId());
+                return attempts.getOrCreate(
+                        customerId, key, fingerprint, request.eventId()
+                );
+            });
+        } catch (BookingCreationRules.Violation refusal) {
+            var completed = idempotency.findReplay(
+                    customerId, key, request
+            );
+
+            if (completed.isPresent()) {
+                return new Result(completed.get(), false);
+            }
+
+            throw refusal;
+        }
 
         if (!fingerprint.equals(attempt.requestFingerprint())) {
             throw new BookingCreationRules.Violation(
@@ -107,6 +129,17 @@ public class BookingCreationService {
 
         try {
             return transaction.execute(status -> {
+                eventGuard.lock(request.eventId());
+
+                var existingReplay = idempotency.findReplay(
+                        customerId, key, request
+                );
+
+                if (existingReplay.isPresent()) {
+                    return new Result(existingReplay.get(), false);
+                }
+
+                requireEventOpen(request.eventId());
                 attempts.lock(attempt.bookingId());
 
                 if (attempts.isReleaseRequested(attempt.bookingId())) {
@@ -245,6 +278,17 @@ public class BookingCreationService {
             attempts.markReleased(bookingId);
             return true;
         }));
+    }
+
+    private void requireEventOpen(UUID eventId) {
+        eventGuard.lock(eventId);
+
+        if (eventGuard.isCancellationRequested(eventId)) {
+            throw new BookingCreationRules.Violation(
+                    "EVENT_NOT_BOOKABLE",
+                    "Cet événement fait l'objet d'une annulation."
+            );
+        }
     }
 
     private Result reserveAndSave(

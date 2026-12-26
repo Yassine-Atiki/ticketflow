@@ -351,3 +351,122 @@ Format `ErrorResponse` : `code`, `message`, `timestamp`, `path`, `details[]` (er
 - Concurrence : N réservations simultanées sur une capacité limitée, sans surréservation.
 - Intégration : PostgreSQL via Testcontainers, Kafka embarqué ou Testcontainers.
 - Contrat : clients Feign contre un mock (WireMock) des services Event et Customer.
+
+## Saga d'annulation collective - Implémentation et validation
+
+### Déroulement
+
+1. Booking consomme EventCancellationRequested et enregistre
+   une Saga PENDING identifiée par cancellationId.
+2. Le verrou transactionnel par eventId sérialise la création,
+   la confirmation et les opérations d'annulation.
+3. Les réservations éligibles passent au statut CANCELLED.
+4. Les destinataires des réservations confirmées sont conservés
+   avant leur changement de statut.
+5. Les opérations de libération et de compensation financière
+   sont enregistrées durablement.
+6. Les workers rejouent les opérations de libération non terminées.
+7. Lorsque les réservations et les libérations sont traitées,
+   Booking marque la Saga COMPLETED et écrit son message Outbox.
+8. Le publisher émet BookingEventCancellationCompleted.
+
+### Persistance
+
+| Migration | Responsabilité |
+|---|---|
+| V10 | Saga et liste persistante des destinataires |
+| V11 | Outbox de finalisation de la Saga |
+| V12 | Demandes de remboursement par référence de paiement |
+| V13 | Verrou transactionnel par événement |
+| V14 | Compensations des paiements sans référence connue |
+
+La création des messages Outbox et les transitions métier
+correspondantes sont réalisées dans les transactions PostgreSQL.
+
+### Paiements tardifs et compensation
+
+Un PaymentSucceeded reçu après le début de l'annulation ne peut
+pas confirmer une réservation encore en attente.
+
+Les paiements tardifs nécessitant une revue sont enregistrés
+avec le motif LATE_PAYMENT.
+
+Les commandes PaymentRefundRequested possèdent une enveloppe
+versionnée et contiennent :
+
+- requestId : identifiant durable de la demande ;
+- cancellationId : identifiant de la Saga ;
+- bookingId : identifiant de la réservation ;
+- paymentId : UUID du paiement, lorsqu'il est connu.
+
+La clé Kafka est bookingId.
+
+La déduplication durable conserve le requestId lors des rejeux
+d'une même opération.
+
+Les commandes avec et sans paymentId peuvent cependant avoir
+des requestId différents. Payment Service doit empêcher un
+double remboursement effectif du même paiement.
+
+Les références de paiement transmises au publisher de remboursement
+doivent être des UUID compatibles avec le contrat Payment.
+
+Le traitement des résultats PaymentRefunded et PaymentRefundFailed
+reste soumis au contrat collectif. La finalisation de Booking
+n'attend pas le remboursement financier effectif.
+
+### Intégration Notification et Ticket
+
+La liste des destinataires confirmés reste disponible après
+annulation des réservations et finalisation de la Saga.
+
+L'accès interne paginé aux destinataires nécessite une Saga COMPLETED
+et les autorisations OAuth2 M2M prévues.
+
+BookingCancelled transporte le cancellationId pour une annulation
+collective. Sa consommation effective par Ticket Service reste
+à valider avec le responsable du service.
+
+Notification Service doit attendre l'annulation définitive émise
+par Event Service avant de traiter les notifications collectives.
+
+### Fiabilité Kafka
+
+- Clé eventId pour les messages de coordination de la Saga,
+  correspondant à l'identifiant métier de l'événement.
+- Clé bookingId pour BookingCancelled et PaymentRefundRequested.
+- Validation de l'enveloppe, de schemaVersion et de la clé entrante.
+- Erreur de contrat non réessayable : transfert vers le DLT.
+- Erreur temporaire : nouvelles tentatives bornées.
+- Publication Outbox confirmée par Kafka avant marquage published_at.
+- Configuration du gestionnaire d'erreurs selon les listeners activés.
+
+Le test d'intégration a détecté puis permis de corriger l'utilisation
+du DefaultErrorHandler standard au lieu du gestionnaire personnalisé.
+
+### Validation du 26 décembre 2026
+
+| Domaine | Résultat |
+|---|---|
+| Enregistrement et finalisation | Validé |
+| Rollback transactionnel | Validé |
+| Annulation des réservations | Validé |
+| Conservation des destinataires | Validé |
+| Paiements tardifs et rejeu | Validé |
+| Publication des demandes de compensation | Validé |
+| Concurrence PostgreSQL réelle | Validé |
+| Récupération des tentatives abandonnées | Validé |
+| Kafka embarqué et PostgreSQL | Validé |
+| Mauvaise clé Kafka et JSON invalide | Validé |
+| Routage vers le DLT d'annulation | Validé |
+| Libération distante réelle de capacité | À valider collectivement |
+| Remboursement réel par Payment Service | À valider collectivement |
+| Invalidation des tickets | À valider collectivement |
+| Notification collective réelle | À valider collectivement |
+
+Suite Maven : 166 tests recensés, 162 réussis, 4 ignorés,
+0 échec, 0 erreur, BUILD SUCCESS.
+
+Les tests distinguent les publications Kafka réelles sur un broker
+embarqué et les appels interservices simulés. Ils ne constituent
+pas une validation de bout en bout de tous les microservices.

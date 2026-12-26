@@ -59,7 +59,7 @@ class BookingCreationEligibilityTest {
                     capacity,
                     eligibility,
                     Duration.ofMinutes(15),
-                    transactionManager
+                    transactionManager, org.mockito.Mockito.mock(com.ticketflow.bookingservice.persistence.EventBookingGuard.class)
             );
 
     private final CreateBookingRequest request =

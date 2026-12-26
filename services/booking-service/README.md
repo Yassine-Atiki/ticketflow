@@ -222,3 +222,75 @@ BOOKING_M2M_CLIENT_SECRET.
 - Branche de travail : `feature/booking-service` (depuis `develop`), Pull Request vers `develop`.
 - Aucun mot de passe, token ou fichier `.env` dans Git.
 - Aucun accès direct aux tables d'un autre service.
+
+## Saga d'annulation collective
+
+Booking Service prend en charge l'annulation collective d'un événement
+à la réception de `EventCancellationRequested`.
+
+### Fonctionnalités implémentées
+
+- Enregistrement idempotent de la demande d'annulation.
+- Blocage des nouvelles réservations pour un événement en annulation.
+- Annulation des réservations CONFIRMED et PENDING_PAYMENT.
+- Conservation des destinataires confirmés avant compensation.
+- Libération durable des capacités réservées.
+- Récupération des tentatives de réservation non finalisées.
+- Enregistrement et publication des demandes de remboursement.
+- Gestion des paiements tardifs sans reconfirmation.
+- Finalisation après libération des capacités.
+- Publication transactionnelle via le pattern Outbox.
+- Gestion de la concurrence par verrou PostgreSQL.
+- Retry borné et routage des messages invalides vers le DLT.
+
+### Configuration
+
+La Saga est désactivée par défaut.
+
+Pour l'activer dans un environnement d'intégration coordonné :
+
+    BOOKING_EVENT_CANCELLATION_ENABLED=true
+
+La configuration centrale définit les topics, le groupe consommateur,
+les intervalles de traitement et le délai des nouvelles tentatives.
+
+### Topics Kafka
+
+| Topic | Message | Direction |
+|---|---|---|
+| event.cancellation.requested | EventCancellationRequested | Consommation |
+| booking.cancelled | BookingCancelled | Publication |
+| payment.refund.requested | PaymentRefundRequested | Publication |
+| booking.event-cancellation.completed | BookingEventCancellationCompleted | Publication |
+| event.cancellation.requested-dlt | Messages d'annulation en échec | Publication |
+
+### Validation technique
+
+Date : 26 décembre 2026.
+
+| Indicateur | Résultat |
+|---|---:|
+| Tests recensés | 166 |
+| Tests réussis | 162 |
+| Échecs | 0 |
+| Erreurs | 0 |
+| Tests ignorés | 4 |
+
+Commande : `mvn clean verify`.
+
+Résultat : BUILD SUCCESS.
+
+Les validations comprennent PostgreSQL 17, les 14 migrations Flyway,
+Kafka embarqué, les transactions concurrentes, les rejeux idempotents
+et le routage vers le DLT.
+
+### Limites d'intégration
+
+Les appels distants de libération de capacité sont simulés dans
+les nouveaux tests Saga.
+
+La publication des commandes de remboursement est validée,
+mais aucun remboursement réel n'a été exécuté.
+
+L'activation collective reste soumise à la validation des contrats
+et des consommateurs Event, Payment, Ticket et Notification.

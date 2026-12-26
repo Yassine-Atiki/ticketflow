@@ -10,6 +10,8 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 
 import java.util.Optional;
 import java.util.UUID;
@@ -118,4 +120,31 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
             @Param("bookingId") UUID bookingId,
             @Param("messageId") UUID messageId
     );
+@Lock(LockModeType.PESSIMISTIC_WRITE)
+@Query("""
+    SELECT b FROM Booking b
+    WHERE b.id = :bookingId
+    """)
+Optional<Booking> findByIdForUpdate(
+        @Param("bookingId") UUID bookingId
+);
+
+@Modifying(flushAutomatically = true, clearAutomatically = true)
+@Transactional
+@Query("""
+    UPDATE Booking b
+    SET b.status = 'CANCELLED',
+        b.cancelReason = :reason,
+        b.updatedAt = :cancelledAt,
+        b.version = b.version + 1
+    WHERE b.id = :bookingId
+      AND b.eventId = :eventId
+      AND b.status IN ('PENDING_PAYMENT', 'CONFIRMED')
+    """)
+int cancelForEvent(
+        @Param("bookingId") UUID bookingId,
+        @Param("eventId") UUID eventId,
+        @Param("reason") String reason,
+        @Param("cancelledAt") Instant cancelledAt
+);
 }
