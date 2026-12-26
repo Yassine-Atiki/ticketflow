@@ -88,8 +88,8 @@ class BookingConfirmedListenerTest {
 
     @Test
     void recordsOnePendingEmailWhenTheEventIsReplayed(CapturedOutput output) {
-        listener.onBookingConfirmed(MESSAGE);
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
 
         assertThat(output.getAll()).contains("eventId=" + EVENT_ID).doesNotContain(CUSTOMER_ID.toString());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification_request", Integer.class)).isEqualTo(1);
@@ -103,10 +103,10 @@ class BookingConfirmedListenerTest {
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(strings = {" ", "{", "null", "{}"})
-    void rejectsUnreadableOrIncompleteMessages(String message, CapturedOutput output) {
-        listener.onBookingConfirmed(message);
-
-        assertThat(output.getAll()).contains("Message BookingConfirmed").doesNotContain("eventId=");
+    void rejectsUnreadableOrIncompleteMessages(String message) {
+        assertThatThrownBy(() ->
+                listener.onBookingConfirmed(message, BOOKING_ID.toString())
+        ).isInstanceOf(IllegalArgumentException.class);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notification_request", Integer.class)).isZero();
     }
 
@@ -122,7 +122,7 @@ class BookingConfirmedListenerTest {
 
     @Test
     void sendsAndMarksTheRequestOnlyOnce() {
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
         var sent = new ArrayList<UUID>();
         var delivery = delivery(true, (id, email) -> {
             assertThat(email.to()).isEqualTo("client@example.test");
@@ -138,7 +138,7 @@ class BookingConfirmedListenerTest {
 
     @Test
     void skipsTheRequestWhenConfirmationsAreDisabled() {
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
         delivery(false, (id, email) -> {
             throw new AssertionError("No email expected");
         }).deliver(EVENT_ID);
@@ -148,7 +148,7 @@ class BookingConfirmedListenerTest {
 
     @Test
     void keepsTheRequestPendingAfterAnEmailSenderFailure() {
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
         var delivery = delivery(true, (id, email) -> {
             throw new IllegalStateException("Sender unavailable");
         });
@@ -159,7 +159,7 @@ class BookingConfirmedListenerTest {
 
     @Test
     void retriesThePendingRequestWithTheSameEventIdAfterSenderRecovery() {
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
         var attempts = new ArrayList<UUID>();
         var delivery = delivery(true, (id, email) -> {
             attempts.add(id);
@@ -180,7 +180,7 @@ class BookingConfirmedListenerTest {
 
     @Test
     void marksTheRequestSkippedWhenCustomerServiceReportsAnUnknownRecipient() {
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
         var delivery = new BookingConfirmationDelivery(
                 new NotificationRequestRepository(jdbc),
                 new BookingConfirmationEmailPreparer(id -> Optional.empty()),
@@ -193,7 +193,7 @@ class BookingConfirmedListenerTest {
 
     @Test
     void preservesDeliveryStartAfterAnInterruptedTransactionAndBlocksExpiredRetries() {
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
         var attempts = new java.util.concurrent.atomic.AtomicInteger();
         var delivery = delivery(true, (id, email) -> {
             attempts.incrementAndGet();
@@ -211,7 +211,7 @@ class BookingConfirmedListenerTest {
 
     @Test
     void workerProcessesPendingRequestsWithoutSendingDuplicates() {
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
         var sent = new ArrayList<UUID>();
         var worker = new BookingConfirmationWorker(new NotificationRequestRepository(jdbc),
                 delivery(true, (id, email) -> sent.add(id)), Clock.systemUTC());
@@ -242,8 +242,8 @@ class BookingConfirmedListenerTest {
                 new ResendEmailSender(builder.build(), "test-key", "ticketflow@example.test"),
                 new DataSourceTransactionManager(database));
         var worker = new BookingConfirmationWorker(repository, delivery, Clock.systemUTC());
-        listener.onBookingConfirmed(MESSAGE);
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
         worker.processPending();
         worker.processPending();
         provider.verify();
@@ -253,7 +253,7 @@ class BookingConfirmedListenerTest {
 
     @Test
     void concurrentDeliveriesSendTheSameRequestOnlyOnce() throws Exception {
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
         var sends = new java.util.concurrent.atomic.AtomicInteger();
         var firstSending = new CountDownLatch(1);
         var releaseFirst = new CountDownLatch(1);
@@ -294,7 +294,7 @@ class BookingConfirmedListenerTest {
 
     @Test
     void workerStopsAfterThreeFailedAttempts() {
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
 
         var attempts = new ArrayList<UUID>();
         var repository = new NotificationRequestRepository(jdbc);
@@ -340,7 +340,7 @@ class BookingConfirmedListenerTest {
 
     @Test
     void workerDoesNotRetryBeforeTheNextAttemptIsDue() {
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
         var sent = new ArrayList<UUID>();
         var repository = new NotificationRequestRepository(jdbc);
         var preparer = new BookingConfirmationEmailPreparer(id -> Optional.of(
@@ -359,7 +359,7 @@ class BookingConfirmedListenerTest {
 
     @Test
     void scheduledDeliveryIsActivatedWithTestAdapters() throws InterruptedException {
-        listener.onBookingConfirmed(MESSAGE);
+        listener.onBookingConfirmed(MESSAGE, BOOKING_ID.toString());
         var sent = new CountDownLatch(1);
         try (var context = new AnnotationConfigApplicationContext()) {
             context.getEnvironment().getPropertySources().addFirst(new MapPropertySource("delivery-test", Map.of(
@@ -381,6 +381,25 @@ class BookingConfirmedListenerTest {
             while (!"SENT".equals(requestStatus()) && System.nanoTime() < deadline) Thread.sleep(20);
             assertThat(requestStatus()).isEqualTo("SENT");
         }
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {
+            " ",
+            "invalid-key",
+            "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    })
+    void rejectsMissingOrIncorrectKafkaKey(String key) {
+
+        assertThatThrownBy(() ->
+                listener.onBookingConfirmed(MESSAGE, key)
+        ).isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM notification_request",
+                Integer.class
+        )).isZero();
     }
 
     private BookingConfirmationDelivery delivery(boolean enabled, BookingConfirmationDelivery.EmailSender sender) {

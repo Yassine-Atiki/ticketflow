@@ -775,3 +775,31 @@ Final Kafka state:
 - Actual inbox reception requires manual confirmation.
 - Redirected application log files were unavailable.
 - Database and Kafka state were used to verify processing.
+
+## BookingConfirmed — Kafka retry, DLT et rejeu
+
+Test automatisé : `BookingConfirmedKafkaTest`.
+
+Infrastructure :
+- Broker Kafka embarqué et topics isolés.
+- Base H2 en mode PostgreSQL avec les migrations nécessaires.
+- Listener et repository réels, avec simulation des erreurs techniques.
+- Aucun envoi externe d'email.
+
+Scénarios validés :
+- JSON invalide transmis au DLT.
+- Clé Kafka incorrecte transmise au DLT.
+- Erreur temporaire : deuxième tentative réussie.
+- Erreur persistante : trois tentatives, puis publication DLT.
+- Rejeu d'une confirmation : une seule demande persistée.
+- Le consommateur poursuit le traitement après les erreurs.
+
+Les paramètres de test sont un délai de 100 ms et deux reprises.
+Les valeurs par défaut du service sont 3000 ms et trois reprises.
+
+Validation globale après correction :
+- 307 tests recensés.
+- 297 tests réussis.
+- 10 tests ignorés.
+- Aucun échec ni erreur.
+- BUILD SUCCESS.

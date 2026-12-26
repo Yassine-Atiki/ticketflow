@@ -243,7 +243,7 @@ Les trois consommateurs utilisent des `ContainerFactory` distincts avec leur pro
 - Clé de notice : `(cancellationId, bookingId)` — un rejeu complet produit zéro doublon.
 - La neutralisation des rappels est idempotente (UPDATE WHERE status='SCHEDULED' ne touche rien la seconde fois).
 - La transaction Spring inclut la neutralisation des rappels + toutes les insertions de notices. Un rollback laisse le message Kafka non acquitté → retry automatique par le `DefaultErrorHandler`.
-- Booking 409 (saga encore PENDING) → `CancellationStillPendingException` → retryable, 3 tentatives × 3 s, puis DLT.
+- Booking 409 (saga encore PENDING) → `CancellationStillPendingException` → retryable, 3 reprises avec un délai de 3 s par défaut (4 tentatives au total), puis DLT.
 - Booking 404 → `IllegalStateException` retryable.
 - Booking 5xx/timeout → `IllegalStateException` retryable.
 
