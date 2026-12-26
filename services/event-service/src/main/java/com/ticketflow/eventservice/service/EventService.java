@@ -303,7 +303,13 @@ public class EventService {
             }
 
             event.updateSchedule(request.startDate(), request.endDate(), venue);
-            outbox.appendUpdated(eventId, event.getEventVersion(), changes, correlationId);
+            outbox.appendUpdated(
+                    eventId,
+                    event.getEventVersion(),
+                    event.getScheduleVersion(),
+                    changes,
+                    correlationId
+            );
         }, null, null);
     }
 
@@ -323,7 +329,8 @@ public class EventService {
                 event.getEndDate(),
                 venue.getId(),
                 venue.getName(),
-                event.getEventVersion()
+                event.getEventVersion(),
+                event.getScheduleVersion()
         );
     }
 

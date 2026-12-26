@@ -39,6 +39,26 @@ class EventTest {
 
         assertThat(event.getStatus()).isEqualTo("CLOSED");
     }
+    @Test
+    void conserveLaVersionDuPlanningApresLaFermeture() {
+        Event event = nouveauBrouillon();
+        event.publish();
+        long versionAvantModification = event.getScheduleVersion();
+
+        event.updateSchedule(
+                event.getStartDate().plusSeconds(3600),
+                event.getEndDate().plusSeconds(3600),
+                event.getVenue()
+        );
+
+        long versionApresModification = event.getScheduleVersion();
+        assertThat(versionApresModification).isEqualTo(versionAvantModification + 1);
+
+        event.close();
+
+        assertThat(event.getStatus()).isEqualTo("CLOSED");
+        assertThat(event.getScheduleVersion()).isEqualTo(versionApresModification);
+    }
 
     @Test
     void refuseDeFermerUnBrouillon() {

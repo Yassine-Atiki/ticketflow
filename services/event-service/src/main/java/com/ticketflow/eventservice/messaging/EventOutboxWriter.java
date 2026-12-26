@@ -44,6 +44,7 @@ public class EventOutboxWriter {
     public void appendUpdated(
             UUID aggregateId,
             long eventVersion,
+            long scheduleVersion,
             Map<String, Object> changes,
             String correlationId
     ) {
@@ -60,6 +61,7 @@ public class EventOutboxWriter {
                 "correlationId", normalizeCorrelationId(correlationId),
                 "payload", Map.of(
                         "eventVersion", eventVersion,
+                        "scheduleVersion", scheduleVersion,
                         "changes", changes
                 )
         );

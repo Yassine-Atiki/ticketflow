@@ -10,7 +10,8 @@ public record NotificationSnapshot(
         Instant endDate,
         Long venueId,
         String venueName,
-         long eventVersion
+         long eventVersion,
+        long scheduleVersion
 
 ) {
 }

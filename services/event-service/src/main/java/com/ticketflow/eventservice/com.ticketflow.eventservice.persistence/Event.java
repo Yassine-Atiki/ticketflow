@@ -44,6 +44,9 @@ public class Event {
     @Column(name = "event_version", nullable = false)
     private long eventVersion;
 
+    @Column(name = "schedule_version", nullable = false)
+    private long scheduleVersion;
+
     @Column(name = "image_url", columnDefinition = "text")
     private String imageUrl;
 
@@ -98,6 +101,10 @@ public class Event {
         return eventVersion;
     }
 
+    public long getScheduleVersion() {
+        return scheduleVersion;
+    }
+
     public String getCreatedBy() {
         return createdBy;
     }
@@ -139,6 +146,7 @@ public class Event {
         this.startDate = startDate;
         this.endDate = endDate;
         this.venue = venue;
+        scheduleVersion++;
         markBusinessChange();
     }
 

@@ -376,7 +376,13 @@ paths:
                   - venueId
                   - venueName
                   - eventVersion
+                  - scheduleVersion
                 properties:
+                  scheduleVersion:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                    description: Version du planning, incrémentée lors d’un changement de dates ou de lieu
                   eventId:
                     type: string
                     format: uuid
@@ -407,6 +413,7 @@ paths:
                 venueId: 1
                 venueName: Salle validation Kafka
                 eventVersion: 3
+                scheduleVersion: 2
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':

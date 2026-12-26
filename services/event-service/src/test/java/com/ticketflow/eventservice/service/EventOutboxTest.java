@@ -35,6 +35,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import com.ticketflow.eventservice.dto.UpdateEventScheduleRequest;
 
 @SpringBootTest(properties = "spring.config.location=classpath:/application-test.properties")
 @ActiveProfiles("test")
@@ -134,6 +135,48 @@ class EventOutboxTest {
         assertThat(message.get("eventType").asText()).isEqualTo("EventClosed");
         assertThat(UUID.fromString(correlationId).toString()).isEqualTo(correlationId);
         assertThat(message.get("payload").get("status").asText()).isEqualTo("CLOSED");
+    }
+    @Test
+    void keepsScheduleVersionAfterClosingAndPublishesOnlyOneUpdate() {
+        UUID id = draft();
+        service.publish(id, "org", false, "corr-p");
+
+        var before = service.getNotificationSnapshot(id);
+        var request = new UpdateEventScheduleRequest(
+                before.startDate().plusSeconds(3600),
+                before.endDate().plusSeconds(3600),
+                before.venueId()
+        );
+
+        service.updateSchedule(id, request, "org", false, "corr-u");
+        var afterUpdate = service.getNotificationSnapshot(id);
+
+        service.updateSchedule(id, request, "org", false, "corr-repeat");
+        service.close(id, "org", false, "corr-c");
+        em.flush();
+
+        var afterClose = service.getNotificationSnapshot(id);
+        assertThat(afterUpdate.scheduleVersion())
+                .isEqualTo(before.scheduleVersion() + 1);
+        assertThat(afterClose.status()).isEqualTo("CLOSED");
+        assertThat(afterClose.scheduleVersion())
+                .isEqualTo(afterUpdate.scheduleVersion());
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_outbox "
+                        + "WHERE aggregate_id = ? AND event_type = 'EventUpdated'",
+                Integer.class, id
+        )).isEqualTo(1);
+        String json = jdbc.queryForObject(
+                "SELECT CAST(payload AS varchar) FROM event_outbox WHERE aggregate_id = ? AND event_type = ?",
+                String.class, id, "EventUpdated"
+        );
+        var payload = decoded(json).get("payload");
+
+        assertThat(payload.get("scheduleVersion").asLong())
+                .isEqualTo(afterClose.scheduleVersion());
+        assertThat(payload.get("eventVersion").asLong())
+                .isEqualTo(afterUpdate.eventVersion());
     }
 
     @Test
