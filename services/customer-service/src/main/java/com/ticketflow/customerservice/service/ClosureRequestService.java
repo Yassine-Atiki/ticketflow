@@ -49,11 +49,11 @@ public class ClosureRequestService {
     }
 
     @Transactional(readOnly = true)
-    public List<PendingClosureResponse> pending() {
-        return requests.findAllWithCustomer().stream()
+    public org.springframework.data.domain.Page<PendingClosureResponse> pending(org.springframework.data.domain.Pageable pageable) {
+        return requests.findAllWithCustomer(pageable)
                 .map(r -> new PendingClosureResponse(r.getCustomer().getId(),
                         r.getCustomer().getEmail(), r.getRequestedAt()))
-                .toList();
+                ;
     }
 
     // Same row lock as the deletion and the profile update.

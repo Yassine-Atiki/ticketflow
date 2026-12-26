@@ -3,6 +3,8 @@ package com.ticketflow.customerservice.controllers;
 import com.ticketflow.customerservice.dto.ClosureRequestResponse;
 import com.ticketflow.customerservice.dto.PendingClosureResponse;
 import com.ticketflow.customerservice.service.AuditLog;
+import org.springframework.data.domain.Page;
+import org.springframework.web.bind.annotation.RequestParam;
 import com.ticketflow.customerservice.service.ClosureRequestService;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
@@ -45,9 +47,11 @@ public class ClosureRequestController {
 
     // ADMIN only (SecurityConfig)
     @GetMapping("/api/customers/closure-requests")
-    List<PendingClosureResponse> pending() {
-        List<PendingClosureResponse> pending = service.pending();
+    ResponseEntity<List<PendingClosureResponse>> pending(@RequestParam(defaultValue = "0") int page,
+                                                       @RequestParam(defaultValue = "20") int size) {
+        Page<PendingClosureResponse> found = service.pending(Paging.of(page, size, "requestedAt", "id"));
+        List<PendingClosureResponse> pending = found.getContent();
         audit.admin("CLOSURE_REQUEST_LIST", "closure-requests");
-        return pending;
+        return Paging.response(found, pending);
     }
 }

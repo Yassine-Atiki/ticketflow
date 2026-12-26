@@ -2,7 +2,10 @@ package com.ticketflow.customerservice.controllers;
 
 import com.ticketflow.customerservice.dto.CustomerRequest;
 import com.ticketflow.customerservice.dto.CustomerResponse;
+import com.ticketflow.customerservice.entities.Customer;
 import com.ticketflow.customerservice.service.AuditLog;
+import org.springframework.data.domain.Page;
+import org.springframework.web.bind.annotation.RequestParam;
 import com.ticketflow.customerservice.service.CurrentCustomerService;
 import com.ticketflow.customerservice.service.CustomerAccess;
 import com.ticketflow.customerservice.service.CustomerService;
@@ -73,10 +76,12 @@ public class CustomerController {
 
     // ADMIN only (SecurityConfig)
     @GetMapping
-    List<CustomerResponse> list() {
-        List<CustomerResponse> all = service.list().stream().map(CustomerResponse::from).toList();
+    ResponseEntity<List<CustomerResponse>> list(@RequestParam(defaultValue = "0") int page,
+                                                @RequestParam(defaultValue = "20") int size) {
+        Page<Customer> found = service.list(Paging.of(page, size, "id"));
+        List<CustomerResponse> all = found.map(CustomerResponse::from).getContent();
         audit.admin("CUSTOMER_LIST", "customers");
-        return all;
+        return Paging.response(found, all);
     }
 
     // owner or ADMIN
