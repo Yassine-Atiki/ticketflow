@@ -1,4 +1,4 @@
-package com.ticketflow.eventservice.security;
+package com.ticketflow.eventservice.config;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.security.core.GrantedAuthority;
@@ -9,14 +9,15 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-class EventSecurityTest {
+class KeycloakRealmRolesConverterTest {
 
-    private final EventSecurity security = new EventSecurity();
+    private final KeycloakRealmRolesConverter converter = new KeycloakRealmRolesConverter(
+            "ORGANIZER", "ADMIN", "client-test", "service-sub");
 
     @Test
     void autoriseUniquementLeCompteDeServiceConfigure() {
         var jwt = token("client-test", "service-sub", List.of());
-        assertThat(security.authorities(jwt, "ORGANIZER", "ADMIN", "client-test", "service-sub"))
+        assertThat(converter.convert(jwt))
                 .extracting(GrantedAuthority::getAuthority)
                 .containsExactly("BOOKING_CAPACITY");
     }
@@ -24,7 +25,7 @@ class EventSecurityTest {
     @Test
     void refuseUnAutreCompteDuMemeClient() {
         var jwt = token("client-test", "other-sub", List.of("ADMIN", "ORGANIZER"));
-        assertThat(security.authorities(jwt, "ORGANIZER", "ADMIN", "client-test", "service-sub"))
+        assertThat(converter.convert(jwt))
                 .extracting(GrantedAuthority::getAuthority)
                 .containsExactlyInAnyOrder("ROLE_ADMIN", "ROLE_ORGANIZER");
     }
@@ -32,9 +33,9 @@ class EventSecurityTest {
     @Test
     void refuseUnAutreClientEtLaConfigurationVide() {
         var jwt = token("other-client", "service-sub", List.of("CUSTOMER"));
-        assertThat(security.authorities(jwt, "ORGANIZER", "ADMIN", "client-test", "service-sub"))
+        assertThat(converter.convert(jwt))
                 .isEmpty();
-        assertThat(security.authorities(jwt, "ORGANIZER", "ADMIN", "", ""))
+        assertThat(new KeycloakRealmRolesConverter("ORGANIZER", "ADMIN", "", "").convert(jwt))
                 .isEmpty();
     }
 
