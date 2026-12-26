@@ -86,7 +86,7 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 Notification appelle `GET /api/v1/internal/customers/{sub}/notification-recipient` avec un jeton de service (client `notification-service-m2m`, rôle `customer:notification:read`). Chaque chemin interne n'accepte que son client ; les autres chemins internes sont refusés. La réponse contient le canal choisi (`notificationChannel`), que Notification doit respecter. Le Gateway ne doit pas exposer `/api/v1/internal/**`.
 
 ### Tests
-Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 77 tests, sans échec, sur H2 (PostgreSQL 17 : 71 tests).
+Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 78 tests, sans échec, sur H2 (PostgreSQL 17 : 71 tests).
 ## Audit des actions administrateur (FR-020)
 
 - Journal `AUDIT` : action, acteur (`sub`), ressource, `correlationId` (en-tête `X-Correlation-Id`, UUID uniquement) ; l'horodatage vient du logger.
@@ -96,3 +96,8 @@ Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les 
 ## Pagination
 
 - `page` (défaut 0) et `size` (défaut 20, maximum 100) sur la liste des clients et des demandes de fermeture ; total dans l'en-tête `X-Total-Count`.
+
+## Migrations (Flyway)
+
+- Schéma versionné dans `db/migration` ; les bases créées par `ddl-auto` sont marquées version 1 (`baseline-on-migrate`).
+- Reste à faire : `ddl-auto: validate` dans `ticketflow-config`.
