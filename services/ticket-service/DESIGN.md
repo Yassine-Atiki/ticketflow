@@ -55,7 +55,9 @@ Le cahier des charges impose une vérification de statut, mais ne fixe pas la li
 | État courant | Événement/commande | État suivant |
 |---|---|---|
 | absent | réservation confirmée admissible | `ISSUED` |
-| `ISSUED` | annulation confirmée par le domaine propriétaire | `CANCELLED` (à confirmer) |
+| `ISSUED` | `BookingCancelled` | `CANCELLED` |
+| `USED` | `BookingCancelled` | `USED`, annulation conservée pour la réservation |
+| absent | `BookingConfirmed` après `BookingCancelled` | absent |
 | `ISSUED` | check-in autorisé | `USED` |
 | `ISSUED`, `CANCELLED`, `USED` | vérification du code | même état (opération sans mutation) |
 

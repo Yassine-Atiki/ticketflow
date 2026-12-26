@@ -63,9 +63,18 @@ L'ancien schéma d'une base déjà remplie doit être préparé avant l'applicat
 
 ## Communication avec les autres services
 
+Ticket consomme `BookingCancelled` v1 sur `booking.cancelled` (propriété
+`ticket.kafka.booking-cancelled-topic`). La migration 009 est requise avant
+le démarrage. L'annulation est enregistrée par `bookingId` avec l'identifiant
+du message et sa date. Ticket bloque toute confirmation tardive et passe les
+billets `ISSUED` à `CANCELLED`. Les billets `USED` et leur audit sont conservés.
+Les deux traitements verrouillent la même ligne PostgreSQL et supportent le rejeu.
+Le topic d'échec `booking.cancelled-dlt` suit la même règle de partitionnement
+que celui des confirmations.
+
 | Service | Interaction cible | Frontière |
 |---|---|---|
-| Booking Service | `BookingConfirmed` vers Ticket Service; corrélation de réservation | Événement Kafka versionné, consommateur idempotent |
+| Booking Service | `BookingConfirmed` et `BookingCancelled` vers Ticket Service | Événements Kafka versionnés, traitements idempotents par réservation |
 | Client / Gateway | Consultation des propres billets via REST | JWT OIDC validé côté API; propriétaire tiré du sujet/claims convenus |
 | Contrôle d’accès | Vérification en lecture seule et check-in | Rôle `ADMIN` dans la première version locale |
 | Notification Service | `TicketIssued` peut alimenter une notification | Kafka; échec de notification sans annuler le billet |
