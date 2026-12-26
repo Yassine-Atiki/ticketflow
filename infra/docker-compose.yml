@@ -4,8 +4,25 @@ services:
       context: ..
       dockerfile: services/customer-service/Dockerfile
     container_name: customer-service
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/actuator/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
     ports:
       - "127.0.0.1:8081:8081"
+    environment:
+      CONFIG_SERVER_URL: http://host.docker.internal:8888
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/customer_db
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD:-customer_dev}
+      CUSTOMER_JWT_ISSUER_URI: http://localhost:8180/realms/ticketflow
+      CUSTOMER_JWT_AUDIENCE: customer-service
+      SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/certs
+      SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://host.docker.internal:8761/eureka/"}}}}'
+    depends_on:
+      postgres:
+        condition: service_healthy
   booking-service:
     build:
       context: ..
