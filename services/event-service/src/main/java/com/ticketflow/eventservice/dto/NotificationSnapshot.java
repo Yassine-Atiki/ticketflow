@@ -9,6 +9,8 @@ public record NotificationSnapshot(
         Instant startDate,
         Instant endDate,
         Long venueId,
-        String venueName
+        String venueName,
+         long eventVersion
+
 ) {
 }

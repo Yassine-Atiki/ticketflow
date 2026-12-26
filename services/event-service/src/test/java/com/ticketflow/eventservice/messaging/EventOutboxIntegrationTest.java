@@ -46,8 +46,7 @@ class EventOutboxIntegrationTest {
                 var writer = new EventOutboxWriter(jdbc, JsonMapper.builder().build());
                 UUID aggregate = UUID.randomUUID();
                 tx.executeWithoutResult(s -> { writer.append(aggregate, "EventPublished", "PUBLISHED", "c1"); writer.append(aggregate, "EventClosed", "CLOSED", "c2"); });
-                var publisher = new EventOutboxPublisher(jdbc, new KafkaTemplate<>(factory), pub, close);
-                tx.executeWithoutResult(s -> publisher.publishNext());
+                var publisher = new EventOutboxPublisher(jdbc, new KafkaTemplate<>(factory), pub, close, "event.updated");                tx.executeWithoutResult(s -> publisher.publishNext());
                 tx.executeWithoutResult(s -> publisher.publishNext());
                 assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM event_outbox WHERE published_at IS NOT NULL", Integer.class)).isEqualTo(2);
                 consumer.assign(List.of(new TopicPartition(pub, 0), new TopicPartition(close, 0)));

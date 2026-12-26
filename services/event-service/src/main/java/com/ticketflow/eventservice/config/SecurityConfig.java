@@ -57,7 +57,8 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH,
                                 "/api/v1/events/{id}/publish",
                                 "/api/v1/events/{id}/close",
-                                "/api/v1/events/{id}/cancel")
+                                "/api/v1/events/{id}/cancel",
+                                "/api/v1/events/{id}/schedule")
                         .hasAnyRole("ORGANIZER", "ADMIN")
                         .requestMatchers(HttpMethod.POST,
                                 "/api/v1/internal/events/{id}/capacity/reservations")

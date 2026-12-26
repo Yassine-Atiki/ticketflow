@@ -31,6 +31,58 @@ security:
   - bearerAuth: []
 
 paths:
+  /api/v1/events/{id}/schedule:
+    patch:
+      summary: Modifier les dates et le lieu d'un événement publié
+      operationId: updateEventSchedule
+      security:
+        - bearerAuth: [ ]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: X-Correlation-Id
+          in: header
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ startDate, endDate, venueId ]
+              properties:
+                startDate:
+                  type: string
+                  format: date-time
+                endDate:
+                  type: string
+                  format: date-time
+                venueId:
+                  type: integer
+                  format: int64
+      responses:
+        '200':
+          description: Événement mis à jour (ou inchangé)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventResponse'
+        '400':
+          description: Requête invalide ou fin non postérieure au début
+        '401':
+          description: Authentification requise
+        '403':
+          description: Rôle insuffisant ou appelant non propriétaire
+        '404':
+          description: Événement ou lieu introuvable
+        '409':
+          description: L'événement n'est pas publié
   /api/v1/events:
     post:
       tags: [Events]
@@ -292,8 +344,8 @@ paths:
       operationId: getNotificationSnapshot
       summary: Lire le snapshot d'un événement pour Notification Service
       description: |
-        Retourne les six champs nécessaires à Notification Service, quel que soit
-        le statut de l'événement.
+        Retourne le snapshot et la version métier de l'événement, quel que soit
+        son statut.
 
         Le jeton doit cibler l'audience event-service et contenir le rôle realm
         event:notification:read. Event Service vérifie également que les claims
@@ -323,6 +375,7 @@ paths:
                   - endDate
                   - venueId
                   - venueName
+                  - eventVersion
                 properties:
                   eventId:
                     type: string
@@ -341,6 +394,11 @@ paths:
                     format: int64
                   venueName:
                     type: string
+                  eventVersion:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                    description: Version métier de l'événement
               example:
                 eventId: "24ad0c8f-3c59-4473-a740-ddb6c9304356"
                 status: PUBLISHED
@@ -348,6 +406,7 @@ paths:
                 endDate: "2027-02-10T20:00:00Z"
                 venueId: 1
                 venueName: Salle validation Kafka
+                eventVersion: 3
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':

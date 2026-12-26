@@ -27,11 +27,13 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 import com.ticketflow.eventservice.dto.NotificationSnapshot;
+import com.ticketflow.eventservice.dto.UpdateEventScheduleRequest;
 
 @Service
 public class EventService {
@@ -186,6 +188,7 @@ public class EventService {
     public EventResponse close(UUID eventId, String username, boolean admin, String correlationId) {
         return changeStatus(eventId, username, admin, Event::close, "EventClosed", correlationId);
     }
+
     @Transactional
     public EventResponse cancel(UUID eventId, String username, boolean admin) {
         return changeStatus(eventId, username, admin, event -> {
@@ -210,6 +213,7 @@ public class EventService {
             event.cancel();
         }, null, null);
     }
+
     private EventResponse changeStatus(
             UUID eventId,
             String username,
@@ -247,6 +251,61 @@ public class EventService {
         return toResponse(event, findTierResponses(eventId));
     }
 
+    @Transactional
+    public EventResponse updateSchedule(
+            UUID eventId,
+            UpdateEventScheduleRequest request,
+            String username,
+            boolean admin,
+            String correlationId
+    ) {
+        return changeStatus(eventId, username, admin, event -> {
+            if (!"PUBLISHED".equals(event.getStatus())) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT, "Seul un événement publié peut être modifié."
+                );
+            }
+            if (!request.endDate().isAfter(request.startDate())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST, "La fin doit être postérieure au début."
+                );
+            }
+
+            var oldVenue = event.getVenue();
+            var venue = entityManager.find(Venue.class, request.venueId());
+            if (venue == null) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Lieu introuvable.");
+            }
+
+            Map<String, Object> changes = new LinkedHashMap<>();
+
+            if (!event.getStartDate().equals(request.startDate())) {
+                changes.put("startDate", Map.of(
+                        "oldValue", event.getStartDate().toString(),
+                        "newValue", request.startDate().toString()
+                ));
+            }
+            if (!event.getEndDate().equals(request.endDate())) {
+                changes.put("endDate", Map.of(
+                        "oldValue", event.getEndDate().toString(),
+                        "newValue", request.endDate().toString()
+                ));
+            }
+            if (!oldVenue.getId().equals(venue.getId())) {
+                changes.put("venue", Map.of(
+                        "oldValue", Map.of("id", oldVenue.getId(), "name", oldVenue.getName()),
+                        "newValue", Map.of("id", venue.getId(), "name", venue.getName())
+                ));
+            }
+
+            if (changes.isEmpty()) {
+                return;
+            }
+
+            event.updateSchedule(request.startDate(), request.endDate(), venue);
+            outbox.appendUpdated(eventId, event.getEventVersion(), changes, correlationId);
+        }, null, null);
+    }
 
     @Transactional(readOnly = true)
     public NotificationSnapshot getNotificationSnapshot(UUID eventId) {
@@ -254,6 +313,7 @@ public class EventService {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Événement introuvable."
                 ));
+
         var venue = event.getVenue();
 
         return new NotificationSnapshot(
@@ -262,7 +322,8 @@ public class EventService {
                 event.getStartDate(),
                 event.getEndDate(),
                 venue.getId(),
-                venue.getName()
+                venue.getName(),
+                event.getEventVersion()
         );
     }
 

@@ -178,8 +178,7 @@ class EventOutboxTest {
                 CompletableFuture.completedFuture(ack)
         );
 
-        var publisher = new EventOutboxPublisher(jdbc, kafka, "pub-test", "close-test");
-        String publishedAtQuery = "SELECT published_at FROM event_outbox WHERE event_id = ?";
+        var publisher = new EventOutboxPublisher(jdbc, kafka, "pub-test", "close-test", "updated-test");        String publishedAtQuery = "SELECT published_at FROM event_outbox WHERE event_id = ?";
 
         assertThatThrownBy(publisher::publishNext).isInstanceOf(IllegalStateException.class);
         assertThat(jdbc.queryForObject(publishedAtQuery, OffsetDateTime.class, eventId)).isNull();
