@@ -32,6 +32,7 @@ paths:
       summary: Lister les tickets du client authentifié
       description: >
         Le propriétaire est déterminé côté serveur depuis le JWT vérifié.
+        L'audience ticket-service et le rôle de realm CUSTOMER sont requis.
         Aucun identifiant client fourni par l'appelant ne sert d'autorité.
 
       parameters:
@@ -87,6 +88,9 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
         '500':
           $ref: '#/components/responses/ServerError'
 
@@ -136,6 +140,8 @@ paths:
                     eventId: evt-2026-00042
                     status: ISSUED
                     issuedAt: '2026-05-18T14:32:10Z'
+                    bookingLineId: 3f9d7e26-493b-4d05-8506-63e22ec4623a
+                    unitIndex: 1
                     controlCode: tkt_4mQ8vZ2pL9xN6cR3sT7wB5hK1aE0dFyu
 
         '400':
@@ -157,9 +163,8 @@ paths:
       operationId: verifyTicketCode
       summary: Vérifier un code de contrôle et son statut
       description: >
-        Opération sans mutation. Réservée à un appelant authentifié et
-        autorisé à vérifier les tickets. Le nom du rôle ou du scope doit
-        être défini par le produit avant l'implémentation.
+        Opération sans mutation. Réservée aux utilisateurs authentifiés
+        disposant du rôle de realm ADMIN et de l'audience ticket-service.
 
         Le champ recognized indique uniquement si le code correspond
         à un ticket existant. recognized=true ne signifie pas que le ticket
@@ -329,6 +334,14 @@ components:
         - issuedAt
         - controlCode
       properties:
+        bookingLineId:
+          type: string
+          format: uuid
+
+        unitIndex:
+          type: integer
+          minimum: 1
+
         ticketId:
           type: string
           format: uuid
@@ -484,8 +497,7 @@ components:
             $ref: '#/components/schemas/Problem'
 
     Forbidden:
-      description: >
-        Demandeur authentifié mais non autorisé à vérifier des tickets.
+      description: Demandeur authentifié mais non autorisé à utiliser cette opération.
       content:
         application/problem+json:
           schema:

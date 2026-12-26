@@ -1,0 +1,88 @@
+# DESIGN - Customer Service
+
+## 1. Architecture interne
+controllers -> service -> repos -> base de données.
+DTO (records) séparés des entités JPA. Erreurs en ProblemDetail (RFC 9457) via `ApiExceptionHandler`.
+
+## 2. Entités et modèle de données
+| Table | Colonnes principales |
+|---|---|
+| `customers` | id, firstName, lastName, email (unique), phone, createdAt |
+| `customer_preferences` | id, customer_id (FK vers customers, unique, ON DELETE CASCADE), language, notificationChannel |
+| `customer_identities` | id, subject (claim `sub` Keycloak, unique), customer_id (FK vers customers, unique, ON DELETE CASCADE) |
+| `deleted_accounts` | id, marker (`sub` ou empreinte de l'email, unique), emailMarker, deletedAt |
+
+Le lien préférences -> client est une relation JPA `@OneToOne` côté `CustomerPreferences` uniquement : l'entité `Customer` existante n'est pas modifiée. La colonne `customer_id` et le contrat JSON (`customerId`) sont inchangés.
+
+## 3. Règles métier
+- Email normalisé (trim, minuscules) et unique : 409 sinon.
+- Préférences absentes : valeurs par défaut `fr`, `EMAIL` (non persistées).
+- Langue limitée à fr, en, ar. Client inconnu : 404.
+- Suppression d'un client : réservée à ADMIN ; ses préférences et son identité Keycloak sont supprimées par cascade.
+- Création concurrente des préférences : verrou pessimiste sur la ligne du client (SELECT ... FOR UPDATE) afin d'éviter les doublons. Vérifié sur PostgreSQL 17.
+
+## 4. Interactions avec les autres services
+- Config Server : configuration non secrète (`customer-service.yml`).
+- Eureka : enregistrement du service.
+- OpenFeign : les échanges avec Booking (vérification du client) et Notification (lecture des préférences) sont prévus, mais ne sont pas encore implémentés.
+- Kafka : aucun usage à ce stade.
+
+## 5. Choix techniques
+- `application.properties` : nom du service et connexion au Config Server uniquement. H2 et `create-drop` sont réservés aux tests, avec un `application.properties` de test isolé du Config Server.
+- PostgreSQL (`customer_db`, `ddl-auto: update`, convention de l'équipe) : fourni par `customer-service.yml` du dépôt `ticketflow-config` (branche `feature/customer-service`), avec JPA, Eureka et Swagger. Identifiants de développement uniquement.
+- Tests d'intégration sur H2 (contrainte unique, FK, verrou) ; pas de Testcontainers à ce stade.
+
+## 6. Points à discuter
+- Sécurité : l'authentification JWT et les règles d'autorisation CUSTOMER/ADMIN et propriétaire sont implémentées. Le rattachement sub -> client se fait via `PUT /api/customers/me`. L'accès de Notification aux préférences reste à définir.
+- Endpoints internes `/internal/...` non exposés par le Gateway ?
+- Contrat avec Booking : identifiant numérique côté Customer contre UUID prévu côté Booking, et endpoint d'éligibilité à définir.
+- Migrations versionnées (Flyway) à la place de `ddl-auto: update` ?
+- Automatiser les tests sur PostgreSQL (Testcontainers) ; ils sont pour l'instant lancés à la main sur la base `customer_test`.
+- Mot de passe PostgreSQL externalisé via la variable d'environnement CUSTOMER_DB_PASSWORD dans la configuration.
+- Liaison Telegram (code à usage unique, révocable) : emplacement et sécurité de la confirmation.
+- Contrat OpenAPI : `static/openapi.yaml` (Ticket, Payment) ou `docs/openapi.yaml` (AI Assistant) ?
+
+## 7. Sécurité et autorisation des endpoints
+
+### Authentification JWT
+- Spring Security OAuth2 Resource Server valide les jetons Keycloak : signature via JWKS, issuer, expiration et audience `customer-service`.
+- Les paramètres sont fournis par `CUSTOMER_JWT_ISSUER_URI` et `CUSTOMER_JWT_AUDIENCE`.
+- L'API est sans état (stateless) et CSRF est désactivé, car les requêtes utilisent un Bearer token.
+- Le convertisseur `KeycloakRealmRolesConverter` transforme les rôles de `realm_access.roles` en autorités Spring Security (`ROLE_ADMIN`, `ROLE_CUSTOMER`).
+
+### Règles d'autorisation
+
+| Endpoint | Autorisation |
+|---|---|
+| `POST /api/customers` | `ADMIN` uniquement |
+| `GET /api/customers` | `ADMIN` uniquement |
+| `GET /api/customers/me` | Rôle `CUSTOMER` |
+| `PUT /api/customers/me` | Rôle `CUSTOMER` et email vérifié |
+| `GET /api/customers/{id}` | Propriétaire ou `ADMIN` |
+| `PUT /api/customers/{id}` | Propriétaire ou `ADMIN` |
+| `DELETE /api/customers/{id}` | `ADMIN` uniquement |
+| `GET /api/customers/{id}/preferences` | Propriétaire uniquement |
+| `PUT /api/customers/{id}/preferences` | Propriétaire uniquement |
+
+### Contrôle de propriété
+- `CustomerAccess` vérifie le lien entre le claim `sub` du JWT et le client demandé, grâce à la table `customer_identities`.
+- Un administrateur peut consulter et modifier les profils, mais ne peut pas consulter ou modifier les préférences d'un autre client.
+- Pour les accès soumis au contrôle de propriété, un utilisateur non propriétaire reçoit 403. Le contrôle effectué avant la vérification d'existence évite de révéler les identifiants des clients.
+- `PUT /api/customers/me` (rôle `CUSTOMER`, email vérifié) crée ou rattache le profil de façon idempotente ; `GET` lit seulement (404 sinon).
+- Premiers appels simultanés : les contraintes uniques rejettent le second, qui est rejoué une fois dans une nouvelle transaction. Vérifié sur PostgreSQL 17.
+- Email d'un profil lié : Keycloak est la référence. `PUT /api/customers/{id}` refuse de le changer (409), même pour ADMIN ; `PUT /api/customers/me` exige un email vérifié à chaque appel et synchronise le profil.
+- Suppression et rattachement prennent le même verrou `PESSIMISTIC_WRITE` sur la ligne du client ; lecture du `sub`, traces et suppression sont dans la même transaction. Si la suppression passe avant tout rattachement, seule l'empreinte de l'email est tracée.
+- Modification et synchronisation de l'email prennent aussi ce verrou et vérifient les règles après l'avoir acquis. Les traces sont vérifiées avant tout rattachement ou création automatique (409), même vers un profil existant.
+- Suppression par ADMIN : le `sub` et une empreinte SHA-256 de l'email sont gardés dans `deleted_accounts` pour empêcher la recréation automatique (409). Pas d'expiration automatique ; les traces sont supprimées quand un ADMIN recrée le client. Une politique de conservation et de purge sera définie avant la production.
+
+### Gestion des accès
+- 401 : jeton absent, invalide ou expiré.
+- 403 : rôle insuffisant ou utilisateur non propriétaire.
+- 404 : ressource inexistante lorsque l'accès est autorisé.
+- Les erreurs métier et de validation conservent leurs réponses HTTP prévues (400 et 409 notamment).
+
+### Impact sur les autres services
+Notification ne peut pas lire les préférences d'un client sans son identité. Deux solutions restent à discuter : un jeton de service (client credentials) avec un rôle dédié, ou un endpoint interne non exposé par le Gateway.
+
+### Tests
+Les tests automatisés couvrent la conversion des rôles, les accès ADMIN, les contrôles de propriété, les préférences et les opérations CRUD. La dernière exécution de `mvnw verify` a réussi avec 51 tests, sans échec, sur H2 et sur PostgreSQL 17.

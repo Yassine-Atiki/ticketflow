@@ -1,0 +1,209 @@
+package com.ticketflow.ticketservice;
+
+import com.ticketflow.ticketservice.api.TicketPage;
+import com.ticketflow.ticketservice.api.MyTicketDetail;
+import com.ticketflow.ticketservice.entity.Ticket;
+import com.ticketflow.ticketservice.entity.TicketStatus;
+import com.ticketflow.ticketservice.repository.TicketRepository;
+import com.ticketflow.ticketservice.security.ControlCodeCipher;
+import com.ticketflow.ticketservice.security.ControlCodeFingerprint;
+import com.ticketflow.ticketservice.service.TicketQueryService;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.oauth2.jwt.BadJwtException;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.time.Instant;
+
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.nullValue;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+class TicketControllerSecurityTests {
+    @Autowired
+    private MockMvc mvc;
+
+    @MockitoBean
+    private TicketRepository repository;
+
+    @MockitoBean
+    private JdbcTemplate jdbcTemplate;
+
+    @MockitoBean
+    private ControlCodeCipher controlCodeCipher;
+
+    @MockitoBean
+    private TicketQueryService queryService;
+
+    @MockitoBean
+    private JwtDecoder jwtDecoder;
+
+    private static final String VERIFY_PATH = "/api/v1/tickets/verify";
+    private static final String CODE = "tkt_test_code_123456789012345678901234567890";
+    private static final String VERIFY_BODY = "{\"controlCode\":\"" + CODE + "\"}";
+
+    @Test
+    void adminCanVerifyACancelledTicketWithoutGettingItsCode() throws Exception {
+        var ticket = new Ticket(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                1, "customer-a", UUID.randomUUID(), TicketStatus.CANCELLED, Instant.now());
+        when(repository.findByControlCodeFingerprint(ControlCodeFingerprint.of(CODE)))
+                .thenReturn(Optional.of(ticket));
+
+        mvc.perform(post(VERIFY_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY)
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.recognized").value(true))
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
+                .andExpect(jsonPath("$.ticketId").value(ticket.getId().toString()))
+                .andExpect(jsonPath("$.controlCode").doesNotExist());
+    }
+
+    @Test
+    void adminGetsUnknownWhenTheCodeDoesNotExist() throws Exception {
+        mvc.perform(post(VERIFY_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY)
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.recognized").value(false))
+                .andExpect(jsonPath("$.status").value("UNKNOWN"))
+                .andExpect(jsonPath("$.ticketId").value(nullValue()));
+    }
+
+    @Test
+    void verificationRejectsMissingTokenAndCustomerRole() throws Exception {
+        mvc.perform(post(VERIFY_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post(VERIFY_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY)
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"))))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void verificationRejectsInvalidCodeLength() throws Exception {
+        mvc.perform(post(VERIFY_PATH).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"controlCode\":\"short\"}")
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    void rejectsAnonymousCaller() throws Exception {
+        mvc.perform(get("/api/v1/me/tickets"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    void rejectsInvalidToken() throws Exception {
+        when(jwtDecoder.decode("invalid")).thenThrow(new BadJwtException("invalid"));
+        mvc.perform(get("/api/v1/me/tickets").header("Authorization", "Bearer invalid"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void rejectsCallerWithoutCustomerRole() throws Exception {
+        mvc.perform(get("/api/v1/me/tickets")
+                        .with(jwt().jwt(token -> token.subject("organizer-a"))
+                                .authorities(new SimpleGrantedAuthority("ROLE_ORGANIZER"))))
+                .andExpect(status().isForbidden())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    void usesJwtSubjectForTheCustomerQuery() throws Exception {
+        when(queryService.listMine(eq("customer-a"), eq(0), eq(20), eq(null)))
+                .thenReturn(new TicketPage(List.of(), 0, 20, 0, 0));
+        mvc.perform(get("/api/v1/me/tickets")
+                        .with(jwt().jwt(token -> token.subject("customer-a"))
+                                .authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER")))
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+        verify(queryService).listMine("customer-a", 0, 20, null);
+    }
+
+    @Test
+    void convertsTheRealmCustomerRoleFromARealBearerHeader() throws Exception {
+        Jwt token = Jwt.withTokenValue("valid")
+                .header("alg", "RS256")
+                .subject("customer-a")
+                .claim("realm_access", Map.of("roles", List.of("CUSTOMER")))
+                .build();
+        when(jwtDecoder.decode("valid")).thenReturn(token);
+        when(queryService.listMine("customer-a", 0, 20, null))
+                .thenReturn(new TicketPage(List.of(), 0, 20, 0, 0));
+
+        mvc.perform(get("/api/v1/me/tickets").header("Authorization", "Bearer valid"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void rejectsInvalidPagination() throws Exception {
+        mvc.perform(get("/api/v1/me/tickets?page=-1&size=101")
+                        .with(jwt().jwt(token -> token.subject("customer-a"))
+                                .authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    void returns404WhenTicketIsNotMine() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+
+        when(queryService.findMine(ticketId, "customer-a"))
+                .thenReturn(Optional.empty());
+
+        mvc.perform(get("/api/v1/me/tickets/{ticketId}", ticketId)
+                        .with(jwt().jwt(token -> token.subject("customer-a"))
+                                .authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"))))
+                .andExpect(status().isNotFound());
+
+        verify(queryService).findMine(ticketId, "customer-a");
+    }
+
+    @Test
+    void returnsMyTicketDetails() throws Exception {
+        UUID ticketId = UUID.randomUUID();
+        var detail = new MyTicketDetail(ticketId, UUID.randomUUID(), UUID.randomUUID(),
+                1, UUID.randomUUID(), TicketStatus.ISSUED, Instant.now(), "tkt_test_code");
+        when(queryService.findMine(ticketId, "customer-a"))
+                .thenReturn(Optional.of(detail));
+
+        mvc.perform(get("/api/v1/me/tickets/{ticketId}", ticketId)
+                        .with(jwt().jwt(token -> token.subject("customer-a"))
+                                .authorities(new SimpleGrantedAuthority("ROLE_CUSTOMER"))))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.ticketId").value(ticketId.toString()))
+                .andExpect(jsonPath("$.unitIndex").value(1))
+                .andExpect(jsonPath("$.controlCode").value(detail.controlCode()))
+                .andExpect(jsonPath("$.status").value("ISSUED"));
+
+        verify(queryService).findMine(ticketId, "customer-a");
+    }
+}
