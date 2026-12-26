@@ -196,6 +196,10 @@ class EventCancellationConcurrencyTest {
     }
 
     private UUID createPendingBooking() {
+        return createPendingBooking(eventId);
+    }
+
+    private UUID createPendingBooking(UUID eventId) {
         UUID bookingId = UUID.randomUUID();
 
         bookings.saveAndFlush(new Booking(
@@ -446,4 +450,239 @@ class EventCancellationConcurrencyTest {
                 """, Long.class, cancellationId,
                 bookingId, paymentId.toString()));
     }
+
+
+    @Test
+    void samePaymentCannotConfirmTwoBookings() {
+
+        UUID firstBooking = createPendingBooking();
+        UUID secondBooking = createPendingBooking(UUID.randomUUID());
+        String payment = UUID.randomUUID().toString();
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.CONFIRMED,
+                confirmation.processPayment(
+                        firstBooking, payment, now.plusSeconds(10)
+                )
+        );
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.DUPLICATE,
+                confirmation.processPayment(
+                        firstBooking, payment, now.plusSeconds(20)
+                )
+        );
+
+        for (int i = 0; i < 2; i++) {
+            assertEquals(
+                    BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                    confirmation.processPayment(
+                            secondBooking, payment, now.plusSeconds(30)
+                    )
+            );
+        }
+
+        assertEquals("CONFIRMED",
+                bookings.findById(firstBooking).orElseThrow().getStatus());
+
+        assertEquals("PENDING_PAYMENT",
+                bookings.findById(secondBooking).orElseThrow().getStatus());
+
+        assertEquals(firstBooking, jdbc.queryForObject("""
+                SELECT booking_id
+                FROM booking_payment_owner
+                WHERE payment_reference = ?
+                """, UUID.class, payment));
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_payment_review
+                WHERE booking_id = ?
+                  AND payment_reference = ?
+                  AND reason = 'PAYMENT_ALREADY_ASSIGNED'
+                """, Long.class, secondBooking, payment));
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_outbox
+                WHERE booking_id IN (?, ?)
+                  AND event_type = 'BookingConfirmed'
+                """, Long.class, firstBooking, secondBooking));
+    }
+
+    @Test
+    void concurrentPaymentsAcrossEventsHaveOneOwner()
+            throws Exception {
+
+        UUID firstBooking = createPendingBooking();
+        UUID secondBooking = createPendingBooking(UUID.randomUUID());
+        String payment = UUID.randomUUID().toString();
+
+        var first = holdTransaction(() ->
+                confirmation.processPayment(
+                        firstBooking, payment, now.plusSeconds(10)
+                )
+        );
+
+        firstPid.get(10, TimeUnit.SECONDS);
+
+        var second = executor.submit(() ->
+                confirmation.processPayment(
+                        secondBooking, payment, now.plusSeconds(20)
+                )
+        );
+
+        awaitBlockedTransaction();
+        releaseFirst.countDown();
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.CONFIRMED,
+                first.get(10, TimeUnit.SECONDS)
+        );
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                second.get(10, TimeUnit.SECONDS)
+        );
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking
+                WHERE payment_reference = ?
+                  AND status = 'CONFIRMED'
+                """, Long.class, payment));
+
+        assertEquals(firstBooking, jdbc.queryForObject("""
+                SELECT booking_id
+                FROM booking_payment_owner
+                WHERE payment_reference = ?
+                """, UUID.class, payment));
+
+        assertEquals("PENDING_PAYMENT",
+                bookings.findById(secondBooking).orElseThrow().getStatus());
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_outbox
+                WHERE booking_id IN (?, ?)
+                  AND event_type = 'BookingConfirmed'
+                """, Long.class, firstBooking, secondBooking));
+    }
+
+    @Test
+    void paymentOwnedByAnotherBookingDoesNotTriggerRefund() {
+
+        UUID firstBooking = createPendingBooking(UUID.randomUUID());
+        UUID cancelledBooking = createPendingBooking();
+        String payment = UUID.randomUUID().toString();
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.CONFIRMED,
+                confirmation.processPayment(
+                        firstBooking, payment, now.plusSeconds(10)
+                )
+        );
+
+        assertTrue(registerCancellation());
+
+        assertTrue(cancellations.cancelBooking(
+                cancellationId, eventId,
+                cancelledBooking, now.plusSeconds(20)
+        ));
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(
+                        cancelledBooking, payment, now.plusSeconds(30)
+                )
+        );
+
+        assertEquals(0L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_event_cancellation_refund
+                WHERE booking_id = ?
+                  AND payment_reference = ?
+                """, Long.class, cancelledBooking, payment));
+
+        assertEquals("PAYMENT_ALREADY_ASSIGNED",
+                jdbc.queryForObject("""
+                        SELECT reason
+                        FROM booking_payment_review
+                        WHERE booking_id = ?
+                          AND payment_reference = ?
+                        """, String.class, cancelledBooking, payment));
+    }
+
+    @Test
+    void latePaymentCannotBeReassignedToAnotherBooking() {
+
+        UUID cancelledBooking = createPendingBooking();
+        UUID secondBooking = createPendingBooking(UUID.randomUUID());
+        String payment = UUID.randomUUID().toString();
+
+        assertTrue(registerCancellation());
+
+        assertTrue(cancellations.cancelBooking(
+                cancellationId, eventId,
+                cancelledBooking, now.plusSeconds(10)
+        ));
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(
+                        cancelledBooking, payment, now.plusSeconds(20)
+                )
+        );
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(
+                        secondBooking, payment, now.plusSeconds(30)
+                )
+        );
+
+        assertEquals(cancelledBooking, jdbc.queryForObject("""
+                SELECT booking_id
+                FROM booking_payment_owner
+                WHERE payment_reference = ?
+                """, UUID.class, payment));
+
+        assertEquals("PENDING_PAYMENT",
+                bookings.findById(secondBooking).orElseThrow().getStatus());
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_event_cancellation_refund
+                WHERE booking_id = ?
+                  AND payment_reference = ?
+                """, Long.class, cancelledBooking, payment));
+    }
+
+    @Test
+    void databaseRejectsDuplicatePaymentReference() {
+
+        UUID firstBooking = createPendingBooking();
+        UUID secondBooking = createPendingBooking(UUID.randomUUID());
+        String payment = UUID.randomUUID().toString();
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.CONFIRMED,
+                confirmation.processPayment(
+                        firstBooking, payment, now.plusSeconds(10)
+                )
+        );
+
+        assertThrows(
+                org.springframework.dao.DataIntegrityViolationException.class,
+                () -> jdbc.update("""
+                        UPDATE booking
+                        SET payment_reference = ?
+                        WHERE id = ?
+                        """, payment, secondBooking)
+        );
+
+        assertNull(bookings.findById(secondBooking)
+                .orElseThrow().getPaymentReference());
+    }
+
 }

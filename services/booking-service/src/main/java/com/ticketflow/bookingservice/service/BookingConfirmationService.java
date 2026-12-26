@@ -93,6 +93,50 @@ public class BookingConfirmationService {
 
         guard.lock(eventIdForGuard);
 
+        // Une reference de paiement appartient a une seule reservation,
+        // meme lorsque plusieurs evenements sont traites simultanement.
+        jdbc.update("""
+                INSERT INTO booking_payment_owner (
+                    payment_reference,
+                    booking_id
+                )
+                VALUES (?, ?)
+                ON CONFLICT (payment_reference) DO NOTHING
+                """,
+                paymentReference,
+                bookingId
+        );
+
+        UUID paymentOwner = jdbc.queryForObject("""
+                SELECT booking_id
+                FROM booking_payment_owner
+                WHERE payment_reference = ?
+                """,
+                UUID.class,
+                paymentReference
+        );
+
+        if (!bookingId.equals(paymentOwner)) {
+            jdbc.update("""
+                    INSERT INTO booking_payment_review (
+                        booking_id,
+                        payment_reference,
+                        reason,
+                        received_at
+                    )
+                    VALUES (?, ?, 'PAYMENT_ALREADY_ASSIGNED', ?)
+                    ON CONFLICT (
+                        booking_id, payment_reference
+                    ) DO NOTHING
+                    """,
+                    bookingId,
+                    paymentReference,
+                    confirmedAt.atOffset(ZoneOffset.UTC)
+            );
+
+            return PaymentResult.REVIEW_REQUIRED;
+        }
+
         boolean cancellationRequested =
                 guard.isCancellationRequested(eventIdForGuard);
 
