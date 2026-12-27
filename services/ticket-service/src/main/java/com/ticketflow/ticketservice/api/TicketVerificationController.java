@@ -2,6 +2,7 @@ package com.ticketflow.ticketservice.api;
 
 import com.ticketflow.ticketservice.service.TicketVerificationService;
 import com.ticketflow.ticketservice.service.TicketCheckInService;
+import com.ticketflow.ticketservice.service.TicketCheckInAvailability;
 import com.ticketflow.ticketservice.security.TicketVerificationRateLimit;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -24,12 +25,15 @@ public class TicketVerificationController {
     private final TicketVerificationService service;
     private final TicketCheckInService checkInService;
     private final TicketVerificationRateLimit rateLimit;
+    private final TicketCheckInAvailability checkInAvailability;
 
     public TicketVerificationController(TicketVerificationService service, TicketVerificationRateLimit rateLimit,
-                                        TicketCheckInService checkInService) {
+                                        TicketCheckInService checkInService,
+                                        TicketCheckInAvailability checkInAvailability) {
         this.service = service;
         this.rateLimit = rateLimit;
         this.checkInService = checkInService;
+        this.checkInAvailability = checkInAvailability;
     }
 
     @PostMapping("/api/v1/tickets/verify")
@@ -44,6 +48,7 @@ public class TicketVerificationController {
 
     @PostMapping("/api/v1/tickets/check-in")
     public ResponseEntity<?> checkIn(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody VerifyTicketRequest request) {
+        checkInAvailability.requireAvailable();
         int retryAfter = rateLimit.retryAfterSeconds(jwt.getSubject());
         if (retryAfter > 0) {
             return tooManyRequests(retryAfter);

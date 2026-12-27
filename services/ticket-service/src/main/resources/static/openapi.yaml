@@ -247,6 +247,8 @@ paths:
         transforme atomiquement ISSUED en USED. Un passage ultérieur ou un billet
         annulé produit 409. Le code n'est jamais retourné.
         La limite de tentatives est partagée avec verify par administrateur.
+        Répond 503 tant que le check-in est désactivé ou que le consommateur
+        des annulations n'est pas démarré.
       requestBody:
         required: true
         content:
@@ -284,6 +286,12 @@ paths:
           $ref: '#/components/responses/TooManyRequests'
         '500':
           $ref: '#/components/responses/ServerError'
+        '503':
+          description: Check-in indisponible.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
 
 components:
 

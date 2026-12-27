@@ -8,6 +8,8 @@ import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
+import static com.ticketflow.ticketservice.service.TicketCheckInAvailability.CANCELLATION_LISTENER_ID;
+
 @Component
 public class BookingCancelledConsumer {
     private static final Logger log = LoggerFactory.getLogger(BookingCancelledConsumer.class);
@@ -19,7 +21,7 @@ public class BookingCancelledConsumer {
         this.service = service;
     }
 
-    @KafkaListener(topics = "${ticket.kafka.booking-cancelled-topic:booking.cancelled}",
+    @KafkaListener(id = CANCELLATION_LISTENER_ID, topics = "${ticket.kafka.booking-cancelled-topic:booking.cancelled}",
             groupId = "${spring.kafka.consumer.group-id:ticket-service}",
             properties = {"auto.offset.reset=earliest", "enable.auto.commit=false"},
             autoStartup = "${ticket.kafka.enabled:true}")

@@ -35,7 +35,7 @@ Le consommateur lit `booking.confirmed` et exige un `bookingLineId` stable pour 
 
 La configuration locale importe Config Server (`http://localhost:8888`, label `main`). Le dépôt séparé [`ticketflow-config`](https://github.com/Yassine-Atiki/ticketflow-config) contient `ticket-service.yml` : port `8084`, datasource `jdbc:postgresql://localhost:5433/ticket_db`, broker `spring.kafka.bootstrap-servers` (variable `KAFKA_BOOTSTRAP_SERVERS`, défaut `localhost:9092`), topic `ticket.kafka.booking-confirmed-topic=booking.confirmed` et groupe `spring.kafka.consumer.group-id=ticket-service`. Dans Compose, utiliser `KAFKA_BOOTSTRAP_SERVERS=kafka:29092`. Vérifier que la mise à jour du dépôt de configuration est disponible sur `main` avant de lancer Ticket.
 
-Les mots de passe, secrets de signature ou jetons doivent venir de la configuration runtime/secrets et ne doivent pas être commités. La cible PostgreSQL est recommandée par le cahier des charges; le détail du schéma et des migrations reste à définir.
+Fournissez `TICKET_DB_PASSWORD` dans l'environnement de Ticket Service. La valeur vient du gestionnaire de secrets ou de votre configuration de lancement locale.
 
 ## Installation et lancement
 
@@ -45,7 +45,7 @@ Depuis la racine, avec un JDK 21 :
 .\mvnw.cmd -B -ntp -pl services/ticket-service -am verify
 ```
 
-Avant le premier lancement ou une mise à niveau, appliquez la [procédure PostgreSQL](db/manual/README.md#prepare-postgresql-before-starting-ticket-service). Elle est requise même si le relais est désactivé. Le service importe la configuration `ticket-service` depuis Config Server sur le label `main`. Fournissez la clé `TICKET_CONTROL_CODE_KEY` dans l'environnement selon le guide, puis démarrez le service :
+Avant le premier lancement ou une mise à niveau, suivez la [procédure PostgreSQL](db/manual/README.md#prepare-postgresql-before-starting-ticket-service). Flyway applique les migrations avant le démarrage des consommateurs Kafka et des API. Fournissez `TICKET_DB_PASSWORD` et `TICKET_CONTROL_CODE_KEY` dans l'environnement, puis démarrez le service :
 
 ```powershell
 .\mvnw.cmd -pl services/ticket-service spring-boot:run
@@ -59,13 +59,13 @@ Le démarrage importe Config Server et nécessite PostgreSQL et Kafka selon la c
 
 Après deux nouvelles tentatives espacées d'une seconde en cas d'échec, `KafkaErrorConfiguration` publie le message rejeté sur le topic d'échec **`booking.confirmed-dlt`**, dans la **même partition** que le message initial (comportement du recoverer par défaut). L'erreur est aussi visible dans les logs du service. Le topic DLT doit exister avec suffisamment de partitions et le service doit pouvoir y publier; surveiller ce topic avant de réinjecter un message corrigé. Un message invalide ne produit pas de billet.
 
-L'ancien schéma d'une base déjà remplie doit être préparé avant l'application du script manuel : voir [`db/manual/README.md`](db/manual/README.md). Sur une base neuve, vérifier que `uk_ticket_booking_line_unit` a été créé avant l'envoi des messages.
+Sur une base existante, vérifiez les données historiques avant la première migration Flyway comme indiqué dans [le guide PostgreSQL](db/manual/README.md#existing-tickets).
 
 ## Communication avec les autres services
 
 Ticket consomme `BookingCancelled` v1 sur `booking.cancelled` (propriété
-`ticket.kafka.booking-cancelled-topic`). La migration 009 est requise avant
-le démarrage. L'annulation est enregistrée par `bookingId` avec l'identifiant
+`ticket.kafka.booking-cancelled-topic`). Flyway applique la migration 009 au
+démarrage. L'annulation est enregistrée par `bookingId` avec l'identifiant
 du message et sa date. Ticket bloque toute confirmation tardive et passe les
 billets `ISSUED` à `CANCELLED`. Les billets `USED` et leur audit sont conservés.
 Les deux traitements verrouillent la même ligne PostgreSQL et supportent le rejeu.
@@ -85,7 +85,9 @@ Le contrat OpenAPI 3.1 se trouve dans [`src/main/resources/static/openapi.yaml`]
 
 `GET /api/v1/me/tickets/{ticketId}` renvoie le code de contrôle au propriétaire. Voir les [migrations et la configuration de la clé](db/manual/README.md#ticket-control-codes). `POST /api/v1/tickets/verify` exige le rôle de realm `ADMIN` et renvoie `ISSUED`, `CANCELLED`, `USED` ou `UNKNOWN` sans modifier le billet. L'émission des billets est déclenchée par Kafka.
 
-Le check-in local exige aussi `ADMIN` et reçoit `{"controlCode": "..."}` sur `POST /api/v1/tickets/check-in`. Il retourne 200 avec `ticketId`, `status` et `usedAt` au premier passage, 404 si le code est inconnu, 409 si le billet est déjà utilisé ou annulé. Les deux opérations partagent la limite de tentatives par administrateur. Appliquer les migrations 006, 007 et 008 avant le démarrage. La trace de chaque check-in réussi contient le sujet JWT administrateur, le billet, une action CHECK_IN et son horodatage. Elle est écrite dans la même transaction. Le service renvoie la corrélation générée dans `X-Correlation-Id`. Cette première version ne contrôle pas les horaires ou le périmètre par événement.
+Le check-in exige aussi `ADMIN` et reçoit `{"controlCode": "..."}` sur `POST /api/v1/tickets/check-in`. Il retourne 200 avec `ticketId`, `status` et `usedAt` au premier passage, 404 si le code est inconnu et 409 si le billet est déjà utilisé ou annulé. Les deux opérations partagent la limite de tentatives par administrateur. La trace de chaque check-in réussi contient le sujet JWT administrateur, le billet, l'action `CHECK_IN` et son horodatage. Elle est écrite dans la même transaction. Le service renvoie la corrélation générée dans `X-Correlation-Id`.
+
+Le check-in répond 503 par défaut. N'activez `TICKET_CHECK_IN_ENABLED=true` qu'après le déploiement du producteur Booking et du consommateur Ticket de `BookingCancelled`, et le traitement des annulations en attente. Le service retourne 503 si le consommateur des annulations est absent ou arrêté, même avec l'option activée.
 
 La vérification applique une limite configurable de 60 demandes valides par minute
 et par sujet ADMIN (`ticket.verification.max-attempts-per-minute`, variable
@@ -104,5 +106,13 @@ Le dépôt contient un test de démarrage et un test du JSON contractuel propos�
 - l’accès d’un client à ses seuls billets, ainsi que les refus sans jeton, avec jeton invalide et pour un autre propriétaire;
 - code invalide, billet déjà utilisé et consommation concurrente du check-in;
 - compatibilité du schéma d’événement et comportement sur message invalide/épuisé.
+
+Pour tester les deux ordres de concurrence entre annulation et check-in avec
+PostgreSQL 17 dans Docker, lancez depuis la racine :
+
+```powershell
+$env:TICKET_POSTGRES_IT = "true"
+.\mvnw.cmd -B -ntp -pl services/ticket-service -am "-Dtest=TicketCancellationPostgresTests" test
+```
 
 Ces cas ne sont pas tous couverts par le code présent. La commande Maven ci-dessus valide le réacteur jusqu’au module; elle ne remplace pas un test d'intégration Kafka/PostgreSQL avec un vrai producteur Booking.

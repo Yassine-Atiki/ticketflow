@@ -9,11 +9,13 @@ import com.ticketflow.ticketservice.security.ControlCodeCipher;
 import com.ticketflow.ticketservice.security.ControlCodeFingerprint;
 import com.ticketflow.ticketservice.security.TicketVerificationRateLimit;
 import com.ticketflow.ticketservice.service.TicketQueryService;
+import com.ticketflow.ticketservice.service.TicketCheckInAvailability;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -22,6 +24,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
@@ -30,7 +33,9 @@ import java.util.UUID;
 import java.time.Instant;
 
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -66,10 +71,25 @@ class TicketControllerSecurityTests {
     @MockitoBean
     private TicketVerificationRateLimit rateLimit;
 
+    @MockitoBean
+    private TicketCheckInAvailability checkInAvailability;
+
     private static final String VERIFY_PATH = "/api/v1/tickets/verify";
     private static final String CHECK_IN_PATH = "/api/v1/tickets/check-in";
     private static final String CODE = "tkt_test_code_123456789012345678901234567890";
     private static final String VERIFY_BODY = "{\"controlCode\":\"" + CODE + "\"}";
+
+    @Test
+    void checkInUnavailableDoesNotConsumeTicketOrCountAttempt() throws Exception {
+        doThrow(new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE)).when(checkInAvailability).requireAvailable();
+
+        mvc.perform(post(CHECK_IN_PATH).contentType(MediaType.APPLICATION_JSON).content(VERIFY_BODY)
+                        .with(jwt().authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON));
+
+        verifyNoInteractions(repository, rateLimit, jdbcTemplate);
+    }
 
     @Test
     void checkInConsumesOnceAndVerificationShowsUsed() throws Exception {

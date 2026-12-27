@@ -1,5 +1,3 @@
-BEGIN;
-
 ALTER TABLE public.tickets ADD COLUMN IF NOT EXISTS used_at timestamptz;
 
 -- Older tickets may have no optimistic-lock version yet.
@@ -13,5 +11,3 @@ ALTER TABLE public.tickets ADD CONSTRAINT tickets_status_check
 ALTER TABLE public.tickets DROP CONSTRAINT IF EXISTS tickets_used_at_check;
 ALTER TABLE public.tickets ADD CONSTRAINT tickets_used_at_check
     CHECK ((status = 'USED') = (used_at IS NOT NULL));
-
-COMMIT;
