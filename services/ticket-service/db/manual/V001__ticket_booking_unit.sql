@@ -1,5 +1,4 @@
--- One-time migration for an existing tickets table; review before applying.
-BEGIN;
+-- Validate existing tickets before adding the booking unit constraint.
 
 ALTER TABLE public.tickets ADD COLUMN IF NOT EXISTS unit_index integer;
 
@@ -46,5 +45,3 @@ BEGIN
         RAISE EXCEPTION 'Existing uk_ticket_booking_line_unit constraint does not match expected columns';
     END IF;
 END $$;
-
-COMMIT;

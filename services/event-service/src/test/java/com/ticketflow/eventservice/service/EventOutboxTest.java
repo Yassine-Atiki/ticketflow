@@ -1,0 +1,213 @@
+package com.ticketflow.eventservice.service;
+
+import com.ticketflow.eventservice.dto.CreateEventRequest;
+import com.ticketflow.eventservice.messaging.EventOutboxPublisher;
+import com.ticketflow.eventservice.persistence.Category;
+import com.ticketflow.eventservice.persistence.Venue;
+import jakarta.persistence.EntityManager;
+import org.apache.kafka.clients.producer.RecordMetadata;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@SpringBootTest(properties = "spring.config.location=classpath:/application-test.properties")
+@ActiveProfiles("test")
+@Transactional
+class EventOutboxTest {
+
+    @Autowired
+    EventService service;
+
+    @Autowired
+    EntityManager em;
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @Autowired
+    ObjectMapper mapper;
+
+    private JsonNode decoded(String json) {
+        var node = mapper.readTree(json);
+        // H2 casts a string parameter to a JSON string; PostgreSQL parses it as an object.
+        return node.isTextual() ? mapper.readTree(node.asText()) : node;
+    }
+
+    private UUID draft() {
+        var category = new Category("Music", "Concerts");
+        var venue = new Venue("Hall", "Address", "City", 200);
+        em.persist(category);
+        em.persist(venue);
+
+        Instant start = Instant.now().plus(7, ChronoUnit.DAYS);
+        var request = new CreateEventRequest(
+                "Concert",
+                "Description",
+                category.getId(),
+                venue.getId(),
+                start,
+                start.plus(2, ChronoUnit.HOURS),
+                null,
+                List.of(new CreateEventRequest.TicketTierRequest(
+                        "Standard", new BigDecimal("100"), "MAD", 50
+                ))
+        );
+
+        UUID id = service.createDraft(request, "org");
+        em.flush();
+        return id;
+    }
+
+    @Test
+    void publishWritesOutboxAndCorrelation() {
+        UUID id = draft();
+        String correlationId = "550E8400-E29B-41D4-A716-446655440000";
+        service.publish(id, "org", false, correlationId);
+        em.flush();
+
+        var row = jdbc.queryForMap(
+                "SELECT event_type, payload, published_at FROM event_outbox WHERE aggregate_id = ?",
+                id
+        );
+        assertThat(row.get("EVENT_TYPE")).isEqualTo("EventPublished");
+        assertThat(row.get("PUBLISHED_AT")).isNull();
+
+        String json = jdbc.queryForObject(
+                "SELECT CAST(payload AS varchar) FROM event_outbox WHERE aggregate_id = ?",
+                String.class, id
+        );
+        var message = decoded(json);
+        assertThat(message.get("eventType").asText()).isEqualTo("EventPublished");
+        assertThat(message.get("schemaVersion").asInt()).isEqualTo(1);
+        assertThat(message.get("aggregateId").asText()).isEqualTo(id.toString());
+        assertThat(message.get("correlationId").asText()).isEqualTo(correlationId);
+        assertThat(message.get("payload").get("status").asText()).isEqualTo("PUBLISHED");
+        assertThat(message.get("eventId").asText()).isNotBlank();
+        assertThat(message.get("occurredAt").asText()).isNotBlank();
+    }
+
+    @Test
+    void closeWritesSecondMessage() {
+        UUID id = draft();
+        service.publish(id, "org", false, "corr-p");
+        service.close(id, "org", false, "corr-c");
+        em.flush();
+
+        assertThat(jdbc.queryForList(
+                "SELECT event_type FROM event_outbox WHERE aggregate_id = ? ORDER BY sequence_id",
+                String.class, id
+        )).containsExactly("EventPublished", "EventClosed");
+
+        String json = jdbc.queryForObject(
+                "SELECT CAST(payload AS varchar) FROM event_outbox WHERE aggregate_id = ? AND event_type = ?",
+                String.class, id, "EventClosed"
+        );
+        var message = decoded(json);
+        String correlationId = message.get("correlationId").asText();
+
+        assertThat(message.get("eventType").asText()).isEqualTo("EventClosed");
+        assertThat(UUID.fromString(correlationId).toString()).isEqualTo(correlationId);
+        assertThat(message.get("payload").get("status").asText()).isEqualTo("CLOSED");
+    }
+
+    @Test
+    void refusedTransitionCreatesNoRow() {
+        UUID id = draft();
+
+        assertThatThrownBy(() -> service.close(id, "org", false, "corr"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_outbox WHERE aggregate_id = ?",
+                Integer.class, id
+        )).isZero();
+    }
+
+    @Test
+    void failedKafkaSendIsRetriedWithSameEventId() {
+        UUID id = draft();
+        service.publish(id, "org", false, "corr");
+
+        UUID eventId = jdbc.queryForObject(
+                "SELECT event_id FROM event_outbox WHERE aggregate_id = ?",
+                UUID.class, id
+        );
+
+        @SuppressWarnings("unchecked")
+        KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
+
+        @SuppressWarnings("unchecked")
+        SendResult<String, String> ack = mock(SendResult.class);
+
+        @SuppressWarnings("unchecked")
+        SendResult<String, String> noAck = mock(SendResult.class);
+
+        var metadata = mock(RecordMetadata.class);
+        when(metadata.hasOffset()).thenReturn(true);
+        when(ack.getRecordMetadata()).thenReturn(metadata);
+        when(noAck.getRecordMetadata()).thenReturn(mock(RecordMetadata.class));
+
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(
+                CompletableFuture.failedFuture(new RuntimeException("broker down")),
+                CompletableFuture.completedFuture(noAck),
+                CompletableFuture.completedFuture(ack)
+        );
+
+        var publisher = new EventOutboxPublisher(jdbc, kafka, "pub-test", "close-test");
+        String publishedAtQuery = "SELECT published_at FROM event_outbox WHERE event_id = ?";
+
+        assertThatThrownBy(publisher::publishNext).isInstanceOf(IllegalStateException.class);
+        assertThat(jdbc.queryForObject(publishedAtQuery, OffsetDateTime.class, eventId)).isNull();
+
+        assertThatThrownBy(publisher::publishNext).isInstanceOf(IllegalStateException.class);
+        assertThat(jdbc.queryForObject(publishedAtQuery, OffsetDateTime.class, eventId)).isNull();
+
+        publisher.publishNext();
+        assertThat(jdbc.queryForObject(publishedAtQuery, OffsetDateTime.class, eventId)).isNotNull();
+
+        var payload = ArgumentCaptor.forClass(String.class);
+        verify(kafka, times(3)).send(eq("pub-test"), eq(id.toString()), payload.capture());
+        assertThat(payload.getAllValues()).hasSize(3).containsOnly(payload.getValue());
+        assertThat(payload.getValue()).contains(eventId.toString());
+    }
+
+    @Test
+    void publishWithoutCorrelationIdGeneratesCanonicalUuid() {
+        UUID id = draft();
+        service.publish(id, "org", false, null);
+        em.flush();
+
+        String json = jdbc.queryForObject(
+                "SELECT CAST(payload AS varchar) FROM event_outbox WHERE aggregate_id = ?",
+                String.class, id
+        );
+        String correlationId = decoded(json).get("correlationId").asText();
+
+        assertThat(UUID.fromString(correlationId).toString()).isEqualTo(correlationId);
+    }
+}

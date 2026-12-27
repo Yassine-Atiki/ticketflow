@@ -23,6 +23,7 @@ class BookingConfirmedContractTests {
             var event = mapper.readValue(new String(input.readAllBytes(), StandardCharsets.UTF_8),
                     BookingConfirmedEvent.class);
             validator.validate(event);
+            assertEquals("payment-order-137", event.correlationId());
             assertEquals(UUID.fromString("3f9d7e26-493b-4d05-8506-63e22ec4623a"),
                     event.payload().lines().getFirst().bookingLineId());
             assertEquals(2, event.payload().lines().getFirst().quantity());

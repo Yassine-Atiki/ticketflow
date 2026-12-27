@@ -12,7 +12,7 @@ import org.springframework.security.web.SecurityFilterChain;
 /**
  * All /api/customers endpoints require a JWT.
  * ADMIN: create, list, delete. Owner or ADMIN: read and update a profile (checked in the controller).
- * Preferences: owner only. Other paths (actuator, swagger, demo config endpoint) stay open.
+ * /me: CUSTOMER role. Preferences: owner only. Other paths (actuator, swagger, demo config endpoint) stay open.
  */
 @Configuration
 public class SecurityConfig {
@@ -23,6 +23,8 @@ public class SecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        // before the generic /api/customers/* rules, which also match "me"
+                        .requestMatchers("/api/customers/me").hasRole("CUSTOMER")
                         .requestMatchers("/api/customers/*/preferences").authenticated()
                         .requestMatchers(HttpMethod.POST, "/api/customers").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/customers").hasRole("ADMIN")
