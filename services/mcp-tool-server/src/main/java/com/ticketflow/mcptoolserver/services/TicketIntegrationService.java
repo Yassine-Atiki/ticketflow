@@ -30,13 +30,13 @@ public class TicketIntegrationService {
         if (status != null) {
             filters.put("status", status);
         }
-        caller.requireBearer("Ticket Service", "mine");
+        caller.requireCustomer("Ticket Service", "mine");
         return tickets.mine(filters, caller);
     }
 
     public Object detail(ToolArguments arguments, CallerContext caller) {
         String ticketId = arguments.requiredUuid("ticketId");
-        caller.requireBearer("Ticket Service", "detail");
+        caller.requireCustomer("Ticket Service", "detail");
         return tickets.detail(ticketId, caller);
     }
 }

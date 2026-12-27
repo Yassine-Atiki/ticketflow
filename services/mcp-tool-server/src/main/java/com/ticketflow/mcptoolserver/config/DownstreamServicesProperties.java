@@ -71,6 +71,8 @@ public class DownstreamServicesProperties {
         private Duration connectTimeout = Duration.ofSeconds(2);
         private Duration responseTimeout = Duration.ofSeconds(5);
         private String idempotencyHeader = "Idempotency-Key";
+        private String audience = "";
+        private boolean forwardAuthorization;
         private Map<String, Operation> operations = new LinkedHashMap<>();
 
         public String getBaseUrl() {
@@ -103,6 +105,22 @@ public class DownstreamServicesProperties {
 
         public void setIdempotencyHeader(String idempotencyHeader) {
             this.idempotencyHeader = idempotencyHeader;
+        }
+
+        public String getAudience() {
+            return audience;
+        }
+
+        public void setAudience(String audience) {
+            this.audience = audience;
+        }
+
+        public boolean isForwardAuthorization() {
+            return forwardAuthorization;
+        }
+
+        public void setForwardAuthorization(boolean forwardAuthorization) {
+            this.forwardAuthorization = forwardAuthorization;
         }
 
         public Map<String, Operation> getOperations() {

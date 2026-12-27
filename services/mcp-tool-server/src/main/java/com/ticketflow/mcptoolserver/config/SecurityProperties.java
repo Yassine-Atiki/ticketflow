@@ -6,16 +6,16 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public class SecurityProperties {
 
     /**
-     * Forwards the inbound Authorization header to downstream services.
-     * The header is not validated here: platform authentication is not implemented yet.
+     * Expected audience of tokens accepted by this MCP server.
+     * Downstream services keep their own audiences; this value is never reused as theirs.
      */
-    private boolean propagateAuthorization = true;
+    private String audience = "mcp-tool-server";
 
-    public boolean isPropagateAuthorization() {
-        return propagateAuthorization;
+    public String getAudience() {
+        return audience;
     }
 
-    public void setPropagateAuthorization(boolean propagateAuthorization) {
-        this.propagateAuthorization = propagateAuthorization;
+    public void setAudience(String audience) {
+        this.audience = audience;
     }
 }

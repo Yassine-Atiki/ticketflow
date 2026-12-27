@@ -17,10 +17,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Import;
 
 @SpringBootTest(
         webEnvironment = WebEnvironment.RANDOM_PORT,
         properties = "spring.config.location=classpath:/application-test.yaml")
+@Import(TestJwtDecoderConfiguration.class)
 @Timeout(30)
 class McpServerStartupTest {
 
@@ -57,66 +59,80 @@ class McpServerStartupTest {
     void registersEveryToolAndPublishesThemOverStreamableHttp() {
         assertThat(server.listTools()).extracting(tool -> tool.name()).containsExactlyElementsOf(TOOL_NAMES);
 
-        try (McpSyncClient client = McpTestClient.connect(port, null)) {
+        try (McpSyncClient client = McpTestClient.connect(port, "Bearer " + TestJwtDecoderConfiguration.CUSTOMER_TOKEN)) {
             assertThat(client.listTools().tools()).extracting(tool -> tool.name()).containsExactlyElementsOf(TOOL_NAMES);
             assertThat(client.getServerInfo().name()).isEqualTo("ticketflow-mcp");
+            assertThat(client.listTools().tools())
+                    .filteredOn(tool -> tool.description().startsWith("AVAILABLE."))
+                    .extracting(tool -> tool.name())
+                    .containsExactly(
+                            "search_events",
+                            "get_event_details",
+                            "get_my_tickets",
+                            "get_my_ticket",
+                            "list_my_bookings",
+                            "get_booking_status",
+                            "get_customer_profile",
+                            "get_customer_preferences");
+            assertThat(client.listTools().tools())
+                    .filteredOn(tool -> tool.description().startsWith("DISABLED."))
+                    .extracting(tool -> tool.name())
+                    .containsExactly(
+                            "create_booking",
+                            "cancel_booking",
+                            "initiate_payment",
+                            "get_payment_status",
+                            "get_payments_by_booking",
+                            "update_customer_preferences");
         }
     }
 
     @Test
-    void unconfirmedEventSearchDoesNotPretendToSucceed() {
-        try (McpSyncClient client = McpTestClient.connect(port, null)) {
+    void mcpRejectsAMissingOrInvalidToken() throws Exception {
+        String initialize = """
+                {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"auth-check","version":"0.0.1"}}}
+                """;
+        HttpClient client = HttpClient.newHttpClient();
+        HttpResponse<String> missing = client.send(mcpRequest("localhost:" + port, initialize, null), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> invalid = client.send(
+                mcpRequest("localhost:" + port, initialize, "Bearer not-a-token"), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(missing.statusCode()).isEqualTo(401);
+        assertThat(invalid.statusCode()).isEqualTo(401);
+    }
+
+    @Test
+    void enabledEventSearchDoesNotPretendToSucceedWhenTheServiceUrlIsMissing() {
+        try (McpSyncClient client = McpTestClient.connect(port, "Bearer " + TestJwtDecoderConfiguration.CUSTOMER_TOKEN)) {
             var result = client.callTool(McpTestClient.call("search_events", Map.of("q", "jazz")));
 
             assertThat(result.isError()).isTrue();
             assertThat(McpTestClient.body(result))
-                    .containsEntry("code", "CONTRACT_NOT_CONFIRMED")
+                    .containsEntry("code", "SERVICE_NOT_CONFIGURED")
                     .containsEntry("status", "ERROR");
         }
     }
 
     @Test
-    void newlyMappedToolsStayDisabledUntilContractsAreConfirmed() {
-        try (McpSyncClient client = McpTestClient.connect(port, "Bearer test-token")) {
-            assertThat(McpTestClient.body(client.callTool(McpTestClient.call(
-                    "get_customer_profile", Map.of("customerId", "42")))))
-                    .containsEntry("code", "CONTRACT_NOT_CONFIRMED");
-            assertThat(McpTestClient.body(client.callTool(McpTestClient.call(
-                    "get_customer_preferences", Map.of("customerId", "42")))))
-                    .containsEntry("code", "CONTRACT_NOT_CONFIRMED");
+    void personalToolsNeedAServiceUrlAndWritesStayDisabled() {
+        try (McpSyncClient client = McpTestClient.connect(port, "Bearer " + TestJwtDecoderConfiguration.CUSTOMER_TOKEN)) {
             assertThat(McpTestClient.body(client.callTool(McpTestClient.call(
                     "update_customer_preferences",
+                    Map.of("language", "fr", "notificationChannel", "EMAIL")))))
+                    .containsEntry("code", "CONFIRMATION_UNAVAILABLE");
+            assertThat(McpTestClient.body(client.callTool(McpTestClient.call(
+                    "create_booking",
                     Map.of(
-                            "customerId", "42",
-                            "language", "fr",
-                            "notificationChannel", "EMAIL",
-                            "userConfirmed", true)))))
-                    .containsEntry("code", "CONTRACT_NOT_CONFIRMED");
-            assertThat(McpTestClient.body(client.callTool(McpTestClient.call(
-                    "list_my_bookings", Map.of()))))
-                    .containsEntry("code", "CONTRACT_NOT_CONFIRMED");
-            assertThat(McpTestClient.body(client.callTool(McpTestClient.call(
-                    "get_my_ticket",
-                    Map.of("ticketId", "7d09ea60-5ba3-4a39-a13b-d5b15055f39c")))))
-                    .containsEntry("code", "CONTRACT_NOT_CONFIRMED");
+                            "eventId", "e4f5a6b7-c8d9-4e0f-a1b2-c3d4e5f6a7b8",
+                            "lines", List.of(Map.of(
+                                    "ticketTierId", "f1e2d3c4-b5a6-4978-8695-a4b3c2d1e0f9",
+                                    "quantity", 1)),
+                            "idempotencyKey", "idem-1")))))
+                    .containsEntry("code", "CONFIRMATION_UNAVAILABLE");
             assertThat(McpTestClient.body(client.callTool(McpTestClient.call(
                     "get_payments_by_booking",
                     Map.of("bookingId", "b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b")))))
                     .containsEntry("code", "CONTRACT_NOT_CONFIRMED");
-        }
-    }
-
-    @Test
-    void createBookingRequiresExplicitConfirmation() {
-        try (McpSyncClient client = McpTestClient.connect(port, null)) {
-            var result = client.callTool(McpTestClient.call("create_booking", Map.of(
-                    "eventId", "e4f5a6b7-c8d9-4e0f-a1b2-c3d4e5f6a7b8",
-                    "lines", List.of(Map.of("ticketTierId", "f1e2d3c4-b5a6-4978-8695-a4b3c2d1e0f9", "quantity", 1)),
-                    "idempotencyKey", "idem-1",
-                    "userConfirmed", false)));
-
-            assertThat(result.isError()).isTrue();
-            assertThat(McpTestClient.body(result)).containsEntry("code", "CONFIRMATION_REQUIRED");
         }
     }
 
@@ -178,20 +194,27 @@ class McpServerStartupTest {
                 """;
         HttpClient client = HttpClient.newHttpClient();
 
-        HttpResponse<String> allowed = client.send(mcpRequest("mcp-tool-server:" + port, initialize), HttpResponse.BodyHandlers.ofString());
-        HttpResponse<String> rejected = client.send(mcpRequest("evil.example", initialize), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> allowed = client.send(
+                mcpRequest("mcp-tool-server:" + port, initialize, "Bearer " + TestJwtDecoderConfiguration.CUSTOMER_TOKEN),
+                HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> rejected = client.send(
+                mcpRequest("evil.example", initialize, "Bearer " + TestJwtDecoderConfiguration.CUSTOMER_TOKEN),
+                HttpResponse.BodyHandlers.ofString());
 
         assertThat(allowed.statusCode()).isEqualTo(200);
         assertThat(rejected.statusCode()).isEqualTo(421);
     }
 
-    private HttpRequest mcpRequest(String host, String body) {
-        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
+    private HttpRequest mcpRequest(String host, String body, String authorization) {
+        var builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
                 .header("Host", host)
                 .header("Content-Type", "application/json")
                 .header("Accept", "application/json, text/event-stream")
-                .POST(HttpRequest.BodyPublishers.ofString(body))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (authorization != null) {
+            builder.header("Authorization", authorization);
+        }
+        return builder.build();
     }
 
     @Test
@@ -201,8 +224,8 @@ class McpServerStartupTest {
         assertThat(schema).containsEntry("additionalProperties", false);
         @SuppressWarnings("unchecked")
         Map<String, Object> properties = (Map<String, Object>) schema.get("properties");
-        assertThat(properties).doesNotContainKeys("cardNumber", "cvv", "amount", "pan", "customerId");
-        assertThat(schema.get("required")).isEqualTo(List.of("bookingId", "userConfirmed", "idempotencyKey"));
+        assertThat(properties).doesNotContainKeys("cardNumber", "cvv", "amount", "pan", "customerId", "userConfirmed");
+        assertThat(schema.get("required")).isEqualTo(List.of("bookingId", "idempotencyKey"));
         @SuppressWarnings("unchecked")
         Map<String, Object> bookingId = (Map<String, Object>) properties.get("bookingId");
         @SuppressWarnings("unchecked")
@@ -225,6 +248,23 @@ class McpServerStartupTest {
     }
 
     @Test
+    void customerToolsDoNotAcceptACallerSuppliedOwner() {
+        var profile = McpTestClient.toolNamed(tools, "get_customer_profile").definition().inputSchema();
+        var preferences = McpTestClient.toolNamed(tools, "get_customer_preferences").definition().inputSchema();
+        var update = McpTestClient.toolNamed(tools, "update_customer_preferences").definition().inputSchema();
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> profileProperties = (Map<String, Object>) profile.get("properties");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> preferenceProperties = (Map<String, Object>) preferences.get("properties");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> updateProperties = (Map<String, Object>) update.get("properties");
+        assertThat(profileProperties).doesNotContainKey("customerId");
+        assertThat(preferenceProperties).doesNotContainKey("customerId");
+        assertThat(updateProperties).doesNotContainKeys("customerId", "marketingOptIn", "userConfirmed");
+    }
+
+    @Test
     void eventDetailsRequireAUuidAndCategoryIdAcceptsInt64() {
         var details = McpTestClient.toolNamed(tools, "get_event_details").definition().inputSchema();
         @SuppressWarnings("unchecked")
@@ -240,5 +280,6 @@ class McpServerStartupTest {
         Map<String, Object> categoryId = (Map<String, Object>) searchProperties.get("categoryId");
         assertThat(categoryId).containsEntry("type", "integer").containsEntry("format", "int64");
         assertThat(categoryId).containsEntry("minimum", 1L).containsEntry("maximum", Long.MAX_VALUE);
+        assertThat(searchProperties).containsKeys("minPrice", "maxPrice");
     }
 }

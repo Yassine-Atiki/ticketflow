@@ -24,6 +24,7 @@ public class PaymentIntegrationService {
             fields.put("provider", provider);
         }
         String idempotencyKey = arguments.requiredPaymentIdempotencyKey();
+        caller.requireAuthenticated("Payment Service", "initiate");
         arguments.requireConfirmation("initiate_payment");
         return payments.initiate(fields, caller, idempotencyKey);
     }

@@ -1,7 +1,6 @@
 package com.ticketflow.mcptoolserver.tools;
 
 import static com.ticketflow.mcptoolserver.tools.ToolDefinitions.UUID_PATTERN;
-import static com.ticketflow.mcptoolserver.tools.ToolSchemas.booleanProperty;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.boundedString;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.objectSchema;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.properties;
@@ -17,31 +16,27 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class PaymentToolConfiguration {
 
-    private static final String CONFIRMATION =
-            "Set userConfirmed to true only after the user explicitly agrees to pay for this booking.";
     private static final String DISABLED =
-            " Payment Service has published this path and has not implemented it, so the call stays disabled.";
+            " DISABLED. Payment Service on develop has no payment controllers, and a write also needs a confirmation bound to the authenticated user, the action and its parameters.";
 
     @Bean
     McpTool initiatePaymentTool(PaymentIntegrationService payments) {
         return tool(payments::initiate, ToolDefinitions.define(
                 "initiate_payment",
-                "Ask Payment Service to initiate payment with POST /api/payments. "
+                "DISABLED. Initiate payment with POST /api/payments. "
                         + "The body is bookingId and an optional provider. The amount comes from the booking. "
                         + "Idempotency-Key is required by the payment contract. "
-                        + CONFIRMATION
-                        + " Card numbers, CVV and other payment credentials are rejected. "
-                        + "A successful tool result means Payment Service accepted the request, not that money was captured."
+                        + "Card numbers, CVV and other payment credentials are rejected. "
+                        + "A successful tool result would mean Payment Service accepted the request, not that money was captured."
                         + DISABLED,
                 objectSchema(properties(
                         "bookingId", stringProperty("Booking identifier. The payment contract requires a UUID.", UUID_PATTERN),
                         "provider", stringProperty("Optional payment provider. The contract example is SIMULATED."),
-                        "userConfirmed", booleanProperty(CONFIRMATION),
                         "idempotencyKey", boundedString(
                                 "Required Idempotency-Key value. The payment contract allows 1 to 255 characters.",
                                 1,
                                 255)),
-                        List.of("bookingId", "userConfirmed", "idempotencyKey")),
+                        List.of("bookingId", "idempotencyKey")),
                 false, false, false), 70);
     }
 
@@ -49,7 +44,7 @@ public class PaymentToolConfiguration {
     McpTool getPaymentStatusTool(PaymentIntegrationService payments) {
         return tool(payments::status, ToolDefinitions.define(
                 "get_payment_status",
-                "Retrieve one payment with GET /api/payments/{id}. The returned status is not interpreted as capture."
+                "DISABLED. Retrieve one payment with GET /api/payments/{id}. The returned status is not interpreted as capture."
                         + DISABLED,
                 objectSchema(properties(
                         "paymentId", stringProperty("Payment identifier. The payment contract requires a UUID.", UUID_PATTERN)),
@@ -61,7 +56,7 @@ public class PaymentToolConfiguration {
     McpTool getPaymentsByBookingTool(PaymentIntegrationService payments) {
         return tool(payments::byBooking, ToolDefinitions.define(
                 "get_payments_by_booking",
-                "List payments for a booking with GET /api/payments/booking/{bookingId}. "
+                "DISABLED. List payments for a booking with GET /api/payments/booking/{bookingId}. "
                         + "The returned statuses are not interpreted as capture."
                         + DISABLED,
                 objectSchema(properties(

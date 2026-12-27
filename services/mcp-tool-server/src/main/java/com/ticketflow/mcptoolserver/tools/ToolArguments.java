@@ -35,10 +35,7 @@ public final class ToolArguments {
     }
 
     public void requireConfirmation(String operation) {
-        Object value = arguments.get("userConfirmed");
-        if (!(value instanceof Boolean confirmed) || !confirmed) {
-            throw new ToolFailureException(ToolFailure.confirmationRequired(operation));
-        }
+        throw new ToolFailureException(ToolFailure.confirmationUnavailable(operation));
     }
 
     public String requiredId(String name) {
@@ -115,6 +112,27 @@ public final class ToolArguments {
             return null;
         }
         return boundedInt(name, minimum, maximum);
+    }
+
+    public Double optionalDecimal(String name, double minimum) {
+        if (!arguments.containsKey(name) || arguments.get(name) == null) {
+            return null;
+        }
+        Object value = arguments.get(name);
+        double number;
+        if (value instanceof Integer integer) {
+            number = integer.doubleValue();
+        } else if (value instanceof Long longValue) {
+            number = longValue.doubleValue();
+        } else if (value instanceof Double doubleValue) {
+            number = doubleValue;
+        } else {
+            throw new ToolFailureException(ToolFailure.invalid(name + " must be a number."));
+        }
+        if (!Double.isFinite(number) || number < minimum) {
+            throw new ToolFailureException(ToolFailure.invalid(name + " must be at least " + minimum + "."));
+        }
+        return number;
     }
 
     public Long optionalLong(String name, long minimum, long maximum) {

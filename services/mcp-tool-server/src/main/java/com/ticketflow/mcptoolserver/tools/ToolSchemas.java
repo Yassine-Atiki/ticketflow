@@ -53,6 +53,10 @@ public final class ToolSchemas {
                 "maximum", maximum);
     }
 
+    public static Map<String, Object> numberProperty(String description, double minimum) {
+        return Map.of("type", "number", "description", description, "minimum", minimum);
+    }
+
     public static Map<String, Object> booleanProperty(String description) {
         return Map.of("type", "boolean", "description", description);
     }

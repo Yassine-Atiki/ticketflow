@@ -3,7 +3,6 @@ package com.ticketflow.mcptoolserver.tools;
 import static com.ticketflow.mcptoolserver.tools.ToolDefinitions.IDEMPOTENCY_PATTERN;
 import static com.ticketflow.mcptoolserver.tools.ToolDefinitions.UUID_PATTERN;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.arrayProperty;
-import static com.ticketflow.mcptoolserver.tools.ToolSchemas.booleanProperty;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.enumProperty;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.integerProperty;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.objectSchema;
@@ -20,20 +19,19 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class BookingToolConfiguration {
 
-    private static final String CONFIRMATION =
-            "Set userConfirmed to true only after the user explicitly agrees to this change in the conversation.";
     private static final String DISABLED =
-            " Booking Service has published this path and has not implemented it, so a confirmed call stays disabled.";
+            " DISABLED. This write stays blocked until a confirmation is bound to the authenticated user, "
+                    + "the exact action and its parameters, with replay protection. "
+                    + "A client-supplied userConfirmed flag is not accepted.";
 
     @Bean
     McpTool createBookingTool(BookingIntegrationService bookings) {
         return tool(bookings::create, ToolDefinitions.define(
                 "create_booking",
-                "Ask Booking Service to create a booking with POST /api/v1/bookings. "
+                "DISABLED. Create a booking with POST /api/v1/bookings. "
                         + "The body is eventId plus lines of ticketTierId and quantity. "
-                        + "The caller is the bearer token subject, not a customerId argument. "
+                        + "The caller is the validated token subject, not a customerId argument. "
                         + "Idempotency-Key is required by the booking contract. "
-                        + CONFIRMATION
                         + DISABLED,
                 objectSchema(properties(
                         "eventId", stringProperty("Event identifier. The booking contract requires a UUID.", UUID_PATTERN),
@@ -43,9 +41,8 @@ public class BookingToolConfiguration {
                                         "ticketTierId", stringProperty("Ticket tier identifier. The booking contract requires a UUID.", UUID_PATTERN),
                                         "quantity", integerProperty("Quantity for this tier. The booking contract caps a line at 10.", 1, 10)),
                                         List.of("ticketTierId", "quantity"))),
-                        "userConfirmed", booleanProperty(CONFIRMATION),
                         "idempotencyKey", stringProperty("Required Idempotency-Key value.", IDEMPOTENCY_PATTERN)),
-                        List.of("eventId", "lines", "userConfirmed", "idempotencyKey")),
+                        List.of("eventId", "lines", "idempotencyKey")),
                 false, false, false), 40);
     }
 
@@ -53,9 +50,9 @@ public class BookingToolConfiguration {
     McpTool listMyBookingsTool(BookingIntegrationService bookings) {
         return tool(bookings::mine, ToolDefinitions.define(
                 "list_my_bookings",
-                "List bookings for the authenticated caller through GET /api/v1/me/bookings. "
-                        + "The owner is the bearer token subject. This tool does not accept a customer id."
-                        + DISABLED,
+                "AVAILABLE. List bookings for the authenticated caller through GET /api/v1/me/bookings. "
+                        + "The owner is the validated token subject. This tool does not accept a customer id. "
+                        + "The token is forwarded only when its audience includes booking-service.",
                 objectSchema(properties(
                         "status", enumProperty(
                                 "Optional booking status filter.",
@@ -70,8 +67,9 @@ public class BookingToolConfiguration {
     McpTool getBookingStatusTool(BookingIntegrationService bookings) {
         return tool(bookings::status, ToolDefinitions.define(
                 "get_booking_status",
-                "Retrieve one booking with GET /api/v1/bookings/{id}. The booking must belong to the bearer token subject."
-                        + DISABLED,
+                "AVAILABLE. Retrieve one booking with GET /api/v1/bookings/{id}. "
+                        + "The booking must belong to the validated token subject. "
+                        + "The token is forwarded only when its audience includes booking-service.",
                 objectSchema(properties(
                         "bookingId", stringProperty("Booking identifier. The booking contract requires a UUID.", UUID_PATTERN)),
                         List.of("bookingId")),
@@ -82,16 +80,14 @@ public class BookingToolConfiguration {
     McpTool cancelBookingTool(BookingIntegrationService bookings) {
         return tool(bookings::cancel, ToolDefinitions.define(
                 "cancel_booking",
-                "Ask Booking Service to cancel a booking with POST /api/v1/bookings/{id}/cancel. "
-                        + "The body may contain a reason. The caller is the bearer token subject. "
-                        + CONFIRMATION
+                "DISABLED. Cancel a booking with POST /api/v1/bookings/{id}/cancel. "
+                        + "The body may contain a reason. The caller is the validated token subject. "
                         + DISABLED,
                 objectSchema(properties(
                         "bookingId", stringProperty("Booking identifier. The booking contract requires a UUID.", UUID_PATTERN),
                         "reason", stringProperty("Optional cancellation reason, at most 255 characters."),
-                        "userConfirmed", booleanProperty(CONFIRMATION),
                         "idempotencyKey", stringProperty("Optional idempotency key. The cancel contract does not require one.", IDEMPOTENCY_PATTERN)),
-                        List.of("bookingId", "userConfirmed")),
+                        List.of("bookingId")),
                 false, true, false), 60);
     }
 

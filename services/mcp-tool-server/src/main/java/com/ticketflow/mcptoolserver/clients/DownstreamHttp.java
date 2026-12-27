@@ -3,7 +3,6 @@ package com.ticketflow.mcptoolserver.clients;
 import com.ticketflow.mcptoolserver.config.DownstreamServicesProperties;
 import com.ticketflow.mcptoolserver.config.DownstreamServicesProperties.Operation;
 import com.ticketflow.mcptoolserver.config.DownstreamServicesProperties.Service;
-import com.ticketflow.mcptoolserver.config.SecurityProperties;
 import com.ticketflow.mcptoolserver.exceptions.ToolFailure;
 import com.ticketflow.mcptoolserver.exceptions.ToolFailureException;
 import com.ticketflow.mcptoolserver.security.CallerContext;
@@ -46,13 +45,11 @@ public class DownstreamHttp implements ServiceInvoker {
     };
 
     private final DownstreamServicesProperties services;
-    private final SecurityProperties security;
     private final McpJsonMapper jsonMapper = McpJsonDefaults.getMapper();
     private final Map<String, RestClient> clients = new ConcurrentHashMap<>();
 
-    public DownstreamHttp(DownstreamServicesProperties services, SecurityProperties security) {
+    public DownstreamHttp(DownstreamServicesProperties services) {
         this.services = services;
-        this.security = security;
     }
 
     @Override
@@ -71,6 +68,9 @@ public class DownstreamHttp implements ServiceInvoker {
                     serviceName,
                     operationName,
                     serviceName + " operation " + operationName + " is not configured."));
+        }
+        if (SensitiveOperations.blocked(serviceKey, operationName)) {
+            throw new ToolFailureException(ToolFailure.confirmationUnavailable(operationName));
         }
         if (!operation.isContractConfirmed()) {
             throw new ToolFailureException(ToolFailure.contractNotConfirmed(serviceName, operationName));
@@ -152,7 +152,12 @@ public class DownstreamHttp implements ServiceInvoker {
             String idempotencyKey,
             String serviceName,
             String operationName) {
-        if (security.isPropagateAuthorization() && caller.hasAuthorization()) {
+        if (service.isForwardAuthorization()) {
+            caller.requireAuthenticated(serviceName, operationName);
+            String audience = service.getAudience();
+            if (audience != null && !audience.isBlank()) {
+                caller.requireAudience(serviceName, operationName, audience);
+            }
             String authorization = caller.authorizationHeader();
             if (authorization.length() > 4096 || authorization.indexOf('\r') >= 0 || authorization.indexOf('\n') >= 0) {
                 throw new ToolFailureException(ToolFailure.authenticationFailed(serviceName, operationName, 400));

@@ -4,11 +4,11 @@ info:
   version: 0.0.1-SNAPSHOT
   description: >
     HTTP surface of the MCP tool server. Tool calls use the MCP Streamable HTTP
-    endpoint. GET /api/tools lists the registered tools and does not execute them.
-    Downstream booking, payment, event, ticket, preference and customer profile
-    calls stay disabled. Profile stays off until a verified identity can authorize
-    the requested customer. Write calls stay off until confirmation is bound to
-    the action and its exact parameters.
+    endpoint, which requires a Keycloak JWT for audience mcp-tool-server.
+    GET /api/tools lists the registered tools and does not execute them.
+    Available tools are search_events, get_event_details, ticket and booking
+    reads, get_customer_profile and get_customer_preferences.
+    Write tools and payment tools stay disabled.
 servers:
   - url: http://localhost:8090
     description: Local MCP tool server
@@ -19,6 +19,7 @@ paths:
       summary: List registered MCP tools
       description: >
         Returns each tool name, description, JSON Schema input and hint flags.
+        Descriptions start with AVAILABLE or DISABLED.
         Invoke a tool through MCP at /mcp. This endpoint does not call downstream services.
       responses:
         '200':
@@ -36,7 +37,11 @@ paths:
       description: >
         JSON-RPC endpoint for MCP initialize, tools/list and tools/call.
         The Host header must be localhost, 127.0.0.1 or mcp-tool-server.
+        A Bearer JWT is required. This server validates signature, expiry,
+        issuer and audience mcp-tool-server.
         This is not a REST facade for the downstream TicketFlow APIs.
+      security:
+        - bearerAuth: []
       parameters:
         - name: Host
           in: header
@@ -45,8 +50,8 @@ paths:
             type: string
         - name: Authorization
           in: header
-          required: false
-          description: Forwarded to downstream services when present. This server does not validate the token.
+          required: true
+          description: Keycloak access token for audience mcp-tool-server.
           schema:
             type: string
       responses:
@@ -54,9 +59,16 @@ paths:
           description: JSON-RPC response, sometimes as text/event-stream
         '202':
           description: Accepted MCP notification
+        '401':
+          description: Missing or invalid JWT
         '421':
           description: Host or Origin was rejected
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   schemas:
     ToolDescription:
       type: object

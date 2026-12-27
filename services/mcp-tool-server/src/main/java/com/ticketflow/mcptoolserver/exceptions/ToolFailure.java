@@ -12,13 +12,19 @@ public record ToolFailure(
     }
 
     public static ToolFailure confirmationRequired(String operation) {
+        return confirmationUnavailable(operation);
+    }
+
+    public static ToolFailure confirmationUnavailable(String operation) {
         return new ToolFailure(
-                "CONFIRMATION_REQUIRED",
+                "CONFIRMATION_UNAVAILABLE",
                 null,
                 operation,
-                "The operation was not executed. Ask the user to confirm "
+                "The operation was not executed. "
                         + operation
-                        + " explicitly, then call the tool again with userConfirmed set to true.",
+                        + " stays disabled until a confirmation is bound to the authenticated user, "
+                        + "the exact action and its parameters, with replay protection. "
+                        + "A client-supplied userConfirmed flag is not accepted.",
                 null);
     }
 
@@ -59,7 +65,29 @@ public record ToolFailure(
                 "AUTHENTICATION_FAILED",
                 service,
                 operation,
-                service + " identifies the caller from the bearer token. No Authorization header was present, so the call was not sent.",
+                service + " requires a validated bearer token. The call was not sent.",
+                null);
+    }
+
+    public static ToolFailure insufficientRole(String service, String operation, String role) {
+        return new ToolFailure(
+                "AUTHENTICATION_FAILED",
+                service,
+                operation,
+                service + " requires realm role " + role + ". The call was not sent.",
+                403);
+    }
+
+    public static ToolFailure audienceMismatch(String service, String operation, String audience) {
+        return new ToolFailure(
+                "AUTHENTICATION_FAILED",
+                service,
+                operation,
+                "The caller token audience does not include "
+                        + audience
+                        + ". The MCP token is not forwarded to "
+                        + service
+                        + ".",
                 null);
     }
 

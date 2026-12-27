@@ -11,8 +11,8 @@ public class CustomerServiceClient extends HttpServiceClient {
         super("customer", invoker);
     }
 
-    public Object profile(String customerId, CallerContext caller) {
-        return get("profile", Map.of("customerId", customerId), Map.of(), caller);
+    public Object profile(CallerContext caller) {
+        return get("profile", Map.of(), Map.of(), caller);
     }
 
     public Object preferencesGet(String customerId, CallerContext caller) {

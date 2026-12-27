@@ -21,14 +21,14 @@ public class BookingIntegrationService {
         fields.put("eventId", arguments.requiredUuid("eventId"));
         fields.put("lines", arguments.requiredBookingLines());
         String idempotencyKey = arguments.requiredIdempotencyKey();
+        caller.requireCustomer("Booking Service", "create");
         arguments.requireConfirmation("create_booking");
-        caller.requireBearer("Booking Service", "create");
         return bookings.create(fields, caller, idempotencyKey);
     }
 
     public Object status(ToolArguments arguments, CallerContext caller) {
         String bookingId = arguments.requiredUuid("bookingId");
-        caller.requireBearer("Booking Service", "status");
+        caller.requireCustomer("Booking Service", "status");
         return bookings.status(bookingId, caller);
     }
 
@@ -40,8 +40,8 @@ public class BookingIntegrationService {
             fields.put("reason", reason);
         }
         String idempotencyKey = arguments.optionalIdempotencyKey();
+        caller.requireCustomer("Booking Service", "cancel");
         arguments.requireConfirmation("cancel_booking");
-        caller.requireBearer("Booking Service", "cancel");
         return bookings.cancel(bookingId, fields, caller, idempotencyKey);
     }
 
@@ -59,7 +59,7 @@ public class BookingIntegrationService {
         if (size != null) {
             filters.put("size", size);
         }
-        caller.requireBearer("Booking Service", "mine");
+        caller.requireCustomer("Booking Service", "mine");
         return bookings.mine(filters, caller);
     }
 }

@@ -1,8 +1,8 @@
 package com.ticketflow.mcptoolserver.clients;
 
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
-import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
@@ -15,7 +15,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.ticketflow.mcptoolserver.config.DownstreamServicesProperties;
 import com.ticketflow.mcptoolserver.config.DownstreamServicesProperties.Operation;
-import com.ticketflow.mcptoolserver.config.SecurityProperties;
 import com.ticketflow.mcptoolserver.exceptions.ToolFailureException;
 import com.ticketflow.mcptoolserver.security.CallerContext;
 import java.time.Duration;
@@ -25,6 +24,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 class DownstreamHttpTest {
+
+    private static final CallerContext CUSTOMER = CallerContext.customer(
+            "Bearer test-token", "mcp-tool-server", "customer-service", "ticket-service", "booking-service");
 
     private WireMockServer wireMock;
 
@@ -51,35 +53,18 @@ class DownstreamHttpTest {
     }
 
     @Test
-    void doesNotCallUnconfirmedPreferencesOrTicketDetail() {
+    void sensitiveWritesStayBlockedEvenWhenTheContractFlagIsTrue() {
         DownstreamServicesProperties properties = new DownstreamServicesProperties();
-        properties.getCustomer().setBaseUrl(wireMock.baseUrl());
-        properties.getCustomer().getOperations().put(
-                "preferencesGet",
-                operation("GET", "/api/customers/{id}/preferences", false));
-        properties.getTicket().setBaseUrl(wireMock.baseUrl());
-        properties.getTicket().getOperations().put(
-                "detail",
-                operation("GET", "/api/v1/me/tickets/{ticketId}", false));
-        DownstreamHttp http = new DownstreamHttp(properties, new SecurityProperties());
+        properties.getBooking().setBaseUrl(wireMock.baseUrl());
+        properties.getBooking().getOperations().put("create", operation("POST", "/api/v1/bookings", true));
+        DownstreamHttp http = new DownstreamHttp(properties);
 
         assertThatThrownBy(() -> http.invoke(
-                "customer", "preferencesGet", Map.of("id", "42"), Map.of(), CallerContext.anonymous(), null))
+                "booking", "create", Map.of(), Map.of("eventId", "evt-1"), CUSTOMER, "idem-1"))
                 .isInstanceOf(ToolFailureException.class)
                 .extracting(ex -> ((ToolFailureException) ex).failure().code())
-                .isEqualTo("CONTRACT_NOT_CONFIRMED");
-        assertThatThrownBy(() -> http.invoke(
-                "ticket",
-                "detail",
-                Map.of("ticketId", "7d09ea60-5ba3-4a39-a13b-d5b15055f39c"),
-                Map.of(),
-                new CallerContext("Bearer test-token"),
-                null))
-                .isInstanceOf(ToolFailureException.class)
-                .extracting(ex -> ((ToolFailureException) ex).failure().code())
-                .isEqualTo("CONTRACT_NOT_CONFIRMED");
-        wireMock.verify(0, getRequestedFor(urlEqualTo("/api/customers/42/preferences")));
-        wireMock.verify(0, getRequestedFor(urlEqualTo("/api/v1/me/tickets/7d09ea60-5ba3-4a39-a13b-d5b15055f39c")));
+                .isEqualTo("CONFIRMATION_UNAVAILABLE");
+        wireMock.verify(0, postRequestedFor(urlEqualTo("/api/v1/bookings")));
     }
 
     @Test
@@ -94,10 +79,12 @@ class DownstreamHttpTest {
         properties.getTicket().setBaseUrl(wireMock.baseUrl());
         properties.getTicket().setConnectTimeout(Duration.ofMillis(500));
         properties.getTicket().setResponseTimeout(Duration.ofSeconds(2));
+        properties.getTicket().setAudience("ticket-service");
+        properties.getTicket().setForwardAuthorization(true);
         properties.getTicket().getOperations().put(
                 "detail",
                 operation("GET", "/api/v1/me/tickets/{ticketId}", true));
-        DownstreamHttp http = new DownstreamHttp(properties, new SecurityProperties());
+        DownstreamHttp http = new DownstreamHttp(properties);
 
         @SuppressWarnings("unchecked")
         Map<String, Object> body = (Map<String, Object>) http.invoke(
@@ -105,7 +92,7 @@ class DownstreamHttpTest {
                 "detail",
                 Map.of("ticketId", "7d09ea60-5ba3-4a39-a13b-d5b15055f39c"),
                 Map.of(),
-                new CallerContext("Bearer test-token"),
+                CUSTOMER,
                 null);
 
         assertThat(body).containsEntry("status", "ISSUED");
@@ -113,8 +100,8 @@ class DownstreamHttpTest {
     }
 
     @Test
-    void returnsTheDownstreamPayloadAndForwardsAuthorization() {
-        wireMock.stubFor(get(urlEqualTo("/api/customers/42"))
+    void returnsTheCustomerProfileAndForwardsAuthorizationWhenTheAudienceMatches() {
+        wireMock.stubFor(get(urlEqualTo("/api/customers/me"))
                 .withHeader("Authorization", equalTo("Bearer test-token"))
                 .willReturn(aResponse()
                         .withHeader("Content-Type", "application/json")
@@ -123,13 +110,7 @@ class DownstreamHttpTest {
                                 """)));
         DownstreamHttp http = client(true, Duration.ofSeconds(2));
 
-        Object body = http.invoke(
-                "customer",
-                "profile",
-                Map.of("customerId", "42"),
-                Map.of(),
-                new CallerContext("Bearer test-token"),
-                null);
+        Object body = http.invoke("customer", "profile", Map.of(), Map.of(), CUSTOMER, null);
 
         assertThat(body).isEqualTo(Map.of(
                 "id", 42,
@@ -140,13 +121,37 @@ class DownstreamHttpTest {
     }
 
     @Test
+    void doesNotForwardATokenWhoseAudienceDoesNotMatchTheTargetService() {
+        DownstreamHttp http = client(true, Duration.ofSeconds(2));
+        CallerContext mcpOnly = CallerContext.customer("Bearer mcp-only", "mcp-tool-server");
+
+        assertThatThrownBy(() -> http.invoke("customer", "profile", Map.of(), Map.of(), mcpOnly, null))
+                .isInstanceOf(ToolFailureException.class)
+                .extracting(ex -> ((ToolFailureException) ex).failure().code())
+                .isEqualTo("AUTHENTICATION_FAILED");
+        wireMock.verify(0, getRequestedFor(urlEqualTo("/api/customers/me")));
+    }
+
+    @Test
+    void eventSearchDoesNotForwardTheCallerToken() {
+        wireMock.stubFor(get(urlEqualTo("/api/v1/events?q=jazz"))
+                .willReturn(aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"content\":[]}")));
+        DownstreamHttp http = client(true, Duration.ofSeconds(2));
+
+        http.invoke("event", "search", Map.of(), Map.of("q", "jazz"), CUSTOMER, null);
+
+        wireMock.verify(getRequestedFor(urlEqualTo("/api/v1/events?q=jazz")).withHeader("Authorization", absent()));
+    }
+
+    @Test
     void reportsAuthenticationFailureWithoutTheResponseBody() {
-        wireMock.stubFor(get(urlEqualTo("/api/customers/42"))
+        wireMock.stubFor(get(urlEqualTo("/api/customers/me"))
                 .willReturn(aResponse().withStatus(401).withBody("{\"token\":\"super-secret\"}")));
         DownstreamHttp http = client(true, Duration.ofSeconds(2));
 
-        assertThatThrownBy(() -> http.invoke(
-                "customer", "profile", Map.of("customerId", "42"), Map.of(), CallerContext.anonymous(), null))
+        assertThatThrownBy(() -> http.invoke("customer", "profile", Map.of(), Map.of(), CUSTOMER, null))
                 .isInstanceOf(ToolFailureException.class)
                 .satisfies(ex -> {
                     var failure = ((ToolFailureException) ex).failure();
@@ -158,20 +163,26 @@ class DownstreamHttpTest {
 
     @Test
     void reportsHttpErrorsFromProblemDetails() {
-        wireMock.stubFor(post(urlEqualTo("/api/payments"))
+        wireMock.stubFor(get(urlEqualTo("/api/v1/bookings/b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b"))
                 .willReturn(aResponse()
                         .withStatus(409)
                         .withHeader("Content-Type", "application/problem+json")
                         .withBody("{\"title\":\"Conflict\",\"detail\":\"Booking is not payable\"}")));
-        DownstreamHttp http = client(true, Duration.ofSeconds(2));
+        DownstreamServicesProperties properties = new DownstreamServicesProperties();
+        properties.getBooking().setBaseUrl(wireMock.baseUrl());
+        properties.getBooking().setAudience("booking-service");
+        properties.getBooking().setForwardAuthorization(true);
+        properties.getBooking().getOperations().put(
+                "status", operation("GET", "/api/v1/bookings/{id}", true));
+        DownstreamHttp http = new DownstreamHttp(properties);
 
         assertThatThrownBy(() -> http.invoke(
-                "payment",
-                "initiate",
+                "booking",
+                "status",
+                Map.of("id", "b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b"),
                 Map.of(),
-                Map.of("bookingId", "book-1"),
-                CallerContext.anonymous(),
-                "idem-9"))
+                CUSTOMER,
+                null))
                 .isInstanceOf(ToolFailureException.class)
                 .satisfies(ex -> {
                     var failure = ((ToolFailureException) ex).failure();
@@ -179,39 +190,6 @@ class DownstreamHttpTest {
                     assertThat(failure.httpStatus()).isEqualTo(409);
                     assertThat(failure.message()).contains("Booking is not payable");
                 });
-        wireMock.verify(postRequestedFor(urlEqualTo("/api/payments"))
-                .withHeader("Idempotency-Key", equalTo("idem-9"))
-                .withRequestBody(equalToJson("{\"bookingId\":\"book-1\"}")));
-    }
-
-    @Test
-    void reportsBookingStyleErrorCodeAndMessage() {
-        wireMock.stubFor(post(urlEqualTo("/api/v1/bookings"))
-                .willReturn(aResponse()
-                        .withStatus(409)
-                        .withHeader("Content-Type", "application/json")
-                        .withBody("{\"code\":\"INSUFFICIENT_CAPACITY\",\"message\":\"Not enough seats\"}")));
-        DownstreamServicesProperties properties = new DownstreamServicesProperties();
-        Operation create = operation("POST", "/api/v1/bookings", true);
-        create.setBody(Map.of("eventId", "eventId"));
-        properties.getBooking().setBaseUrl(wireMock.baseUrl());
-        properties.getBooking().setConnectTimeout(Duration.ofMillis(500));
-        properties.getBooking().setResponseTimeout(Duration.ofSeconds(2));
-        properties.getBooking().setIdempotencyHeader("Idempotency-Key");
-        properties.getBooking().getOperations().put("create", create);
-        DownstreamHttp http = new DownstreamHttp(properties, new SecurityProperties());
-
-        assertThatThrownBy(() -> http.invoke(
-                "booking",
-                "create",
-                Map.of(),
-                Map.of("eventId", "evt-1"),
-                CallerContext.anonymous(),
-                null))
-                .isInstanceOf(ToolFailureException.class)
-                .satisfies(ex -> assertThat(((ToolFailureException) ex).failure().message())
-                        .contains("INSUFFICIENT_CAPACITY")
-                        .contains("Not enough seats"));
     }
 
     @Test
@@ -248,16 +226,14 @@ class DownstreamHttpTest {
 
     private DownstreamHttp client(boolean contractConfirmed, Duration responseTimeout) {
         DownstreamServicesProperties properties = new DownstreamServicesProperties();
-        configure(properties.getCustomer(), "/api/customers/{customerId}", "GET", contractConfirmed, responseTimeout, Map.of(), Map.of());
+        configure(properties.getCustomer(), "/api/customers/me", "GET", contractConfirmed, responseTimeout, Map.of(), Map.of());
+        properties.getCustomer().setAudience("customer-service");
+        properties.getCustomer().setForwardAuthorization(true);
         configure(properties.getPayment(), "/api/payments/{paymentId}", "GET", contractConfirmed, responseTimeout, Map.of(), Map.of());
-        Operation initiate = operation("POST", "/api/payments", contractConfirmed);
-        initiate.setBody(Map.of("bookingId", "bookingId"));
-        properties.getPayment().getOperations().put("initiate", initiate);
-        properties.getPayment().setBaseUrl(wireMock.baseUrl());
-        configure(properties.getEvent(), "/api/events", "GET", contractConfirmed, responseTimeout, Map.of("keyword", "q"), Map.of());
-        SecurityProperties security = new SecurityProperties();
-        security.setPropagateAuthorization(true);
-        return new DownstreamHttp(properties, security);
+        properties.getPayment().setForwardAuthorization(false);
+        configure(properties.getEvent(), "/api/v1/events", "GET", contractConfirmed, responseTimeout, Map.of("q", "q"), Map.of());
+        properties.getEvent().setForwardAuthorization(false);
+        return new DownstreamHttp(properties);
     }
 
     private void configure(
@@ -273,9 +249,6 @@ class DownstreamHttpTest {
         service.setResponseTimeout(responseTimeout);
         service.setIdempotencyHeader("Idempotency-Key");
         String operationName = path.contains("customers") ? "profile" : path.contains("payments/{") ? "status" : "search";
-        if ("/api/payments".equals(path)) {
-            operationName = "initiate";
-        }
         service.getOperations().put(operationName, operation(method, path, contractConfirmed, query, body));
     }
 

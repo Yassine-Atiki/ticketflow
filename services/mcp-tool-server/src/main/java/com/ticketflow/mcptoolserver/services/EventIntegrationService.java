@@ -26,6 +26,14 @@ public class EventIntegrationService {
         putIfPresent(filters, "city", arguments.optionalText("city"));
         putIfPresent(filters, "dateFrom", arguments.optionalDate("dateFrom"));
         putIfPresent(filters, "dateTo", arguments.optionalDate("dateTo"));
+        Double minPrice = arguments.optionalDecimal("minPrice", 0);
+        if (minPrice != null) {
+            filters.put("minPrice", minPrice);
+        }
+        Double maxPrice = arguments.optionalDecimal("maxPrice", 0);
+        if (maxPrice != null) {
+            filters.put("maxPrice", maxPrice);
+        }
         Integer page = arguments.optionalInt("page", 0, 10_000);
         if (page != null) {
             filters.put("page", page);

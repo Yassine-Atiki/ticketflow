@@ -16,16 +16,13 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class TicketToolConfiguration {
 
-    private static final String DISABLED =
-            " Ticket Service has published the contract and has not implemented the endpoint, so the call stays disabled.";
-
     @Bean
     McpTool getMyTicketsTool(TicketIntegrationService tickets) {
         return tool(tickets::mine, ToolDefinitions.define(
                 "get_my_tickets",
-                "List tickets for the authenticated caller through GET /api/v1/me/tickets. "
-                        + "The owner is the bearer token subject. This tool does not accept a customer id."
-                        + DISABLED,
+                "AVAILABLE. List tickets for the authenticated caller through GET /api/v1/me/tickets. "
+                        + "The owner is the validated token subject. This tool does not accept a customer id. "
+                        + "The token is forwarded only when its audience includes ticket-service.",
                 objectSchema(properties(
                         "page", integerProperty("Zero-based page index.", 0, 10_000),
                         "size", integerProperty("Page size.", 1, 100),
@@ -38,10 +35,10 @@ public class TicketToolConfiguration {
     McpTool getMyTicketTool(TicketIntegrationService tickets) {
         return tool(tickets::detail, ToolDefinitions.define(
                 "get_my_ticket",
-                "Retrieve one ticket for the authenticated caller through GET /api/v1/me/tickets/{ticketId}. "
-                        + "The owner is the bearer token subject. "
-                        + "controlCode is redacted before the result reaches the assistant."
-                        + DISABLED,
+                "AVAILABLE. Retrieve one ticket for the authenticated caller through GET /api/v1/me/tickets/{ticketId}. "
+                        + "The owner is the validated token subject. "
+                        + "controlCode is redacted before the result reaches the assistant. "
+                        + "The token is forwarded only when its audience includes ticket-service.",
                 objectSchema(properties(
                         "ticketId", stringProperty(
                                 "Ticket identifier. The ticket contract requires a UUID.",

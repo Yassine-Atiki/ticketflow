@@ -2,9 +2,9 @@
 
 ## Statut
 
-Ce module est l'adaptateur MCP de TicketFlow. Il valide les arguments, applique une confirmation pour les opérations sensibles, puis délègue aux API des autres services. Il ne possède pas de données métier et n'applique pas les règles de stock, de prix ou de paiement.
+Ce module est l'adaptateur MCP de TicketFlow. Il valide les arguments et le JWT de l'appelant, puis délègue aux API des autres services. Il ne possède pas de données métier et n'applique pas les règles de stock, de prix ou de paiement.
 
-`GET /api/customers/{id}` est implémenté par Customer Service, mais `get_customer_profile` reste désactivé (`contract-confirmed: false`). L'outil prend le `customerId` de l'appel sans pouvoir vérifier que l'appelant a le droit de lire ce profil. Il sera réactivé quand une identité vérifiée pourra contrôler cet accès. Les contrats Event, Ticket, Booking et Payment sont publiés sur les branches de l'équipe, mais leurs contrôleurs ne sont pas encore là. Leurs outils restent donc désactivés, y compris les écritures, tant que la confirmation humaine n'est pas liée à l'action et à ses paramètres exacts. Les préférences client (`GET/PUT /api/customers/{id}/preferences`) sont mappées depuis la branche customer, avec `contract-confirmed: false` jusqu'à la fusion de Customer PR #7.
+Les outils `search_events` et `get_event_details` sont disponibles (FR-015). Les lectures personnelles Ticket, Booking et Customer sont disponibles après validation du JWT. Les écritures `create_booking`, `cancel_booking`, `initiate_payment` et `update_customer_preferences` restent bloquées tant qu'une confirmation liée à l'utilisateur, à l'action et à ses paramètres n'existe pas (FR-018). Un booléen `userConfirmed` fourni par le client MCP n'est pas accepté. Payment Service n'a pas de contrôleurs sur `develop` : ses outils restent désactivés.
 
 Il n'existe pas de Notification Service. Les outils de notification ont été retirés.
 
@@ -12,44 +12,45 @@ Il n'existe pas de Notification Service. Les outils de notification ont été re
 
 | Élément | Responsabilité de ce service | Limite |
 |---|---|---|
-| Outils MCP | Schéma, validation, confirmation, en-têtes | Pas de décision métier |
-| Customer | `GET /api/customers/{id}` | Désactivé. Le profil n'authentifie pas l'appelant, donc l'outil ne part pas |
-| Customer preferences | `GET/PUT /api/customers/{id}/preferences` | Désactivé jusqu'à confirmation du contrat. `language` ∈ fr\|en\|ar, `notificationChannel` ∈ EMAIL\|TELEGRAM. La mise à jour exige `userConfirmed` |
-| Booking | `POST /api/v1/bookings`, `GET /api/v1/me/bookings`, `GET /api/v1/bookings/{id}`, `POST /api/v1/bookings/{id}/cancel` | Le propriétaire est le sujet du jeton Bearer. `eventId`, `ticketTierId` et `bookingId` sont des UUID. `Idempotency-Key` de création : 100 caractères |
-| Ticket | `GET /api/v1/me/tickets`, `GET /api/v1/me/tickets/{ticketId}` | Même règle d'identité. `controlCode` est rédigé avant le retour à l'assistant. Pas d'endpoint de disponibilité publié |
-| Payment | `POST /api/payments`, `GET /api/payments/{id}`, `GET /api/payments/booking/{bookingId}` | Corps `bookingId` UUID et `provider` optionnel. `Idempotency-Key` obligatoire, 255 caractères |
-| Event | `GET /api/v1/events`, `GET /api/v1/events/{id}` | Paramètres `q`, `categoryId`, `city`, `dateFrom`, `dateTo`, `page`, `size`, `sort`. `eventId` est un UUID. `categoryId` est un entier positif sur 64 bits |
-
-`create_booking`, `cancel_booking`, `initiate_payment` et `update_customer_preferences` ne partent pas tant que `userConfirmed` n'est pas `true`.
+| Outils MCP | Schéma, validation, JWT, en-têtes | Pas de décision métier |
+| Customer | `GET /api/customers/me`, puis `GET /api/customers/{id}/preferences` | Rôle `CUSTOMER`. L'id vient du profil authentifié, jamais d'un argument LLM. `language` ∈ fr\|en\|ar, `notificationChannel` ∈ EMAIL\|TELEGRAM |
+| Booking | `GET /api/v1/me/bookings`, `GET /api/v1/bookings/{id}` | Propriétaire = sujet du jeton. Création et annulation désactivées |
+| Ticket | `GET /api/v1/me/tickets`, `GET /api/v1/me/tickets/{ticketId}` | Même règle d'identité. `controlCode` est rédigé. Port local publié : 8084 |
+| Payment | `POST /api/payments`, `GET /api/payments/{id}`, `GET /api/payments/booking/{bookingId}` | Désactivé. Pas de contrôleurs sur `develop` |
+| Event | `GET /api/v1/events`, `GET /api/v1/events/{id}` | Catalogue public. Le jeton MCP n'est pas transmis. Paramètres `q`, `categoryId`, `city`, `dateFrom`, `dateTo`, `minPrice`, `maxPrice`, `page`, `size`, `sort` |
 
 ## Identité
 
-Booking et Ticket exigent un en-tête `Authorization: Bearer ...` avant l'appel. Ce serveur ne vérifie ni la signature, ni l'émetteur, ni l'audience : Keycloak n'est pas encore branché. Il refuse seulement l'appel si le jeton est absent. Customer Service n'a pas cette exigence sur le profil ni sur les préférences.
+`/mcp` est un resource server OAuth2. Le serveur valide la signature, l'expiration, l'issuer et l'audience `mcp-tool-server`. Les rôles realm sont convertis par `KeycloakRealmRolesConverter`.
+
+Le realm actuel n'a pas encore de client `mcp-tool-server` ni de scope `mcp-api`. L'échange de jetons Keycloak est désactivé. La stratégie proposée, à valider avec l'équipe :
+
+1. Ajouter le client resource server `mcp-tool-server` et le scope `mcp-api` (audience `mcp-tool-server`), sur le modèle de `event-api` / `customer-api`.
+2. Autoriser les clients appelants (`ticketflow-postman`, futur client AI Assistant) à demander `mcp-api` plus les scopes métier nécessaires.
+3. MCP n'accepte que les jetons dont l'audience contient `mcp-tool-server`.
+4. MCP ne transmet le jeton à Customer, Ticket ou Booking que si l'audience contient aussi `customer-service`, `ticket-service` ou `booking-service`. Sinon l'appel est refusé, sans transmission aveugle.
+5. Les lectures Event publiques n'emportent pas le jeton.
+
+Les ajouts au realm commun ne sont pas faits dans cette PR : ils doivent être coordonnés.
 
 ## Activation
 
-`contract-confirmed` reste `false` tant que le service cible n'implémente pas le chemin configuré. Un contrat OpenAPI seul ne suffit pas.
-
-## Coming next
-
-| When | MCP action |
+| Outil | État |
 |---|---|
-| Verified caller identity | Re-enable `get_customer_profile` only after the token subject is checked against `customerId` |
-| Customer #7 merges | Set preferences ops `contract-confirmed: true`; run against real Customer Service |
-| Event controllers land | Enable `search_events` / `get_event_details`. `eventId` is already a UUID and `categoryId` already accepts a positive int64 |
-| Booking controllers land | Enable create/status/cancel/`list_my_bookings`; drop optional cancel `Idempotency-Key` if still unspecified |
-| Ticket controllers land | Enable `get_my_tickets` / `get_my_ticket` |
-| Payment controllers land | Enable initiate/status/`get_payments_by_booking` |
-| Team ID decision | Align Event vs Booking UUID/Long across tools |
-| Keycloak | Validate JWT (signature/issuer/audience); stop requiring caller-supplied `customerId` where the token subject should own the resource |
-| Compose | Add event/booking/ticket/payment services; point MCP env URLs at them |
-| AI Assistant | Point its MCP client at `http://mcp-tool-server:8090/mcp` |
+| `search_events`, `get_event_details` | AVAILABLE |
+| `get_my_tickets`, `get_my_ticket` | AVAILABLE |
+| `list_my_bookings`, `get_booking_status` | AVAILABLE |
+| `get_customer_profile`, `get_customer_preferences` | AVAILABLE |
+| `create_booking`, `cancel_booking`, `initiate_payment`, `update_customer_preferences` | DISABLED, y compris si `contract-confirmed` passe à `true` |
+| `get_payment_status`, `get_payments_by_booking` | DISABLED |
 
-Still out of scope unless product asks: notification tools, payment simulate/webhooks, ticket verify, event admin CRUD.
+## Ports locaux
+
+Les fichiers `ticketflow-config` publient Customer 8081, Event 8082, Booking 8083, Ticket 8084, Payment 8082, MCP 8090. Event et Payment se disputent 8082 sur une même machine. MCP ne suppose plus que Event, Payment ou Ticket tournent comme conteneurs Compose : ces URL pointent vers l'hôte, sauf Customer et Booking déjà déclarés dans Compose.
 
 ## Hôte MCP
 
-Les hôtes acceptés sont `localhost`, `127.0.0.1` et `mcp-tool-server`, pour qu'un assistant dans Compose puisse appeler `http://mcp-tool-server:8090/mcp`. Un autre hôte reçoit HTTP 421.
+Les hôtes acceptés sont `localhost`, `127.0.0.1` et `mcp-tool-server`. Un autre hôte reçoit HTTP 421.
 
 ## Documentation HTTP
 

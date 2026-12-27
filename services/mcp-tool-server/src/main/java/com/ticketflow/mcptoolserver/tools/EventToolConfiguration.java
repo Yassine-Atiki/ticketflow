@@ -4,6 +4,7 @@ import static com.ticketflow.mcptoolserver.tools.ToolDefinitions.DATE_PATTERN;
 import static com.ticketflow.mcptoolserver.tools.ToolDefinitions.UUID_PATTERN;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.integerProperty;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.longProperty;
+import static com.ticketflow.mcptoolserver.tools.ToolSchemas.numberProperty;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.objectSchema;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.properties;
 import static com.ticketflow.mcptoolserver.tools.ToolSchemas.stringProperty;
@@ -18,15 +19,13 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class EventToolConfiguration {
 
-    private static final String DISABLED =
-            " Event Service has published GET /api/v1/events, but the endpoint is not implemented yet, so this tool stays disabled.";
-
     @Bean
     McpTool searchEventsTool(EventIntegrationService events) {
         return tool(events::search, ToolDefinitions.define(
                 "search_events",
-                "Search published events. Query names match Event Service: q, categoryId, city, dateFrom, dateTo, page, size and sort."
-                        + DISABLED,
+                "AVAILABLE. Search published events with GET /api/v1/events. "
+                        + "Query names match Event Service: q, categoryId, city, dateFrom, dateTo, minPrice, maxPrice, page, size and sort. "
+                        + "The catalog is public; the MCP token is not forwarded to Event Service.",
                 objectSchema(properties(
                         "q", stringProperty("Keyword matched by Event Service query parameter q."),
                         "categoryId", longProperty(
@@ -35,6 +34,8 @@ public class EventToolConfiguration {
                         "city", stringProperty("City filter."),
                         "dateFrom", stringProperty("Inclusive start date in YYYY-MM-DD form.", DATE_PATTERN),
                         "dateTo", stringProperty("Inclusive end date in YYYY-MM-DD form.", DATE_PATTERN),
+                        "minPrice", numberProperty("Minimum cheapest ticket price.", 0),
+                        "maxPrice", numberProperty("Maximum cheapest ticket price.", 0),
                         "page", integerProperty("Zero-based page index.", 0, 10_000),
                         "size", integerProperty("Page size.", 1, 100),
                         "sort", stringProperty("Sort expression, for example startDate,asc.")),
@@ -46,8 +47,8 @@ public class EventToolConfiguration {
     McpTool getEventDetailsTool(EventIntegrationService events) {
         return tool(events::details, ToolDefinitions.define(
                 "get_event_details",
-                "Retrieve one event from GET /api/v1/events/{id}."
-                        + DISABLED,
+                "AVAILABLE. Retrieve one event from GET /api/v1/events/{id}. "
+                        + "The catalog is public; the MCP token is not forwarded to Event Service.",
                 objectSchema(properties(
                         "eventId", stringProperty("Event identifier. Event Service requires a UUID.", UUID_PATTERN)),
                         List.of("eventId")),

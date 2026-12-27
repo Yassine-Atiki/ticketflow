@@ -44,8 +44,8 @@ class ToolArgumentsTest {
     }
 
     @Test
-    void treatsFalseConfirmationAsNotConfirmed() {
-        ToolArguments arguments = new ToolArguments(Map.of("userConfirmed", false));
+    void clientConfirmationFlagDoesNotAuthorizeAWrite() {
+        ToolArguments arguments = new ToolArguments(Map.of("userConfirmed", true));
 
         assertThatThrownBy(() -> arguments.requireConfirmation("create_booking"))
                 .isInstanceOf(ToolFailureException.class)
@@ -109,14 +109,12 @@ class ToolArgumentsTest {
     void preferenceLanguageAndChannelAreValidated() {
         ToolArguments valid = new ToolArguments(Map.of(
                 "language", "fr",
-                "notificationChannel", "EMAIL",
-                "marketingOptIn", true));
+                "notificationChannel", "EMAIL"));
         ToolArguments badLanguage = new ToolArguments(Map.of("language", "es"));
         ToolArguments badChannel = new ToolArguments(Map.of("notificationChannel", "SMS"));
 
         assertThat(valid.requiredPreferenceLanguage()).isEqualTo("fr");
         assertThat(valid.requiredNotificationChannel()).isEqualTo("EMAIL");
-        assertThat(valid.optionalBoolean("marketingOptIn")).isTrue();
         assertThatThrownBy(badLanguage::requiredPreferenceLanguage)
                 .isInstanceOf(ToolFailureException.class)
                 .hasMessageContaining("fr, en or ar");

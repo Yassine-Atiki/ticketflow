@@ -17,29 +17,30 @@ import org.junit.jupiter.api.Test;
 
 class ConsequentialOperationTest {
 
-    private static final CallerContext CALLER = new CallerContext("Bearer test-token");
+    private static final CallerContext CALLER = CallerContext.customer(
+            "Bearer test-token", "mcp-tool-server", "customer-service", "booking-service");
     private static final String EVENT_ID = "e4f5a6b7-c8d9-4e0f-a1b2-c3d4e5f6a7b8";
     private static final String TIER_ID = "f1e2d3c4-b5a6-4978-8695-a4b3c2d1e0f9";
     private static final String BOOKING_ID = "b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
 
     @Test
-    void createBookingDoesNotCallTheServiceWithoutConfirmation() {
+    void createBookingDoesNotCallTheServiceEvenWithAClientConfirmationFlag() {
         RecordingInvoker invoker = new RecordingInvoker();
         BookingIntegrationService bookings = new BookingIntegrationService(new BookingServiceClient(invoker));
 
-        assertThatThrownBy(() -> bookings.create(new ToolArguments(bookingArguments(false)), CallerContext.anonymous()))
+        assertThatThrownBy(() -> bookings.create(new ToolArguments(bookingArguments()), CALLER))
                 .isInstanceOf(ToolFailureException.class)
                 .extracting(ex -> ((ToolFailureException) ex).failure().code())
-                .isEqualTo("CONFIRMATION_REQUIRED");
+                .isEqualTo("CONFIRMATION_UNAVAILABLE");
         assertThat(invoker.calls).isEmpty();
     }
 
     @Test
-    void createBookingRequiresTheBearerTokenBeforeCalling() {
+    void createBookingRequiresAValidatedCallerBeforeRefusingTheWrite() {
         RecordingInvoker invoker = new RecordingInvoker();
         BookingIntegrationService bookings = new BookingIntegrationService(new BookingServiceClient(invoker));
 
-        assertThatThrownBy(() -> bookings.create(new ToolArguments(bookingArguments(true)), CallerContext.anonymous()))
+        assertThatThrownBy(() -> bookings.create(new ToolArguments(bookingArguments()), CallerContext.anonymous()))
                 .isInstanceOf(ToolFailureException.class)
                 .extracting(ex -> ((ToolFailureException) ex).failure().code())
                 .isEqualTo("AUTHENTICATION_FAILED");
@@ -47,79 +48,57 @@ class ConsequentialOperationTest {
     }
 
     @Test
-    void createBookingForwardsThePublishedBodyAfterConfirmation() {
-        RecordingInvoker invoker = new RecordingInvoker();
-        BookingIntegrationService bookings = new BookingIntegrationService(new BookingServiceClient(invoker));
-
-        bookings.create(new ToolArguments(bookingArguments(true)), CALLER);
-
-        assertThat(invoker.calls).containsExactly(new RecordingInvoker.Call(
-                "create",
-                Map.of(
-                        "eventId", EVENT_ID,
-                        "lines", List.of(Map.of("ticketTierId", TIER_ID, "quantity", 2))),
-                "idem-1"));
-    }
-
-    @Test
-    void initiatePaymentSendsTheBookingIdAndNoPaymentCredentials() {
-        RecordingInvoker invoker = new RecordingInvoker();
-        PaymentIntegrationService payments = new PaymentIntegrationService(new PaymentServiceClient(invoker));
-
-        payments.initiate(new ToolArguments(Map.of(
-                "bookingId", BOOKING_ID,
-                "userConfirmed", true,
-                "idempotencyKey", "p".repeat(255),
-                "cardNumber", "4242424242424242",
-                "cvv", "123")), CallerContext.anonymous());
-
-        assertThat(invoker.calls).containsExactly(new RecordingInvoker.Call(
-                "initiate",
-                Map.of("bookingId", BOOKING_ID),
-                "p".repeat(255)));
-    }
-
-    @Test
-    void initiatePaymentRequiresAnIdempotencyKey() {
+    void initiatePaymentDoesNotSendCredentialsOrReachPaymentService() {
         RecordingInvoker invoker = new RecordingInvoker();
         PaymentIntegrationService payments = new PaymentIntegrationService(new PaymentServiceClient(invoker));
 
         assertThatThrownBy(() -> payments.initiate(new ToolArguments(Map.of(
                 "bookingId", BOOKING_ID,
-                "userConfirmed", true)), CallerContext.anonymous()))
+                "idempotencyKey", "p".repeat(255),
+                "cardNumber", "4242424242424242",
+                "cvv", "123")), CALLER))
                 .isInstanceOf(ToolFailureException.class)
                 .extracting(ex -> ((ToolFailureException) ex).failure().code())
-                .isEqualTo("INVALID_ARGUMENTS");
+                .isEqualTo("CONFIRMATION_UNAVAILABLE");
         assertThat(invoker.calls).isEmpty();
     }
 
     @Test
-    void updatePreferencesDoesNotCallTheServiceWithoutConfirmation() {
+    void updatePreferencesDoesNotCallTheService() {
         RecordingInvoker invoker = new RecordingInvoker();
         CustomerIntegrationService customers = new CustomerIntegrationService(new CustomerServiceClient(invoker));
 
         assertThatThrownBy(() -> customers.preferencesPut(new ToolArguments(Map.of(
-                "customerId", "42",
                 "language", "fr",
-                "notificationChannel", "EMAIL",
-                "userConfirmed", false)), CallerContext.anonymous()))
+                "notificationChannel", "EMAIL")), CALLER))
                 .isInstanceOf(ToolFailureException.class)
                 .extracting(ex -> ((ToolFailureException) ex).failure().code())
-                .isEqualTo("CONFIRMATION_REQUIRED");
+                .isEqualTo("CONFIRMATION_UNAVAILABLE");
         assertThat(invoker.calls).isEmpty();
     }
 
-    private static Map<String, Object> bookingArguments(boolean confirmed) {
+    @Test
+    void customerProfileUsesTheAuthenticatedCaller() {
+        RecordingInvoker invoker = new RecordingInvoker();
+        CustomerIntegrationService customers = new CustomerIntegrationService(new CustomerServiceClient(invoker));
+
+        customers.profile(new ToolArguments(Map.of()), CALLER);
+
+        assertThat(invoker.calls).extracting(RecordingInvoker.Call::operation).containsExactly("profile");
+        assertThat(invoker.pathVariables).containsExactly(Map.of());
+    }
+
+    private static Map<String, Object> bookingArguments() {
         return Map.of(
                 "eventId", EVENT_ID,
                 "lines", List.of(Map.of("ticketTierId", TIER_ID, "quantity", 2)),
-                "userConfirmed", confirmed,
                 "idempotencyKey", "idem-1");
     }
 
     private static final class RecordingInvoker implements ServiceInvoker {
 
         private final List<Call> calls = new ArrayList<>();
+        private final List<Map<String, String>> pathVariables = new ArrayList<>();
 
         @Override
         public Object invoke(
@@ -130,6 +109,7 @@ class ConsequentialOperationTest {
                 CallerContext caller,
                 String idempotencyKey) {
             calls.add(new Call(operationName, arguments, idempotencyKey));
+            this.pathVariables.add(pathVariables);
             return Map.of("accepted", true);
         }
 
