@@ -1507,9 +1507,9 @@ class BookingRepositoryTest {
         var bookingLineId = booking.getLines().getFirst().getId();
 
         assertEquals(BookingConfirmationService.PaymentResult.CONFIRMED,
-                confirmation.processPayment(bookingId, "payment-outbox-001", now, "corr-outbox-001"));
+                confirmation.processPayment(bookingId, "payment-outbox-001", now, "11111111-1111-4111-8111-111111111111"));
         assertEquals(BookingConfirmationService.PaymentResult.DUPLICATE,
-                confirmation.processPayment(bookingId, "payment-outbox-001", now, "corr-outbox-001"));
+                confirmation.processPayment(bookingId, "payment-outbox-001", now, "11111111-1111-4111-8111-111111111111"));
 
         assertEquals("CONFIRMED", repository.findById(bookingId).orElseThrow().getStatus());
 
@@ -1525,8 +1525,8 @@ class BookingRepositoryTest {
 
         assertEquals("BookingConfirmed", message.path("eventType").asString());
         assertEquals(bookingId.toString(), message.path("aggregateId").asString());
-        assertEquals("corr-outbox-001", message.path("correlationId").asString());
-        assertEquals("corr-outbox-001", jdbc.queryForObject("""
+        assertEquals("11111111-1111-4111-8111-111111111111", message.path("correlationId").asString());
+        assertEquals("11111111-1111-4111-8111-111111111111", jdbc.queryForObject("""
             SELECT correlation_id
             FROM booking_outbox
             WHERE booking_id = ? AND event_type = 'BookingConfirmed'
@@ -1601,7 +1601,7 @@ class BookingRepositoryTest {
               "occurredAt": "%s",
               "paymentId": "%s",
               "bookingId": "%s",
-              "correlationId": "test-payment-001"
+              "correlationId": "22222222-2222-4222-8222-222222222222"
             }
             """.formatted(UUID.randomUUID(), now, paymentId, bookingId);
 
@@ -1627,8 +1627,8 @@ class BookingRepositoryTest {
             """, String.class, bookingId);
 
         var storedPaymentEnvelope = objectMapper.readTree(storedPaymentMessage);
-        assertEquals("test-payment-001", storedPaymentEnvelope.path("correlationId").asString());
-        assertEquals("test-payment-001", jdbc.queryForObject("""
+        assertEquals("22222222-2222-4222-8222-222222222222", storedPaymentEnvelope.path("correlationId").asString());
+        assertEquals("22222222-2222-4222-8222-222222222222", jdbc.queryForObject("""
             SELECT correlation_id
             FROM booking_outbox
             WHERE booking_id = ? AND event_type = 'BookingConfirmed'
@@ -2145,7 +2145,7 @@ class BookingRepositoryTest {
                 bookingId,
                 paymentId.toString(),
                 now.plusSeconds(10),
-                "payment-test"
+                "33333333-3333-4333-8333-333333333333"
         );
 
         entityManager.clear();
@@ -2414,7 +2414,7 @@ class BookingRepositoryTest {
                 BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
                 confirmation.processPayment(
                         bookingId, paymentId.toString(),
-                        now.plusSeconds(30), "late-payment"
+                        now.plusSeconds(30), "44444444-4444-4444-8444-444444444444"
                 )
         );
 
@@ -2443,7 +2443,7 @@ class BookingRepositoryTest {
 
         confirmation.processPayment(
                 bookingId, paymentId.toString(),
-                now.plusSeconds(40), "late-payment"
+                now.plusSeconds(40), "44444444-4444-4444-8444-444444444444"
         );
 
         assertEquals(1L, sagaCount(
@@ -2490,7 +2490,7 @@ class BookingRepositoryTest {
                 BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
                 confirmation.processPayment(
                         bookingId, paymentId.toString(),
-                        now.plusSeconds(10), "payment-during-saga"
+                        now.plusSeconds(10), "55555555-5555-4555-8555-555555555555"
                 )
         );
 
@@ -2538,7 +2538,7 @@ class BookingRepositoryTest {
                 BookingConfirmationService.PaymentResult.CONFIRMED,
                 confirmation.processPayment(
                         bookingId, paymentId.toString(),
-                        now.plusSeconds(10), "original-payment"
+                        now.plusSeconds(10), "66666666-6666-4666-8666-666666666666"
                 )
         );
 
@@ -2563,7 +2563,7 @@ class BookingRepositoryTest {
                 BookingConfirmationService.PaymentResult.DUPLICATE,
                 confirmation.processPayment(
                         bookingId, paymentId.toString(),
-                        now.plusSeconds(40), "original-payment"
+                        now.plusSeconds(40), "66666666-6666-4666-8666-666666666666"
                 )
         );
 
@@ -2614,7 +2614,7 @@ class BookingRepositoryTest {
 
         confirmation.processPayment(
                 bookingId, paymentId.toString(),
-                now.plusSeconds(20), "late-payment"
+                now.plusSeconds(20), "44444444-4444-4444-8444-444444444444"
         );
 
         UUID refundRequestId = jdbc.queryForObject("""

@@ -262,7 +262,7 @@ class PaymentSucceededListenerKafkaTest {
         var dlt = "payment.succeeded.retry." + suffix + "-dlt";
         var bookingId = UUID.randomUUID();
         var paymentId = UUID.randomUUID();
-        var correlation = "corr-" + suffix;
+        var correlation = suffix.toString();
         var listenerCalls = new AtomicInteger();
         var listener = new PaymentSucceededListener(objectMapper, confirmation);
 
@@ -331,14 +331,18 @@ class PaymentSucceededListenerKafkaTest {
         try {
             producer.send(topic, bookingId.toString(),
                     paymentMessage(UUID.randomUUID(), UUID.randomUUID(), bookingId,
-                            "corr-" + suffix)).get(10, TimeUnit.SECONDS);
+                            suffix.toString())).get(10, TimeUnit.SECONDS);
 
             container.start();
 
             var dead = readOne(dlt, "dlt-read-" + suffix, Duration.ofSeconds(20));
             assertTrue(dead.isPresent(), "Le message en échec définitif doit atteindre le DLT.");
             assertEquals(bookingId.toString(), dead.get().key());
-            assertTrue(dead.get().value().contains("\"correlationId\": \"corr-" + suffix + "\""));
+            assertEquals(
+                    suffix.toString(),
+                    objectMapper.readTree(dead.get().value())
+                            .path("correlationId").asString()
+            );
 
             var originalTopic = new String(dead.get().headers()
                     .lastHeader(DLT_ORIGINAL_TOPIC_HEADER).value(), StandardCharsets.UTF_8);
@@ -401,7 +405,7 @@ class PaymentSucceededListenerKafkaTest {
         var topic = "payment.succeeded.dltfail." + suffix;
         var dlt = "payment.succeeded.dltfail." + suffix + "-dlt";
         var bookingId = UUID.randomUUID();
-        var correlation = "corr-" + suffix;
+        var correlation = suffix.toString();
         var listener = new PaymentSucceededListener(objectMapper, confirmation);
 
         createTopics(topic, dlt);
@@ -463,7 +467,7 @@ class PaymentSucceededListenerKafkaTest {
         var dlt = "payment.succeeded.replay." + suffix + "-dlt";
         var bookingId = UUID.randomUUID();
         var paymentId = UUID.randomUUID();
-        var correlation = "corr-" + suffix;
+        var correlation = suffix.toString();
         var listenerCalls = new AtomicInteger();
         var listener = new PaymentSucceededListener(objectMapper, confirmation);
 
@@ -529,6 +533,77 @@ class PaymentSucceededListenerKafkaTest {
             assertEquals(correlation, storedCorrelation(bookingId));
         } finally {
             replayContainer.stop();
+            producerHandle.close();
+        }
+    }
+
+    @Test
+    void correlationIdInvalideAtteintLeDltSansConfirmerBooking()
+            throws Exception {
+
+        var suffix = UUID.randomUUID();
+        var topic = "payment.succeeded.invalid-correlation." + suffix;
+        var dlt = topic + "-dlt";
+        var bookingId = UUID.randomUUID();
+        var paymentId = UUID.randomUUID();
+        var listenerCalls = new AtomicInteger();
+
+        var listener = new PaymentSucceededListener(
+                objectMapper, confirmation
+        );
+
+        createTopics(topic, dlt);
+        seedPendingBooking(bookingId, "invalid-correlation-" + suffix);
+
+        var invalid = paymentMessage(
+                UUID.randomUUID(),
+                paymentId,
+                bookingId,
+                "invalid-correlation-id"
+        );
+
+        var producerHandle = producerHandle();
+        var producer = producerHandle.template();
+
+        var container = container(
+                topic,
+                "booking-invalid-correlation-" + suffix,
+                BookingKafkaErrorConfiguration.bookingErrorHandler(
+                        operations(producer), 50, 2, dlt
+                ),
+                recordingListener(listener, listenerCalls)
+        );
+
+        try {
+            producer.send(topic, bookingId.toString(), invalid)
+                    .get(10, TimeUnit.SECONDS);
+
+            container.start();
+
+            var dead = readOne(
+                    dlt,
+                    "dlt-invalid-correlation-" + suffix,
+                    Duration.ofSeconds(20)
+            );
+
+            assertTrue(dead.isPresent());
+            assertEquals(invalid, dead.get().value());
+            assertEquals(bookingId.toString(), dead.get().key());
+            assertEquals(1, listenerCalls.get());
+
+            assertEquals("PENDING_PAYMENT", jdbc.queryForObject(
+                    "SELECT status FROM booking WHERE id = ?",
+                    String.class, bookingId
+            ));
+
+            assertEquals(0L, jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM booking_outbox
+                    WHERE booking_id = ?
+                    AND event_type = 'BookingConfirmed'
+                    """, Long.class, bookingId).longValue());
+
+        } finally {
+            container.stop();
             producerHandle.close();
         }
     }

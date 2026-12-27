@@ -361,7 +361,7 @@ class EventCancellationConcurrencyTest {
                         bookingId,
                         paymentId.toString(),
                         now.plusSeconds(20),
-                        "payment-race"
+                        "77777777-7777-4777-8777-777777777777"
                 )
         );
 
@@ -405,7 +405,7 @@ class EventCancellationConcurrencyTest {
                         bookingId,
                         paymentId.toString(),
                         now.plusSeconds(10),
-                        "payment-first"
+                        "88888888-8888-4888-8888-888888888888"
                 )
         );
 

@@ -210,12 +210,24 @@ Les consommateurs sont **idempotents**, avec reprise bornée et une file d'éche
 > unique `(booking_id, event_type)` sur l'outbox) interdit toute double
 > confirmation ou duplication de `BookingConfirmed`.
 
-> **CorrelationId :** l'enveloppe `PaymentSucceeded` porte un `correlationId`
-> obligatoire, persisté dans `booking_outbox.correlation_id` et repris tel quel
-> dans l'enveloppe `BookingConfirmed` publiée ; toutes les republications outbox
-> réutilisent cette valeur initiale. Le comportement attendu pour un
-> `PaymentSucceeded` sans `correlationId` (rejet actuel vers le DLT) et l'extension
-> du `correlationId` aux autres événements Booking restent à valider en équipe.
+> **CorrelationId :** PaymentSucceeded exige un UUID serialise
+> sous forme de chaine JSON. Booking valide son format avant
+> toute modification metier.
+>
+> La valeur originale est persistee dans booking_outbox.correlation_id,
+> puis transmise dans BookingConfirmed. Les republications conservent
+> exactement cette valeur.
+>
+> Un identifiant absent ou invalide provoque un rejet non reessayable
+> vers le DLT. Aucun identifiant de remplacement n'est genere pour
+> les messages Kafka invalides.
+>
+> Les confirmations internes sans correlationId entrant generent
+> un UUID lors de la creation de l'enveloppe Outbox.
+>
+> Le format est convenu avec Ticket Service. La validation avec Payment
+> Service et la gestion des anciens messages restent a coordonner.
+
 
 ### 5.4 Format commun des événements (proposition)
 

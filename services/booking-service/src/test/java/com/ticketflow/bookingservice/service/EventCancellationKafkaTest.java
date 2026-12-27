@@ -342,7 +342,7 @@ class EventCancellationKafkaTest {
         UUID cancellationId = UUID.randomUUID();
         UUID paymentId = UUID.randomUUID();
 
-        String correlation = "saga-" + cancellationId;
+        String correlation = UUID.randomUUID().toString();
 
         UUID confirmed = seedBooking(eventId);
         UUID pending = seedBooking(eventId);

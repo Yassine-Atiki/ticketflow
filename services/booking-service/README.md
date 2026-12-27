@@ -166,14 +166,34 @@ ni second `BookingConfirmed`.
 
 ### Propagation du correlationId
 
-Le `correlationId` de l'enveloppe `PaymentSucceeded` est persisté dans l'outbox
-(`booking_outbox.correlation_id`) et reporté tel quel dans l'enveloppe
-`BookingConfirmed` publiée. Le relayeur republique le contenu outbox initial :
-toutes les republications réutilisent donc la valeur d'origine. Un `PaymentSucceeded`
-sans `correlationId` est refusé (message invalide, acheminé vers le DLT) ; ce
-comportement est à confirmer avec le responsable Payment. Les autres événements
-Booking (`BookingCreated`, `BookingExpired`, `BookingCancelled`) n'emportent pas
-encore de `correlationId` : extension à valider en équipe.
+Le contrat PaymentSucceeded exige un correlationId au format UUID,
+serialise sous forme de chaine JSON.
+
+Booking valide cet identifiant avant tout traitement metier.
+Un identifiant absent, vide ou non conforme est traite comme une
+erreur non reessayable et le message original est conserve dans le DLT.
+
+La valeur recue est conservee sans modification dans :
+
+- booking_outbox.correlation_id ;
+- l'enveloppe BookingConfirmed ;
+- les republications de cette meme enveloppe.
+
+Les confirmations internes sans identifiant entrant utilisent un
+nouvel UUID, persiste une seule fois dans l'Outbox.
+
+Aucun UUID de remplacement n'est genere pour un message Kafka invalide.
+
+Le contrat UUID est convenu avec Ticket Service. Sa validation finale
+avec Payment Service reste necessaire avant l'integration collective.
+
+Les anciens messages Kafka contenant un identifiant non conforme
+doivent faire l'objet d'un traitement coordonne avec Payment.
+Un rejeu a l'identique ne corrige pas un identifiant invalide.
+
+Les contrats de correlation des autres evenements, notamment ceux
+de la Saga collective, restent distincts de cette correction.
+
 
 ### Vérification de l'éligibilité Customer
 

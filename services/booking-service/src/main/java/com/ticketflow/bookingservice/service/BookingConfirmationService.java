@@ -45,6 +45,15 @@ public class BookingConfirmationService {
         ) == PaymentResult.CONFIRMED;
     }
 
+    static boolean isValidCorrelationId(String correlationId) {
+        return correlationId != null
+                && correlationId.matches(
+                    "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-"
+                    + "[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+                    + "[0-9a-fA-F]{12}"
+                );
+    }
+
     public enum PaymentResult {
         CONFIRMED,
         DUPLICATE,
@@ -79,9 +88,9 @@ public class BookingConfirmationService {
         }
 
         if (correlationId != null
-                && correlationId.length() > 100) {
+                && !isValidCorrelationId(correlationId)) {
             throw new IllegalArgumentException(
-                    "CorrelationId trop long."
+                    "CorrelationId must be a valid UUID."
             );
         }
 
@@ -241,10 +250,13 @@ public class BookingConfirmationService {
         message.put("occurredAt", confirmedAt.toString());
         message.put("aggregateId", bookingId);
 
-        if (correlationId != null
-                && !correlationId.isBlank()) {
-            message.put("correlationId", correlationId);
-        }
+        // Only locally initiated confirmations may lack an incoming correlation ID.
+        // Kafka payment events must provide a valid UUID.
+        String effectiveCorrelationId = correlationId != null
+                ? correlationId
+                : UUID.randomUUID().toString();
+
+        message.put("correlationId", effectiveCorrelationId);
 
         message.put("payload", payload);
 
@@ -264,7 +276,7 @@ public class BookingConfirmationService {
                 """,
                 eventId,
                 bookingId,
-                correlationId,
+                effectiveCorrelationId,
                 objectMapper.writeValueAsString(message),
                 confirmedAt.atOffset(ZoneOffset.UTC)
         );

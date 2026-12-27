@@ -58,8 +58,8 @@ public class PaymentSucceededListener {
                 || event.paymentId() == null
                 || event.bookingId() == null
                 || event.occurredAt() == null
-                || event.correlationId() == null
-                || event.correlationId().isBlank()) {
+                || !BookingConfirmationService.isValidCorrelationId(
+                        event.correlationId())) {
             throw new IllegalArgumentException("Message PaymentSucceeded invalide.");
         }
 
