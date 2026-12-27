@@ -20,9 +20,11 @@ public class ClosureRequestService {
     private final ClosureRequestRepo requests;
     private final CustomerIdentityRepo identities;
     private final CustomerRepo customers;
+    private final CustomerService customerService;
 
     public ClosureRequestService(ClosureRequestRepo requests, CustomerIdentityRepo identities,
-                                 CustomerRepo customers) {
+                                 CustomerRepo customers, CustomerService customerService) {
+        this.customerService = customerService;
         this.requests = requests;
         this.identities = identities;
         this.customers = customers;
@@ -51,9 +53,26 @@ public class ClosureRequestService {
     @Transactional(readOnly = true)
     public org.springframework.data.domain.Page<PendingClosureResponse> pending(org.springframework.data.domain.Pageable pageable) {
         return requests.findAllWithCustomer(pageable)
-                .map(r -> new PendingClosureResponse(r.getCustomer().getId(),
+                .map(r -> new PendingClosureResponse(r.getId(), r.getCustomer().getId(),
                         r.getCustomer().getEmail(), r.getRequestedAt()))
                 ;
+    }
+
+    /** ADMIN closes the account, only if this exact request is still pending. */
+    public Long process(Long requestId) {
+        Long customerId = requests.findCustomerIdByRequestId(requestId)
+                .orElseThrow(ClosureRequestService::noLongerPending);
+        // Same lock as cancel(): the check below sees a cancellation committed before.
+        customers.findByIdForUpdate(customerId).orElseThrow(ClosureRequestService::noLongerPending);
+        if (!requests.existsById(requestId)) {
+            throw noLongerPending();
+        }
+        customerService.delete(customerId);
+        return customerId;
+    }
+
+    private static ResponseStatusException noLongerPending() {
+        return new ResponseStatusException(HttpStatus.CONFLICT, "Closure request is no longer pending");
     }
 
     // Same row lock as the deletion and the profile update.

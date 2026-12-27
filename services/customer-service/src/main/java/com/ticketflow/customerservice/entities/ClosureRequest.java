@@ -41,6 +41,7 @@ public class ClosureRequest {
         this.customer = customer;
     }
 
+    public Long getId() { return id; }
     public Customer getCustomer() { return customer; }
     public Instant getRequestedAt() { return requestedAt; }
 }

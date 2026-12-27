@@ -324,6 +324,19 @@ paths:
         '204': { description: Code revoque }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/customers/closure-requests/{requestId}/process:
+    post:
+      tags: [Customers]
+      summary: Traiter une demande de fermeture encore en attente
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        '204': { description: Compte ferme }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Demande annulee ou inconnue }
   /api/config/message:
     get:
       tags: [Config]

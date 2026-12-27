@@ -3,6 +3,8 @@ package com.ticketflow.customerservice.controllers;
 import com.ticketflow.customerservice.dto.ClosureRequestResponse;
 import com.ticketflow.customerservice.dto.PendingClosureResponse;
 import com.ticketflow.customerservice.service.AuditLog;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.data.domain.Page;
 import org.springframework.web.bind.annotation.RequestParam;
 import com.ticketflow.customerservice.service.ClosureRequestService;
@@ -42,6 +44,13 @@ public class ClosureRequestController {
     @DeleteMapping(MINE)
     ResponseEntity<Void> cancel(@AuthenticationPrincipal Jwt jwt) {
         service.cancel(jwt.getSubject());
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/api/customers/closure-requests/{requestId}/process")
+    ResponseEntity<Void> process(@PathVariable Long requestId) {
+        Long customerId = service.process(requestId);
+        audit.admin("CLOSURE_REQUEST_PROCESS", customerId);
         return ResponseEntity.noContent().build();
     }
 
