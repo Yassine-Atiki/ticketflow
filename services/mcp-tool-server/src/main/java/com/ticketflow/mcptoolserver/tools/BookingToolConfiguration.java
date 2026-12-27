@@ -50,9 +50,9 @@ public class BookingToolConfiguration {
     McpTool listMyBookingsTool(BookingIntegrationService bookings) {
         return tool(bookings::mine, ToolDefinitions.define(
                 "list_my_bookings",
-                "AVAILABLE. List bookings for the authenticated caller through GET /api/v1/me/bookings. "
+                "DISABLED. List bookings for the authenticated caller through GET /api/v1/me/bookings. "
                         + "The owner is the validated token subject. This tool does not accept a customer id. "
-                        + "The token is forwarded only when its audience includes booking-service.",
+                        + "Booking Service controllers are not on develop yet, so this call stays disabled.",
                 objectSchema(properties(
                         "status", enumProperty(
                                 "Optional booking status filter.",
@@ -67,9 +67,9 @@ public class BookingToolConfiguration {
     McpTool getBookingStatusTool(BookingIntegrationService bookings) {
         return tool(bookings::status, ToolDefinitions.define(
                 "get_booking_status",
-                "AVAILABLE. Retrieve one booking with GET /api/v1/bookings/{id}. "
+                "DISABLED. Retrieve one booking with GET /api/v1/bookings/{id}. "
                         + "The booking must belong to the validated token subject. "
-                        + "The token is forwarded only when its audience includes booking-service.",
+                        + "Booking Service controllers are not on develop yet, so this call stays disabled.",
                 objectSchema(properties(
                         "bookingId", stringProperty("Booking identifier. The booking contract requires a UUID.", UUID_PATTERN)),
                         List.of("bookingId")),

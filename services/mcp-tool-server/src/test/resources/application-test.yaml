@@ -113,7 +113,7 @@ ticketflow:
         status:
           method: GET
           path: /api/v1/bookings/{id}
-          contract-confirmed: true
+          contract-confirmed: false
         cancel:
           method: POST
           path: /api/v1/bookings/{id}/cancel
@@ -123,7 +123,7 @@ ticketflow:
         mine:
           method: GET
           path: /api/v1/me/bookings
-          contract-confirmed: true
+          contract-confirmed: false
           query:
             status: status
             page: page

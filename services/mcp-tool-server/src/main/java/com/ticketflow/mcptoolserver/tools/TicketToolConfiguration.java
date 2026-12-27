@@ -26,7 +26,7 @@ public class TicketToolConfiguration {
                 objectSchema(properties(
                         "page", integerProperty("Zero-based page index.", 0, 10_000),
                         "size", integerProperty("Page size.", 1, 100),
-                        "status", stringProperty("ISSUED or CANCELLED.")),
+                        "status", stringProperty("ISSUED, CANCELLED or USED.")),
                         List.of()),
                 true, false, true), 30);
     }

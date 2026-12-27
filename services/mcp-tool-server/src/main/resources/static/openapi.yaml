@@ -6,8 +6,9 @@ info:
     HTTP surface of the MCP tool server. Tool calls use the MCP Streamable HTTP
     endpoint, which requires a Keycloak JWT for audience mcp-tool-server.
     GET /api/tools lists the registered tools and does not execute them.
-    Available tools are search_events, get_event_details, ticket and booking
-    reads, get_customer_profile and get_customer_preferences.
+    Available tools are search_events, get_event_details, ticket reads,
+    get_customer_profile and get_customer_preferences.
+    Booking reads stay disabled until Booking controllers land on develop.
     Write tools and payment tools stay disabled.
 servers:
   - url: http://localhost:8090

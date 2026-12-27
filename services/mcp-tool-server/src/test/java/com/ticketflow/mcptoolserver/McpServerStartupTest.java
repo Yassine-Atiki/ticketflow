@@ -70,8 +70,6 @@ class McpServerStartupTest {
                             "get_event_details",
                             "get_my_tickets",
                             "get_my_ticket",
-                            "list_my_bookings",
-                            "get_booking_status",
                             "get_customer_profile",
                             "get_customer_preferences");
             assertThat(client.listTools().tools())
@@ -79,6 +77,8 @@ class McpServerStartupTest {
                     .extracting(tool -> tool.name())
                     .containsExactly(
                             "create_booking",
+                            "list_my_bookings",
+                            "get_booking_status",
                             "cancel_booking",
                             "initiate_payment",
                             "get_payment_status",
@@ -131,6 +131,13 @@ class McpServerStartupTest {
                     .containsEntry("code", "CONFIRMATION_UNAVAILABLE");
             assertThat(McpTestClient.body(client.callTool(McpTestClient.call(
                     "get_payments_by_booking",
+                    Map.of("bookingId", "b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b")))))
+                    .containsEntry("code", "CONTRACT_NOT_CONFIRMED");
+            assertThat(McpTestClient.body(client.callTool(McpTestClient.call(
+                    "list_my_bookings", Map.of()))))
+                    .containsEntry("code", "CONTRACT_NOT_CONFIRMED");
+            assertThat(McpTestClient.body(client.callTool(McpTestClient.call(
+                    "get_booking_status",
                     Map.of("bookingId", "b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b")))))
                     .containsEntry("code", "CONTRACT_NOT_CONFIRMED");
         }

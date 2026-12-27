@@ -27,8 +27,8 @@ public class McpServerConfiguration {
     static final String INSTRUCTIONS = """
             TicketFlow MCP tool server. Tools delegate to platform microservices and do not apply booking, payment or inventory rules.
             /mcp requires a Keycloak JWT issued for audience mcp-tool-server.
-            AVAILABLE tools: search_events, get_event_details, get_my_tickets, get_my_ticket, list_my_bookings, get_booking_status, get_customer_profile, get_customer_preferences.
-            DISABLED tools: create_booking, cancel_booking, initiate_payment, update_customer_preferences, get_payment_status, get_payments_by_booking.
+            AVAILABLE tools: search_events, get_event_details, get_my_tickets, get_my_ticket, get_customer_profile, get_customer_preferences.
+            DISABLED tools: list_my_bookings, get_booking_status, create_booking, cancel_booking, initiate_payment, update_customer_preferences, get_payment_status, get_payments_by_booking.
             search_events and get_event_details call the public Event catalog and do not forward the caller token.
             Personal tools take the owner from the validated token. They do not accept a customerId.
             A token is forwarded to Customer, Ticket or Booking only when its audience includes that service.

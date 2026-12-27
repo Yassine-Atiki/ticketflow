@@ -20,7 +20,7 @@ public final class ToolArguments {
     private static final int BOOKING_IDEMPOTENCY_LIMIT = 100;
     private static final int PAYMENT_IDEMPOTENCY_LIMIT = 255;
     private static final Pattern CUSTOMER_ID = Pattern.compile("[1-9][0-9]{0,18}");
-    private static final Set<String> TICKET_STATUSES = Set.of("ISSUED", "CANCELLED");
+    private static final Set<String> TICKET_STATUSES = Set.of("ISSUED", "CANCELLED", "USED");
     private static final Set<String> BOOKING_STATUSES =
             Set.of("PENDING_PAYMENT", "CONFIRMED", "EXPIRED", "CANCELLED");
     private static final Set<String> PREFERENCE_LANGUAGES = Set.of("fr", "en", "ar");
@@ -178,7 +178,7 @@ public final class ToolArguments {
             return null;
         }
         if (!TICKET_STATUSES.contains(value)) {
-            throw new ToolFailureException(ToolFailure.invalid("status must be ISSUED or CANCELLED."));
+            throw new ToolFailureException(ToolFailure.invalid("status must be ISSUED, CANCELLED or USED."));
         }
         return value;
     }

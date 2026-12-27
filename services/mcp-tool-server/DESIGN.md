@@ -4,7 +4,7 @@
 
 Ce module est l'adaptateur MCP de TicketFlow. Il valide les arguments et le JWT de l'appelant, puis délègue aux API des autres services. Il ne possède pas de données métier et n'applique pas les règles de stock, de prix ou de paiement.
 
-Les outils `search_events` et `get_event_details` sont disponibles (FR-015). Les lectures personnelles Ticket, Booking et Customer sont disponibles après validation du JWT. Les écritures `create_booking`, `cancel_booking`, `initiate_payment` et `update_customer_preferences` restent bloquées tant qu'une confirmation liée à l'utilisateur, à l'action et à ses paramètres n'existe pas (FR-018). Un booléen `userConfirmed` fourni par le client MCP n'est pas accepté. Payment Service n'a pas de contrôleurs sur `develop` : ses outils restent désactivés.
+Les outils `search_events` et `get_event_details` sont disponibles (FR-015). Les lectures personnelles Ticket et Customer sont disponibles après validation du JWT. Les lectures Booking `list_my_bookings` et `get_booking_status` restent désactivées tant que les contrôleurs Booking ne sont pas sur `develop`. Les écritures `create_booking`, `cancel_booking`, `initiate_payment` et `update_customer_preferences` restent bloquées tant qu'une confirmation liée à l'utilisateur, à l'action et à ses paramètres n'existe pas (FR-018). Un booléen `userConfirmed` fourni par le client MCP n'est pas accepté. Payment Service n'a pas de contrôleurs sur `develop` : ses outils restent désactivés.
 
 Il n'existe pas de Notification Service. Les outils de notification ont été retirés.
 
@@ -14,8 +14,8 @@ Il n'existe pas de Notification Service. Les outils de notification ont été re
 |---|---|---|
 | Outils MCP | Schéma, validation, JWT, en-têtes | Pas de décision métier |
 | Customer | `GET /api/customers/me`, puis `GET /api/customers/{id}/preferences` | Rôle `CUSTOMER`. L'id vient du profil authentifié, jamais d'un argument LLM. `language` ∈ fr\|en\|ar, `notificationChannel` ∈ EMAIL\|TELEGRAM |
-| Booking | `GET /api/v1/me/bookings`, `GET /api/v1/bookings/{id}` | Propriétaire = sujet du jeton. Création et annulation désactivées |
-| Ticket | `GET /api/v1/me/tickets`, `GET /api/v1/me/tickets/{ticketId}` | Même règle d'identité. `controlCode` est rédigé. Port local publié : 8084 |
+| Booking | `GET /api/v1/me/bookings`, `GET /api/v1/bookings/{id}` | Désactivé tant que les contrôleurs Booking ne sont pas sur `develop`. Création et annulation désactivées |
+| Ticket | `GET /api/v1/me/tickets`, `GET /api/v1/me/tickets/{ticketId}` | Même règle d'identité. `status` ∈ ISSUED\|CANCELLED\|USED. `controlCode` est rédigé. Port local publié : 8084 |
 | Payment | `POST /api/payments`, `GET /api/payments/{id}`, `GET /api/payments/booking/{bookingId}` | Désactivé. Pas de contrôleurs sur `develop` |
 | Event | `GET /api/v1/events`, `GET /api/v1/events/{id}` | Catalogue public. Le jeton MCP n'est pas transmis. Paramètres `q`, `categoryId`, `city`, `dateFrom`, `dateTo`, `minPrice`, `maxPrice`, `page`, `size`, `sort` |
 
@@ -23,15 +23,14 @@ Il n'existe pas de Notification Service. Les outils de notification ont été re
 
 `/mcp` est un resource server OAuth2. Le serveur valide la signature, l'expiration, l'issuer et l'audience `mcp-tool-server`. Les rôles realm sont convertis par `KeycloakRealmRolesConverter`.
 
-Le realm actuel n'a pas encore de client `mcp-tool-server` ni de scope `mcp-api`. L'échange de jetons Keycloak est désactivé. La stratégie proposée, à valider avec l'équipe :
+Le realm commun contient le client resource server `mcp-tool-server` et le scope optionnel `mcp-api` (audience `mcp-tool-server`), sur le modèle de `event-api` / `customer-api`. L'échange de jetons Keycloak reste désactivé. Les audiences et scopes des autres services ne sont pas modifiés.
 
-1. Ajouter le client resource server `mcp-tool-server` et le scope `mcp-api` (audience `mcp-tool-server`), sur le modèle de `event-api` / `customer-api`.
-2. Autoriser les clients appelants (`ticketflow-postman`, futur client AI Assistant) à demander `mcp-api` plus les scopes métier nécessaires.
-3. MCP n'accepte que les jetons dont l'audience contient `mcp-tool-server`.
-4. MCP ne transmet le jeton à Customer, Ticket ou Booking que si l'audience contient aussi `customer-service`, `ticket-service` ou `booking-service`. Sinon l'appel est refusé, sans transmission aveugle.
-5. Les lectures Event publiques n'emportent pas le jeton.
+1. Les clients appelants (`ticketflow-postman`, futur client AI Assistant) demandent `mcp-api` plus les scopes métier nécessaires.
+2. MCP n'accepte que les jetons dont l'audience contient `mcp-tool-server`.
+3. MCP ne transmet le jeton à Customer, Ticket ou Booking que si l'audience contient aussi `customer-service`, `ticket-service` ou `booking-service`. Sinon l'appel est refusé, sans transmission aveugle.
+4. Les lectures Event publiques n'emportent pas le jeton.
 
-Les ajouts au realm commun ne sont pas faits dans cette PR : ils doivent être coordonnés.
+L'issuer Docker reste `http://localhost:8180/realms/ticketflow`, identique au claim `iss`. Le conteneur récupère les clés via `MCP_JWT_JWK_SET_URI` sur `host.docker.internal`. La validation de l'issuer n'est pas désactivée.
 
 ## Activation
 
@@ -39,7 +38,7 @@ Les ajouts au realm commun ne sont pas faits dans cette PR : ils doivent être c
 |---|---|
 | `search_events`, `get_event_details` | AVAILABLE |
 | `get_my_tickets`, `get_my_ticket` | AVAILABLE |
-| `list_my_bookings`, `get_booking_status` | AVAILABLE |
+| `list_my_bookings`, `get_booking_status` | DISABLED, contrôleurs Booking absents de `develop` |
 | `get_customer_profile`, `get_customer_preferences` | AVAILABLE |
 | `create_booking`, `cancel_booking`, `initiate_payment`, `update_customer_preferences` | DISABLED, y compris si `contract-confirmed` passe à `true` |
 | `get_payment_status`, `get_payments_by_booking` | DISABLED |

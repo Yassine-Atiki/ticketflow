@@ -61,7 +61,10 @@ services:
       EVENT_SERVICE_URL: http://host.docker.internal:8082
       TICKET_SERVICE_URL: http://host.docker.internal:8084
       PAYMENT_SERVICE_URL: ""
-      MCP_JWT_ISSUER_URI: http://host.docker.internal:8180/realms/ticketflow
+      # Local tokens carry iss=http://localhost:8180/realms/ticketflow.
+      # The container cannot fetch JWKS from localhost, so keys use the host gateway.
+      MCP_JWT_ISSUER_URI: http://localhost:8180/realms/ticketflow
+      MCP_JWT_JWK_SET_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/certs
       MCP_JWT_AUDIENCE: mcp-tool-server
 
   postgres:

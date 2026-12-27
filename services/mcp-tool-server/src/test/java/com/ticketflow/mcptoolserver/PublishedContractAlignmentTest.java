@@ -61,7 +61,7 @@ class PublishedContractAlignmentTest {
     }
 
     @Test
-    void bookingReadsAreEnabledAndWritesStayDisabled() {
+    void bookingReadsAndWritesStayDisabled() {
         Operation create = services.getBooking().getOperations().get("create");
         Operation cancel = services.getBooking().getOperations().get("cancel");
         Operation mine = services.getBooking().getOperations().get("mine");
@@ -71,14 +71,14 @@ class PublishedContractAlignmentTest {
         assertThat(create.getBody()).containsOnlyKeys("eventId", "lines");
         assertThat(create.isContractConfirmed()).isFalse();
         assertThat(services.getBooking().getOperations().get("status").getPath()).isEqualTo("/api/v1/bookings/{id}");
-        assertThat(services.getBooking().getOperations().get("status").isContractConfirmed()).isTrue();
+        assertThat(services.getBooking().getOperations().get("status").isContractConfirmed()).isFalse();
         assertThat(cancel.getPath()).isEqualTo("/api/v1/bookings/{id}/cancel");
         assertThat(cancel.getBody()).containsOnlyKeys("reason");
         assertThat(cancel.isContractConfirmed()).isFalse();
         assertThat(mine.getMethod()).isEqualTo("GET");
         assertThat(mine.getPath()).isEqualTo("/api/v1/me/bookings");
         assertThat(mine.getQuery()).containsOnlyKeys("status", "page", "size");
-        assertThat(mine.isContractConfirmed()).isTrue();
+        assertThat(mine.isContractConfirmed()).isFalse();
         assertThat(properties("list_my_bookings")).containsKeys("status", "page", "size");
         assertThat(properties("create_booking")).doesNotContainKey("userConfirmed");
     }

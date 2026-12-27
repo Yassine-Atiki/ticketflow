@@ -155,6 +155,17 @@ class ToolArgumentsTest {
     }
 
     @Test
+    void ticketStatusFilterAcceptsUsedAndRejectsUnknownValues() {
+        ToolArguments used = new ToolArguments(Map.of("status", "USED"));
+        ToolArguments invalid = new ToolArguments(Map.of("status", "PENDING"));
+
+        assertThat(used.optionalTicketStatus()).isEqualTo("USED");
+        assertThatThrownBy(invalid::optionalTicketStatus)
+                .isInstanceOf(ToolFailureException.class)
+                .hasMessageContaining("USED");
+    }
+
+    @Test
     void bookingStatusFilterRejectsUnknownValues() {
         ToolArguments valid = new ToolArguments(Map.of("status", "CONFIRMED"));
         ToolArguments invalid = new ToolArguments(Map.of("status", "ISSUED"));

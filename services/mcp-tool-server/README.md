@@ -79,7 +79,8 @@ Service URLs and endpoint paths come from that remote file. Empty URLs are allow
 | Variable | Purpose | Default |
 |---|---|---|
 | `SERVER_PORT` | HTTP port | `8090` |
-| `MCP_JWT_ISSUER_URI` | Keycloak issuer | `http://localhost:8180/realms/ticketflow` |
+| `MCP_JWT_ISSUER_URI` | Keycloak issuer. Must match the token `iss` claim | `http://localhost:8180/realms/ticketflow` |
+| `MCP_JWT_JWK_SET_URI` | JWKS URL used to fetch signing keys. Docker sets this to the host gateway so the container can reach Keycloak while still validating the localhost issuer | empty: discover keys from the issuer |
 | `MCP_JWT_AUDIENCE` | Audience accepted by MCP | `mcp-tool-server` |
 | `EVENT_SERVICE_URL` | Event Service base URL | `http://localhost:8082` |
 | `TICKET_SERVICE_URL` | Ticket Service base URL | `http://localhost:8084` |
@@ -105,13 +106,14 @@ Timeouts, HTTP methods, paths, query names, body field names and the idempotency
 
 `/mcp` requires a Keycloak JWT. This server validates signature, expiry, issuer and audience `mcp-tool-server`. Realm roles are mapped by `KeycloakRealmRolesConverter`. Health, Swagger and `GET /api/tools` stay open.
 
-The current shared realm does not yet contain client `mcp-tool-server` or scope `mcp-api`. Token exchange is disabled. The proposed delegation, to be agreed with the team:
+The shared realm now contains resource-server client `mcp-tool-server` and optional scope `mcp-api`, following `event-api` / `customer-api`. Token exchange stays disabled.
 
-1. Add resource-server client `mcp-tool-server` and scope `mcp-api`, following `event-api` / `customer-api`.
-2. Let Postman and the future AI Assistant client request `mcp-api` plus the business scopes they need.
-3. MCP accepts only tokens whose audience contains `mcp-tool-server`.
-4. MCP forwards the token to Customer, Ticket or Booking only when the audience also contains that service. Otherwise the call is refused.
-5. Public Event catalog reads do not carry the token.
+1. Postman and the future AI Assistant client request `mcp-api` plus the business scopes they need.
+2. MCP accepts only tokens whose audience contains `mcp-tool-server`.
+3. MCP forwards the token to Customer, Ticket or Booking only when the audience also contains that service. Otherwise the call is refused.
+4. Public Event catalog reads do not carry the token.
+
+A Keycloak instance that imported the realm before this change must add the same client and scope, or be recreated from `infra/keycloak/ticketflow-realm.json`. Existing service audiences and optional scopes are unchanged.
 
 Personal tools take the owner from the validated token. They do not accept a caller-supplied `customerId`. Customer tools require realm role `CUSTOMER`.
 
@@ -129,10 +131,10 @@ Booking `eventId`, `ticketTierId` and `bookingId`, payment `bookingId` and `paym
 |---|---|---|---|---|
 | `search_events` | AVAILABLE | | `q`, `categoryId`, `city`, `dateFrom`, `dateTo`, `minPrice`, `maxPrice`, `page`, `size`, `sort` | `GET /api/v1/events` |
 | `get_event_details` | AVAILABLE | `eventId` | | `GET /api/v1/events/{id}` |
-| `get_my_tickets` | AVAILABLE | bearer token | `page`, `size`, `status` | `GET /api/v1/me/tickets` |
+| `get_my_tickets` | AVAILABLE | bearer token | `page`, `size`, `status` | `GET /api/v1/me/tickets`. `status` is `ISSUED`, `CANCELLED` or `USED` |
 | `get_my_ticket` | AVAILABLE | `ticketId`, bearer token | | `GET /api/v1/me/tickets/{ticketId}` (`controlCode` redacted) |
-| `list_my_bookings` | AVAILABLE | bearer token | `status`, `page`, `size` | `GET /api/v1/me/bookings` |
-| `get_booking_status` | AVAILABLE | `bookingId`, bearer token | | `GET /api/v1/bookings/{id}` |
+| `list_my_bookings` | DISABLED | bearer token | `status`, `page`, `size` | `GET /api/v1/me/bookings`. Booking controllers are not on `develop` yet |
+| `get_booking_status` | DISABLED | `bookingId`, bearer token | | `GET /api/v1/bookings/{id}`. Booking controllers are not on `develop` yet |
 | `get_customer_profile` | AVAILABLE | bearer token | | `GET /api/customers/me` |
 | `get_customer_preferences` | AVAILABLE | bearer token | | `GET /api/customers/me` then `GET /api/customers/{id}/preferences` |
 | `create_booking` | DISABLED | `eventId`, `lines`, `idempotencyKey`, bearer token | | `POST /api/v1/bookings` |
@@ -224,7 +226,7 @@ The assistant should:
 
 | When | MCP action |
 |---|---|
-| Realm adds `mcp-tool-server` / `mcp-api` | Issue tokens that MCP and the target services can both accept |
+| Booking controllers land on `develop` | Enable `list_my_bookings` and `get_booking_status` after the implemented paths match this contract |
 | Bound confirmation | Re-enable the four write tools |
 | Payment controllers land | Enable payment reads after the implemented body matches the MCP contract |
 | Distinct Event/Payment ports | Set `PAYMENT_SERVICE_URL` for local runs |
