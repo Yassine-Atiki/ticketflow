@@ -7,18 +7,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
-import com.ticketflow.eventservice.dto.EventSummaryResponse;
-import com.ticketflow.eventservice.dto.PageEventSummary;
-import com.ticketflow.eventservice.persistence.EventCatalogSpecification;
-import jakarta.persistence.Tuple;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
-
-import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.ZoneId;
-import java.util.HashMap;
-import java.util.Map;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -53,6 +41,12 @@ public class Event {
     @Column(nullable = false, length = 20)
     private String status;
 
+    @Column(name = "event_version", nullable = false)
+    private long eventVersion;
+
+    @Column(name = "schedule_version", nullable = false)
+    private long scheduleVersion;
+
     @Column(name = "image_url", columnDefinition = "text")
     private String imageUrl;
 
@@ -69,9 +63,16 @@ public class Event {
         // Constructeur utilisé par JPA.
     }
 
-    public Event(String title, String description, Category category,
-                 Venue venue, Instant startDate, Instant endDate,
-                 String imageUrl, String createdBy) {
+    public Event(
+            String title,
+            String description,
+            Category category,
+            Venue venue,
+            Instant startDate,
+            Instant endDate,
+            String imageUrl,
+            String createdBy
+    ) {
         Instant now = Instant.now();
 
         this.id = UUID.randomUUID();
@@ -96,6 +97,14 @@ public class Event {
         return status;
     }
 
+    public long getEventVersion() {
+        return eventVersion;
+    }
+
+    public long getScheduleVersion() {
+        return scheduleVersion;
+    }
+
     public String getCreatedBy() {
         return createdBy;
     }
@@ -108,7 +117,7 @@ public class Event {
         }
 
         status = "PUBLISHED";
-        updatedAt = Instant.now();
+        markBusinessChange();
     }
 
     public void close() {
@@ -119,7 +128,7 @@ public class Event {
         }
 
         status = "CLOSED";
-        updatedAt = Instant.now();
+        markBusinessChange();
     }
 
     public void cancel() {
@@ -130,6 +139,19 @@ public class Event {
         }
 
         status = "CANCELLED";
+        markBusinessChange();
+    }
+
+    public void updateSchedule(Instant startDate, Instant endDate, Venue venue) {
+        this.startDate = startDate;
+        this.endDate = endDate;
+        this.venue = venue;
+        scheduleVersion++;
+        markBusinessChange();
+    }
+
+    private void markBusinessChange() {
+        eventVersion++;
         updatedAt = Instant.now();
     }
 
