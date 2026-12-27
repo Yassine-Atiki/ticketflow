@@ -127,6 +127,15 @@ public class EventChangeContextLookup
 
         var recipient = recipientResult.orElseThrow();
 
+        NotificationChannel channel =
+                NotificationChannel.fromContract(
+                        recipient.notificationChannel()
+                );
+
+        if (channel != NotificationChannel.EMAIL) {
+            return skipped();
+        }
+
         if (!Boolean.TRUE.equals(
                 recipient.eventChangesEnabled()
         )) {
@@ -182,6 +191,15 @@ public class EventChangeContextLookup
         }
 
         var recipient = recipientResult.orElseThrow();
+
+        NotificationChannel channel =
+                NotificationChannel.fromContract(
+                        recipient.notificationChannel()
+                );
+
+        if (channel != NotificationChannel.EMAIL) {
+            return skipped();
+        }
 
         if (!Boolean.TRUE.equals(recipient.eventChangesEnabled())) {
             return skipped();

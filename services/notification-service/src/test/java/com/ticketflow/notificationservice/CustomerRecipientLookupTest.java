@@ -19,23 +19,23 @@ class CustomerRecipientLookupTest {
     @Test
     void mapsTheAuthorizedRecipientResponse() {
         var lookup = new CustomerRecipientLookup(
-                clientReturning(new CustomerRecipientResponse("customer@example.com", true, true, true)));
+                clientReturning(new CustomerRecipientResponse("customer@example.com", true, true, true, "EMAIL")));
         assertThat(lookup.findByCustomerId(CUSTOMER_ID)).contains(
-                new BookingConfirmationEmailPreparer.Recipient("customer@example.com", true));
+                new BookingConfirmationEmailPreparer.Recipient("customer@example.com", true, NotificationChannel.EMAIL));
     }
 
     @Test
     void mapsAnExplicitlyDisabledConfirmationPreference() {
         var lookup = new CustomerRecipientLookup(
-                clientReturning(new CustomerRecipientResponse("customer@example.com", false, false, false)));
+                clientReturning(new CustomerRecipientResponse("customer@example.com", false, false, false, "EMAIL")));
         assertThat(lookup.findByCustomerId(CUSTOMER_ID)).contains(
-                new BookingConfirmationEmailPreparer.Recipient("customer@example.com", false));
+                new BookingConfirmationEmailPreparer.Recipient("customer@example.com", false, NotificationChannel.EMAIL));
     }
 
     @Test
     void reportsAnAbsentPreferenceAsAnIncompleteResponse() {
         var lookup = new CustomerRecipientLookup(
-                clientReturning(new CustomerRecipientResponse("customer@example.com", null, true, true)));
+                clientReturning(new CustomerRecipientResponse("customer@example.com", null, true, true, "EMAIL")));
         assertThatThrownBy(() -> lookup.findByCustomerId(CUSTOMER_ID))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("incomplete");
@@ -50,7 +50,7 @@ class CustomerRecipientLookupTest {
     @Test
     void reportsAnIncompleteResponseAsARetryableFailure() {
         var lookup = new CustomerRecipientLookup(
-                clientReturning(new CustomerRecipientResponse(" ", true, true, true)));
+                clientReturning(new CustomerRecipientResponse(" ", true, true, true, "EMAIL")));
         assertThatThrownBy(() -> lookup.findByCustomerId(CUSTOMER_ID))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("incomplete");
@@ -72,7 +72,7 @@ class CustomerRecipientLookupTest {
     void returnsEnabledReminderPreference() {
         var lookup = new CustomerRecipientLookup(
                 clientReturning(new CustomerRecipientResponse(
-                        "customer@example.com", false, true, false)));
+                        "customer@example.com", false, true, false, "EMAIL")));
 
         var recipient = lookup.findReminderRecipient(CUSTOMER_ID)
                 .orElseThrow();
@@ -85,7 +85,7 @@ class CustomerRecipientLookupTest {
     void respectsDisabledReminderPreference() {
         var lookup = new CustomerRecipientLookup(
                 clientReturning(new CustomerRecipientResponse(
-                        "customer@example.com", true, false, true)));
+                        "customer@example.com", true, false, true, "EMAIL")));
 
         var recipient = lookup.findReminderRecipient(CUSTOMER_ID)
                 .orElseThrow();
@@ -98,7 +98,7 @@ class CustomerRecipientLookupTest {
     void rejectsMissingReminderPreference() {
         var lookup = new CustomerRecipientLookup(
                 clientReturning(new CustomerRecipientResponse(
-                        "customer@example.com", true, null, true)));
+                        "customer@example.com", true, null, true, "EMAIL")));
 
         org.junit.jupiter.api.Assertions.assertThrows(
                 IllegalStateException.class,
@@ -109,7 +109,7 @@ class CustomerRecipientLookupTest {
     void rejectsMissingEventChangesPreference() {
         var lookup = new CustomerRecipientLookup(
                 clientReturning(new CustomerRecipientResponse(
-                        "customer@example.com", true, true, null)));
+                        "customer@example.com", true, true, null, "EMAIL")));
 
         org.junit.jupiter.api.Assertions.assertThrows(
                 IllegalStateException.class,
@@ -148,4 +148,53 @@ class CustomerRecipientLookupTest {
                 "/api/v1/internal/customers/" + CUSTOMER_ID + "/notification-recipient",
                 Map.of(), null, StandardCharsets.UTF_8, null);
     }
+
+    @Test
+    void mapsTelegramConfirmationChannel() {
+        var lookup = new CustomerRecipientLookup(
+                clientReturning(new CustomerRecipientResponse(
+                        "customer@example.com",
+                        true, true, true, "TELEGRAM"
+                ))
+        );
+
+        var recipient = lookup.findByCustomerId(CUSTOMER_ID)
+                .orElseThrow();
+
+        assertThat(recipient.notificationChannel())
+                .isEqualTo(NotificationChannel.TELEGRAM);
+    }
+
+    @Test
+    void mapsTelegramReminderChannel() {
+        var lookup = new CustomerRecipientLookup(
+                clientReturning(new CustomerRecipientResponse(
+                        "customer@example.com",
+                        true, true, true, "TELEGRAM"
+                ))
+        );
+
+        var recipient = lookup.findReminderRecipient(CUSTOMER_ID)
+                .orElseThrow();
+
+        assertThat(recipient.notificationChannel())
+                .isEqualTo(NotificationChannel.TELEGRAM);
+    }
+
+    @Test
+    void rejectsMissingOrUnsupportedNotificationChannel() {
+        for (String channel : new String[]{null, "", "SMS", "email"}) {
+            var lookup = new CustomerRecipientLookup(
+                    clientReturning(new CustomerRecipientResponse(
+                            "customer@example.com",
+                            true, true, true, channel
+                    ))
+            );
+
+            assertThatThrownBy(() -> lookup.findRecipient(CUSTOMER_ID))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("channel");
+        }
+    }
+
 }

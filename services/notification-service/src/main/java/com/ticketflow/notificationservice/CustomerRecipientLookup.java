@@ -9,7 +9,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnProperty(name = "notification.customer.enabled", havingValue = "true")
+@ConditionalOnProperty(
+        name = "notification.customer.enabled",
+        havingValue = "true"
+)
 public class CustomerRecipientLookup
         implements BookingConfirmationEmailPreparer.RecipientLookup {
 
@@ -34,11 +37,23 @@ public class CustomerRecipientLookup
         }
 
         if (response == null
-                || response.email() == null
-                || response.email().isBlank()
                 || response.bookingConfirmationEnabled() == null
                 || response.remindersEnabled() == null
                 || response.eventChangesEnabled() == null) {
+
+            throw new IllegalStateException(
+                    "Customer recipient response is incomplete"
+            );
+        }
+
+        NotificationChannel channel =
+                NotificationChannel.fromContract(
+                        response.notificationChannel()
+                );
+
+        if (channel == NotificationChannel.EMAIL
+                && (response.email() == null
+                    || response.email().isBlank())) {
 
             throw new IllegalStateException(
                     "Customer recipient response is incomplete"
@@ -56,7 +71,10 @@ public class CustomerRecipientLookup
                 .map(response ->
                         new BookingConfirmationEmailPreparer.Recipient(
                                 response.email(),
-                                response.bookingConfirmationEnabled()
+                                response.bookingConfirmationEnabled(),
+                                NotificationChannel.fromContract(
+                                        response.notificationChannel()
+                                )
                         ));
     }
 
@@ -67,7 +85,10 @@ public class CustomerRecipientLookup
                 .map(response ->
                         new EventReminderContextLookup.Recipient(
                                 response.email(),
-                                response.remindersEnabled()
+                                response.remindersEnabled(),
+                                NotificationChannel.fromContract(
+                                        response.notificationChannel()
+                                )
                         ));
     }
 }

@@ -235,3 +235,29 @@ ont ete verifies.
 
 La validation distribuee complete reste a finaliser avant
 l'activation des fonctionnalites desactivees par defaut.
+
+## Respect du canal de notification
+
+Notification Service recupere le champ obligatoire `notificationChannel`
+depuis Customer Service, conformement au contrat commun.
+
+Les valeurs reconnues sont `EMAIL` et `TELEGRAM`.
+
+L'envoi d'un email est autorise uniquement lorsque le canal selectionne
+est `EMAIL` et que la preference correspondante est activee.
+
+Cette verification concerne :
+
+- Les confirmations de reservation.
+- Les rappels d'evenements.
+- Les notifications de modification.
+- Les notifications d'annulation.
+
+Lorsque le canal est `TELEGRAM`, aucun email de substitution n'est envoye.
+L'envoi effectif via Telegram reste une fonctionnalite distincte.
+
+Un canal absent ou non reconnu declenche une erreur explicite.
+
+Sept tests de non-regression couvrent la validation du canal,
+sa transmission et le blocage des emails pour Telegram.
+

@@ -74,7 +74,12 @@ final class EventReminderContextLookup
             );
         }
 
-        boolean enabled = recipient.remindersEnabled();
+        if (recipient.notificationChannel() == null) {
+            throw new IllegalStateException("Notification channel is missing");
+        }
+
+        boolean enabled = recipient.remindersEnabled()
+                && recipient.notificationChannel() == NotificationChannel.EMAIL;
 
         if (enabled && (recipient.email() == null
                 || recipient.email().isBlank())) {
@@ -108,7 +113,8 @@ final class EventReminderContextLookup
 
     record Recipient(
             String email,
-            Boolean remindersEnabled
+            Boolean remindersEnabled,
+            NotificationChannel notificationChannel
     ) {}
 
     static final class NotEligibleException

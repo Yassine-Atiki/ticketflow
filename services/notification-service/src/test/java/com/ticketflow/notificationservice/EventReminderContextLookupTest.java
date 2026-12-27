@@ -63,7 +63,7 @@ class EventReminderContextLookupTest {
         when(recipients.findByCustomerId(customerId))
                 .thenReturn(Optional.of(
                         new EventReminderContextLookup.Recipient(
-                                "client@example.test", true
+                                "client@example.test", true, NotificationChannel.EMAIL
                         )
                 ));
 
@@ -81,7 +81,7 @@ class EventReminderContextLookupTest {
         when(recipients.findByCustomerId(customerId))
                 .thenReturn(Optional.of(
                         new EventReminderContextLookup.Recipient(
-                                "client@example.test", false
+                                "client@example.test", false, NotificationChannel.EMAIL
                         )
                 ));
 
@@ -97,7 +97,7 @@ class EventReminderContextLookupTest {
         when(recipients.findByCustomerId(customerId))
                 .thenReturn(Optional.of(
                         new EventReminderContextLookup.Recipient(
-                                "client@example.test", null
+                                "client@example.test", null, NotificationChannel.EMAIL
                         )
                 ));
 
@@ -111,7 +111,7 @@ class EventReminderContextLookupTest {
         when(recipients.findByCustomerId(customerId))
                 .thenReturn(Optional.of(
                         new EventReminderContextLookup.Recipient(
-                                null, true
+                                null, true, NotificationChannel.EMAIL
                         )
                 ));
 
@@ -237,5 +237,22 @@ class EventReminderContextLookupTest {
                 1L,
                 "Salle TicketFlow"
         );
+    }
+
+    @Test
+    void telegramChannelPreventsReminderEmail() {
+        when(recipients.findByCustomerId(customerId))
+                .thenReturn(Optional.of(
+                        new EventReminderContextLookup.Recipient(
+                                "client@example.test",
+                                true,
+                                NotificationChannel.TELEGRAM
+                        )
+                ));
+
+        var context = lookup.resolve(reminder());
+
+        assertThat(context.remindersEnabled()).isFalse();
+        assertThat(context.email()).isNull();
     }
 }

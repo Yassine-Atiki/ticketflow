@@ -225,7 +225,7 @@ class BookingConfirmedListenerTest {
     @ValueSource(booleans = {true, false})
     void simulatesCustomerAndEmailProviderForTheCompleteConfirmationFlow(boolean enabled) {
         var simulatedCustomers = Map.of(CUSTOMER_ID,
-                new BookingConfirmationEmailPreparer.Recipient("client@example.test", enabled));
+                new BookingConfirmationEmailPreparer.Recipient("client@example.test", enabled, NotificationChannel.EMAIL));
         var preparer = new BookingConfirmationEmailPreparer(id -> Optional.ofNullable(simulatedCustomers.get(id)));
         var builder = org.springframework.web.client.RestClient.builder().baseUrl("https://api.resend.com");
         var provider = org.springframework.test.web.client.MockRestServiceServer.bindTo(builder).build();
@@ -303,7 +303,7 @@ class BookingConfirmedListenerTest {
 
         var preparer = new BookingConfirmationEmailPreparer(id ->
                 Optional.of(new BookingConfirmationEmailPreparer.Recipient(
-                        "client@example.test", true)));
+                        "client@example.test", true, NotificationChannel.EMAIL)));
 
         for (int i = 0; i < 4; i++) {
             var clock = Clock.fixed(
@@ -344,7 +344,7 @@ class BookingConfirmedListenerTest {
         var sent = new ArrayList<UUID>();
         var repository = new NotificationRequestRepository(jdbc);
         var preparer = new BookingConfirmationEmailPreparer(id -> Optional.of(
-                new BookingConfirmationEmailPreparer.Recipient("client@example.test", true)));
+                new BookingConfirmationEmailPreparer.Recipient("client@example.test", true, NotificationChannel.EMAIL)));
         var delivery = new BookingConfirmationDelivery(repository, preparer, (id, email) -> {
             sent.add(id);
             throw new IllegalStateException("Sender unavailable");
@@ -368,7 +368,7 @@ class BookingConfirmedListenerTest {
             context.registerBean(org.springframework.transaction.PlatformTransactionManager.class,
                     () -> new DataSourceTransactionManager(database));
             context.registerBean(BookingConfirmationEmailPreparer.RecipientLookup.class,
-                    () -> id -> Optional.of(new BookingConfirmationEmailPreparer.Recipient("client@example.test", true)));
+                    () -> id -> Optional.of(new BookingConfirmationEmailPreparer.Recipient("client@example.test", true, NotificationChannel.EMAIL)));
             context.registerBean(BookingConfirmationDelivery.EmailSender.class, () -> (id, email) -> {
                 assertThat(id).isEqualTo(EVENT_ID);
                 assertThat(email.to()).isEqualTo("client@example.test");
@@ -404,7 +404,7 @@ class BookingConfirmedListenerTest {
 
     private BookingConfirmationDelivery delivery(boolean enabled, BookingConfirmationDelivery.EmailSender sender) {
         var preparer = new BookingConfirmationEmailPreparer(id ->
-                Optional.of(new BookingConfirmationEmailPreparer.Recipient("client@example.test", enabled)));
+                Optional.of(new BookingConfirmationEmailPreparer.Recipient("client@example.test", enabled, NotificationChannel.EMAIL)));
         return new BookingConfirmationDelivery(
                 new NotificationRequestRepository(jdbc), preparer, sender, new DataSourceTransactionManager(database),
                 Clock.systemUTC(), Duration.ZERO, 3

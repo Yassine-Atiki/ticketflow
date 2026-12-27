@@ -63,7 +63,7 @@ class EventChangeContextLookupTest {
                 .thenReturn(Optional.of(
                         new CustomerRecipientResponse(
                                 "customer@example.com",
-                                true, true, true
+                                true, true, true, "EMAIL"
                         )
                 ));
     }
@@ -176,7 +176,7 @@ class EventChangeContextLookupTest {
                 .thenReturn(Optional.of(
                         new CustomerRecipientResponse(
                                 "customer@example.com",
-                                true, true, false
+                                true, true, false, "EMAIL"
                         )
                 ));
 
@@ -202,5 +202,22 @@ class EventChangeContextLookupTest {
 
         assertTrue(resolve().stillApplicable());
         assertTrue(resolve().changesEnabled());
+    }
+
+    @Test
+    void telegramChannelPreventsEventUpdateEmail() {
+        when(customers.findRecipient(customerId))
+                .thenReturn(Optional.of(
+                        new CustomerRecipientResponse(
+                                "customer@example.com",
+                                true, true, true, "TELEGRAM"
+                        )
+                ));
+
+        var recipient = resolve();
+
+        assertFalse(recipient.changesEnabled());
+        assertFalse(recipient.stillApplicable());
+        assertNull(recipient.email());
     }
 }

@@ -15,7 +15,12 @@ public class BookingConfirmationEmailPreparer {
         Recipient recipient = recipients.findByCustomerId(customerId)
                 .orElseThrow(() -> new UnknownRecipientException("Destinataire de la confirmation introuvable"));
 
-        if (!recipient.bookingConfirmationEnabled()) {
+        if (recipient.notificationChannel() == null) {
+            throw new IllegalStateException("Notification channel is missing");
+        }
+
+        if (recipient.notificationChannel() != NotificationChannel.EMAIL
+                || !recipient.bookingConfirmationEnabled()) {
             return Optional.empty();
         }
 
@@ -35,7 +40,7 @@ public class BookingConfirmationEmailPreparer {
         Optional<Recipient> findByCustomerId(UUID customerId);
     }
 
-    public record Recipient(String email, boolean bookingConfirmationEnabled) {}
+    public record Recipient(String email, boolean bookingConfirmationEnabled, NotificationChannel notificationChannel) {}
 
     public record ConfirmationEmail(String to, String subject, String body) {}
 }

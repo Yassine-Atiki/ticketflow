@@ -91,7 +91,7 @@ class BookingConfirmationDeliveryPolicyTest {
     void keepsTheRequestPendingWhenTheRecipientResponseIsIncomplete() {
         var sent = new ArrayList<UUID>();
         assertThat(deliverAt(0, id -> Optional.of(
-                new BookingConfirmationEmailPreparer.Recipient(" ", true)), sent))
+                new BookingConfirmationEmailPreparer.Recipient(" ", true, NotificationChannel.EMAIL)), sent))
                 .hasMessageContaining("indisponible");
         assertThat(deliverAt(1, id -> {
             throw new IllegalStateException("Customer recipient response is incomplete");

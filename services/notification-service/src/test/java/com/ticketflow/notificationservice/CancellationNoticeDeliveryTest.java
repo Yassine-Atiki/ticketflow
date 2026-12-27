@@ -56,7 +56,7 @@ class CancellationNoticeDeliveryTest {
         // Default: customer has eventChangesEnabled=true
         when(customers.findRecipient(CUSTOMER_ID))
                 .thenReturn(Optional.of(new CustomerRecipientResponse(
-                        "customer@example.com", true, true, true)));
+                        "customer@example.com", true, true, true, "EMAIL")));
     }
 
     // -------------------------------------------------------------------------
@@ -94,7 +94,7 @@ class CancellationNoticeDeliveryTest {
                 .thenReturn(Optional.of(new EventChangeNoticeRepository.NoticeMetadata("CANCELLED", null)));
         when(customers.findRecipient(customer2))
                 .thenReturn(Optional.of(new CustomerRecipientResponse(
-                        "other@example.com", true, true, true)));
+                        "other@example.com", true, true, true, "EMAIL")));
 
         var r1 = resolve();
         var r2 = lookup.resolve(CHANGE_ID, booking2, customer2, EVENT_ID);
@@ -113,7 +113,7 @@ class CancellationNoticeDeliveryTest {
     void skipsWhenEventChangesPreferenceDisabled() {
         when(customers.findRecipient(CUSTOMER_ID))
                 .thenReturn(Optional.of(new CustomerRecipientResponse(
-                        "customer@example.com", true, true, false)));
+                        "customer@example.com", true, true, false, "EMAIL")));
 
         var recipient = resolve();
 
@@ -282,5 +282,24 @@ class CancellationNoticeDeliveryTest {
                 Instant.parse("2027-02-11T19:00:00Z"),
                 Instant.parse("2027-02-11T21:00:00Z"),
                 1L, "Salle Atlas", null);
+    }
+
+    @Test
+    void telegramChannelPreventsCancellationEmail() {
+        when(customers.findRecipient(CUSTOMER_ID))
+                .thenReturn(Optional.of(
+                        new CustomerRecipientResponse(
+                                "customer@example.com",
+                                true, true, true, "TELEGRAM"
+                        )
+                ));
+
+        var recipient = resolve();
+
+        assertFalse(recipient.changesEnabled());
+        assertFalse(recipient.stillApplicable());
+        assertNull(recipient.email());
+
+        verifyNoInteractions(bookings);
     }
 }

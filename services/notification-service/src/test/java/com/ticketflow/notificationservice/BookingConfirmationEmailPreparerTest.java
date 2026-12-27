@@ -17,7 +17,7 @@ class BookingConfirmationEmailPreparerTest {
     void preparesTheEmailForTheBookingCustomer() {
         var preparer = new BookingConfirmationEmailPreparer(id -> {
             assertThat(id).isEqualTo(customerId);
-            return Optional.of(new BookingConfirmationEmailPreparer.Recipient("client@example.test", true));
+            return Optional.of(new BookingConfirmationEmailPreparer.Recipient("client@example.test", true, NotificationChannel.EMAIL));
         });
 
         assertThat(preparer.prepare(bookingId, customerId)).hasValueSatisfying(email -> {
@@ -30,7 +30,7 @@ class BookingConfirmationEmailPreparerTest {
     @Test
     void skipsTheEmailWhenTheCustomerHasDisabledConfirmations() {
         var preparer = new BookingConfirmationEmailPreparer(id ->
-                Optional.of(new BookingConfirmationEmailPreparer.Recipient("client@example.test", false)));
+                Optional.of(new BookingConfirmationEmailPreparer.Recipient("client@example.test", false, NotificationChannel.EMAIL)));
 
         assertThat(preparer.prepare(bookingId, customerId)).isEmpty();
     }
@@ -47,10 +47,29 @@ class BookingConfirmationEmailPreparerTest {
     @Test
     void reportsAMissingAddressForAnEnabledConfirmation() {
         var preparer = new BookingConfirmationEmailPreparer(id ->
-                Optional.of(new BookingConfirmationEmailPreparer.Recipient(" ", true)));
+                Optional.of(new BookingConfirmationEmailPreparer.Recipient(" ", true, NotificationChannel.EMAIL)));
 
         assertThatThrownBy(() -> preparer.prepare(bookingId, customerId))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("indisponible");
     }
+
+    @Test
+    void doesNotPrepareEmailForTelegramChannel() {
+        var preparer = new BookingConfirmationEmailPreparer(
+                id -> Optional.of(
+                        new BookingConfirmationEmailPreparer.Recipient(
+                                "client@example.test",
+                                true,
+                                NotificationChannel.TELEGRAM
+                        )
+                )
+        );
+
+        assertThat(preparer.prepare(
+                java.util.UUID.randomUUID(),
+                java.util.UUID.randomUUID()
+        )).isEmpty();
+    }
+
 }
