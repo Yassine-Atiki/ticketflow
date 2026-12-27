@@ -216,6 +216,19 @@ public class BookingConfirmationService {
                     confirmedAt.atOffset(ZoneOffset.UTC)
             );
 
+            // Ordinary late payments are compensated independently
+            // of the collective event-cancellation feature flag.
+            if (!cancellationRequested
+                    && "LATE_PAYMENT".equals(reason)) {
+
+                enqueueLatePaymentRefund(
+                        bookingId,
+                        paymentReference,
+                        correlationId,
+                        confirmedAt
+                );
+            }
+
             return PaymentResult.REVIEW_REQUIRED;
         }
 
@@ -282,5 +295,47 @@ public class BookingConfirmationService {
         );
 
         return PaymentResult.CONFIRMED;
+    }
+
+    private void enqueueLatePaymentRefund(
+            UUID bookingId,
+            String paymentReference,
+            String correlationId,
+            Instant receivedAt
+    ) {
+        UUID paymentId;
+
+        try {
+            paymentId = UUID.fromString(paymentReference);
+
+            if (!paymentId.toString().equalsIgnoreCase(paymentReference)) {
+                return;
+            }
+        } catch (IllegalArgumentException exception) {
+            // Legacy non-UUID references remain subject to manual review.
+            return;
+        }
+
+        String effectiveCorrelationId = correlationId != null
+                ? correlationId
+                : UUID.randomUUID().toString();
+
+        jdbc.update("""
+                INSERT INTO booking_late_payment_refund (
+                    request_id,
+                    booking_id,
+                    payment_id,
+                    correlation_id,
+                    created_at
+                )
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (payment_id) DO NOTHING
+                """,
+                UUID.randomUUID(),
+                bookingId,
+                paymentId,
+                effectiveCorrelationId,
+                receivedAt.atOffset(ZoneOffset.UTC)
+        );
     }
 }

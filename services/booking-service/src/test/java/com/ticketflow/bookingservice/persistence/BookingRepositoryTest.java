@@ -37,6 +37,9 @@ import com.ticketflow.bookingservice.service.BookingExpirationService;
 import com.ticketflow.bookingservice.service.BookingExpirationScheduler;
 import com.ticketflow.bookingservice.service.BookingConfirmationService;
 import com.ticketflow.bookingservice.service.PaymentSucceededListener;
+import com.ticketflow.bookingservice.service.PaymentRefundResultListener;
+import com.ticketflow.bookingservice.service.PaymentRefundResultService;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 
 import com.ticketflow.bookingservice.service.BookingConfirmedPublisher;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -2731,4 +2734,713 @@ class BookingRepositoryTest {
                 """, Long.class, pendingRequestId));
     }
 
+
+    @Test
+    void latePaymentAfterExpirationEnqueuesRefundOnlyOnce() {
+        assertOrdinaryLatePaymentRefund("EXPIRED");
+    }
+
+    @Test
+    void latePaymentAfterIndividualCancellationEnqueuesRefundOnlyOnce() {
+        assertOrdinaryLatePaymentRefund("CANCELLED");
+    }
+
+    private void assertOrdinaryLatePaymentRefund(String status) {
+
+        Instant now = Instant.parse("2030-06-01T10:00:00Z");
+
+        UUID eventId = UUID.randomUUID();
+        UUID paymentId = UUID.randomUUID();
+
+        String correlationId = UUID.randomUUID().toString();
+
+        UUID bookingId = createSagaBooking(eventId, now);
+
+        jdbc.update(
+                "UPDATE booking SET status = ? WHERE id = ?",
+                status, bookingId
+        );
+
+        entityManager.clear();
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(
+                        bookingId,
+                        paymentId.toString(),
+                        now.plusSeconds(10),
+                        correlationId
+                )
+        );
+
+        UUID requestId = jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_late_payment_refund
+                WHERE payment_id = ?
+                """, UUID.class, paymentId);
+
+        assertNotNull(requestId);
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(
+                        bookingId,
+                        paymentId.toString(),
+                        now.plusSeconds(20),
+                        correlationId
+                )
+        );
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_late_payment_refund
+                WHERE payment_id = ?
+                """, Long.class, paymentId).longValue());
+
+        assertEquals(requestId, jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_late_payment_refund
+                WHERE payment_id = ?
+                """, UUID.class, paymentId));
+
+        assertEquals(correlationId, jdbc.queryForObject("""
+                SELECT correlation_id
+                FROM booking_late_payment_refund
+                WHERE payment_id = ?
+                """, String.class, paymentId));
+
+        assertEquals(bookingId, jdbc.queryForObject("""
+                SELECT booking_id
+                FROM booking_late_payment_refund
+                WHERE payment_id = ?
+                """, UUID.class, paymentId));
+
+        assertEquals(status,
+                repository.findById(bookingId)
+                        .orElseThrow().getStatus());
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_payment_review
+                WHERE booking_id = ?
+                AND payment_reference = ?
+                AND reason = 'LATE_PAYMENT'
+                """, Long.class, bookingId,
+                paymentId.toString()).longValue());
+
+        assertEquals(0L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_outbox
+                WHERE booking_id = ?
+                  AND event_type = 'BookingConfirmed'
+                """, Long.class, bookingId).longValue());
+
+        assertEquals(0L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_event_cancellation_refund
+                WHERE booking_id = ?
+                """, Long.class, bookingId).longValue());
+    }
+
+    private record LateRefundFixture(
+            UUID bookingId,
+            UUID paymentId,
+            UUID requestId,
+            String correlationId
+    ) {}
+
+    private LateRefundFixture seedLateRefundForPublisher() {
+
+        Instant now = Instant.parse("2030-06-01T10:00:00Z");
+
+        UUID bookingId = createSagaBooking(UUID.randomUUID(), now);
+        UUID paymentId = UUID.randomUUID();
+        String correlationId = UUID.randomUUID().toString();
+
+        jdbc.update(
+                "UPDATE booking SET status = 'EXPIRED' WHERE id = ?",
+                bookingId
+        );
+
+        entityManager.clear();
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(
+                        bookingId,
+                        paymentId.toString(),
+                        now.plusSeconds(10),
+                        correlationId
+                )
+        );
+
+        UUID requestId = jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_late_payment_refund
+                WHERE payment_id = ?
+                """, UUID.class, paymentId);
+
+        // Isolate this request from other fixtures in the test transaction.
+        jdbc.update("""
+                UPDATE booking_late_payment_refund
+                SET published_at = created_at
+                WHERE payment_id <> ?
+                  AND published_at IS NULL
+                """, paymentId);
+
+        return new LateRefundFixture(
+                bookingId, paymentId, requestId, correlationId
+        );
+    }
+
+    private boolean lateRefundIsPublished(UUID requestId) {
+
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT published_at IS NOT NULL
+                FROM booking_late_payment_refund
+                WHERE request_id = ?
+                """, Boolean.class, requestId));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void lateRefundPublisherPublishesExpectedContractOnce() {
+
+        var fixture = seedLateRefundForPublisher();
+
+        KafkaTemplate<String, String> kafka =
+                mock(KafkaTemplate.class);
+
+        String topic = "payment.refund.requested";
+
+        when(kafka.send(
+                org.mockito.ArgumentMatchers.eq(topic),
+                org.mockito.ArgumentMatchers.eq(
+                        fixture.bookingId().toString()
+                ),
+                org.mockito.ArgumentMatchers.anyString()
+        )).thenReturn(CompletableFuture.completedFuture(null));
+
+        var publisher =
+                new com.ticketflow.bookingservice.service.LatePaymentRefundPublisher(
+                        jdbc, kafka, objectMapper, topic
+                );
+
+        assertFalse(lateRefundIsPublished(fixture.requestId()));
+
+        publisher.publishNext();
+        publisher.publishNext();
+
+        var captor =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+
+        verify(kafka, times(1)).send(
+                org.mockito.ArgumentMatchers.eq(topic),
+                org.mockito.ArgumentMatchers.eq(
+                        fixture.bookingId().toString()
+                ),
+                captor.capture()
+        );
+
+        var envelope = objectMapper.readTree(captor.getValue());
+        var payload = envelope.path("payload");
+
+        assertEquals(
+                fixture.requestId().toString(),
+                envelope.path("eventId").asString()
+        );
+
+        assertEquals(
+                "PaymentRefundRequested",
+                envelope.path("eventType").asString()
+        );
+
+        assertEquals(1, envelope.path("schemaVersion").asInt());
+
+        assertEquals(
+                fixture.bookingId().toString(),
+                envelope.path("aggregateId").asString()
+        );
+
+        assertEquals(
+                fixture.correlationId(),
+                envelope.path("correlationId").asString()
+        );
+
+        assertEquals(
+                fixture.requestId().toString(),
+                payload.path("requestId").asString()
+        );
+
+        assertEquals(
+                fixture.bookingId().toString(),
+                payload.path("bookingId").asString()
+        );
+
+        assertEquals(
+                fixture.paymentId().toString(),
+                payload.path("paymentId").asString()
+        );
+
+        assertEquals("LATE_PAYMENT", payload.path("reason").asString());
+
+        assertFalse(payload.has("cancellationId"));
+
+        assertTrue(lateRefundIsPublished(fixture.requestId()));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void lateRefundPublisherRetriesWithSameRequestAndCorrelation() {
+
+        var fixture = seedLateRefundForPublisher();
+
+        KafkaTemplate<String, String> kafka =
+                mock(KafkaTemplate.class);
+
+        String topic = "payment.refund.requested";
+
+        when(kafka.send(
+                org.mockito.ArgumentMatchers.eq(topic),
+                org.mockito.ArgumentMatchers.eq(
+                        fixture.bookingId().toString()
+                ),
+                org.mockito.ArgumentMatchers.anyString()
+        )).thenReturn(
+                CompletableFuture.<SendResult<String, String>>failedFuture(
+                        new IllegalStateException("Kafka unavailable")
+                )
+        ).thenReturn(CompletableFuture.completedFuture(null));
+
+        var publisher =
+                new com.ticketflow.bookingservice.service.LatePaymentRefundPublisher(
+                        jdbc, kafka, objectMapper, topic
+                );
+
+        assertThrows(
+                IllegalStateException.class,
+                publisher::publishNext
+        );
+
+        assertFalse(lateRefundIsPublished(fixture.requestId()));
+
+        publisher.publishNext();
+
+        assertTrue(lateRefundIsPublished(fixture.requestId()));
+
+        publisher.publishNext();
+
+        var captor =
+                org.mockito.ArgumentCaptor.forClass(String.class);
+
+        verify(kafka, times(2)).send(
+                org.mockito.ArgumentMatchers.eq(topic),
+                org.mockito.ArgumentMatchers.eq(
+                        fixture.bookingId().toString()
+                ),
+                captor.capture()
+        );
+
+        var messages = captor.getAllValues();
+
+        assertEquals(
+                objectMapper.readTree(messages.get(0)),
+                objectMapper.readTree(messages.get(1))
+        );
+
+        var envelope = objectMapper.readTree(messages.get(1));
+
+        assertEquals(
+                fixture.requestId().toString(),
+                envelope.path("eventId").asString()
+        );
+
+        assertEquals(
+                fixture.correlationId(),
+                envelope.path("correlationId").asString()
+        );
+
+        assertEquals(1L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_late_payment_refund
+                WHERE payment_id = ?
+                """, Long.class, fixture.paymentId()).longValue());
+    }
+
+    private PaymentRefundResultListener refundResultListener() {
+
+        return new PaymentRefundResultListener(
+                objectMapper,
+                new PaymentRefundResultService(jdbc),
+                "payment.refunded",
+                "payment.refund.failed"
+        );
+    }
+
+    private ConsumerRecord<String, String> refundResultRecord(
+            LateRefundFixture fixture,
+            UUID eventId,
+            boolean failed,
+            String failureCode
+    ) {
+
+        var payload = new java.util.HashMap<String, Object>();
+
+        payload.put("requestId", fixture.requestId());
+        payload.put("bookingId", fixture.bookingId());
+        payload.put("paymentId", fixture.paymentId());
+
+        if (failureCode != null) {
+            payload.put("failureCode", failureCode);
+        }
+
+        var message = Map.of(
+                "eventId", eventId,
+                "eventType", failed
+                        ? "PaymentRefundFailed"
+                        : "PaymentRefunded",
+                "schemaVersion", 1,
+                "occurredAt", "2030-06-01T10:30:00Z",
+                "aggregateId", fixture.bookingId(),
+                "correlationId", fixture.correlationId(),
+                "payload", payload
+        );
+
+        return new ConsumerRecord<>(
+                failed ? "payment.refund.failed" : "payment.refunded",
+                0,
+                0L,
+                fixture.bookingId().toString(),
+                objectMapper.writeValueAsString(message)
+        );
+    }
+
+    private long refundResultCount(UUID requestId) {
+
+        return jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_payment_refund_result
+                WHERE request_id = ?
+                """, Long.class, requestId);
+    }
+
+    private String storedRefundStatus(UUID requestId) {
+
+        return jdbc.queryForObject("""
+                SELECT status
+                FROM booking_payment_refund_result
+                WHERE request_id = ?
+                """, String.class, requestId);
+    }
+
+    @Test
+    void refundSuccessIsPersistedIdempotently() {
+
+        var fixture = seedLateRefundForPublisher();
+        var listener = refundResultListener();
+        UUID eventId = UUID.randomUUID();
+
+        var message = refundResultRecord(
+                fixture, eventId, false, null
+        );
+
+        listener.onRefundResult(message);
+        listener.onRefundResult(message);
+
+        // Equivalent success, even with another Kafka event ID.
+        listener.onRefundResult(refundResultRecord(
+                fixture, UUID.randomUUID(), false, null
+        ));
+
+        assertEquals(1L, refundResultCount(fixture.requestId()));
+
+        assertEquals(
+                "REFUNDED",
+                storedRefundStatus(fixture.requestId())
+        );
+
+        assertEquals(eventId, jdbc.queryForObject("""
+                SELECT event_id
+                FROM booking_payment_refund_result
+                WHERE request_id = ?
+                """, UUID.class, fixture.requestId()));
+
+        assertEquals(fixture.correlationId(), jdbc.queryForObject("""
+                SELECT correlation_id
+                FROM booking_payment_refund_result
+                WHERE request_id = ?
+                """, String.class, fixture.requestId()));
+
+        assertEquals("EXPIRED",
+                repository.findById(fixture.bookingId())
+                        .orElseThrow().getStatus());
+    }
+
+    @Test
+    void refundFailurePersistsCodeWithoutChangingBookingStatus() {
+
+        var fixture = seedLateRefundForPublisher();
+        var listener = refundResultListener();
+
+        var message = refundResultRecord(
+                fixture,
+                UUID.randomUUID(),
+                true,
+                "REFUND_FAILED"
+        );
+
+        listener.onRefundResult(message);
+        listener.onRefundResult(message);
+
+        assertEquals(1L, refundResultCount(fixture.requestId()));
+
+        assertEquals(
+                "FAILED",
+                storedRefundStatus(fixture.requestId())
+        );
+
+        assertEquals("REFUND_FAILED", jdbc.queryForObject("""
+                SELECT failure_code
+                FROM booking_payment_refund_result
+                WHERE request_id = ?
+                """, String.class, fixture.requestId()));
+
+        assertEquals("EXPIRED",
+                repository.findById(fixture.bookingId())
+                        .orElseThrow().getStatus());
+    }
+
+    @Test
+    void refundResultRejectsWrongKeyAndPayment() {
+
+        var fixture = seedLateRefundForPublisher();
+        var listener = refundResultListener();
+
+        var message = refundResultRecord(
+                fixture, UUID.randomUUID(), false, null
+        );
+
+        var wrongKey = new ConsumerRecord<>(
+                message.topic(),
+                0,
+                0L,
+                UUID.randomUUID().toString(),
+                message.value()
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> listener.onRefundResult(wrongKey)
+        );
+
+        var wrongPayment = new LateRefundFixture(
+                fixture.bookingId(),
+                UUID.randomUUID(),
+                fixture.requestId(),
+                fixture.correlationId()
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> listener.onRefundResult(
+                        refundResultRecord(
+                                wrongPayment,
+                                UUID.randomUUID(),
+                                false,
+                                null
+                        )
+                )
+        );
+
+        var wrongCorrelation = new LateRefundFixture(
+                fixture.bookingId(),
+                fixture.paymentId(),
+                fixture.requestId(),
+                UUID.randomUUID().toString()
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> listener.onRefundResult(
+                        refundResultRecord(
+                                wrongCorrelation,
+                                UUID.randomUUID(),
+                                false,
+                                null
+                        )
+                )
+        );
+
+        assertEquals(0L, refundResultCount(fixture.requestId()));
+    }
+
+    @Test
+    void refundResultForUnknownRequestIsRetryable() {
+
+        var fixture = seedLateRefundForPublisher();
+        var listener = refundResultListener();
+
+        var unknown = new LateRefundFixture(
+                fixture.bookingId(),
+                fixture.paymentId(),
+                UUID.randomUUID(),
+                fixture.correlationId()
+        );
+
+        assertThrows(
+                IllegalStateException.class,
+                () -> listener.onRefundResult(
+                        refundResultRecord(
+                                unknown,
+                                UUID.randomUUID(),
+                                false,
+                                null
+                        )
+                )
+        );
+
+        assertEquals(0L, refundResultCount(unknown.requestId()));
+        assertEquals(0L, refundResultCount(fixture.requestId()));
+    }
+
+    @Test
+    void contradictoryRefundFailureCannotOverwriteSuccess() {
+
+        var fixture = seedLateRefundForPublisher();
+        var listener = refundResultListener();
+
+        listener.onRefundResult(
+                refundResultRecord(
+                        fixture,
+                        UUID.randomUUID(),
+                        false,
+                        null
+                )
+        );
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> listener.onRefundResult(
+                        refundResultRecord(
+                                fixture,
+                                UUID.randomUUID(),
+                                true,
+                                "REFUND_FAILED"
+                        )
+                )
+        );
+
+        assertEquals(1L, refundResultCount(fixture.requestId()));
+
+        assertEquals(
+                "REFUNDED",
+                storedRefundStatus(fixture.requestId())
+        );
+    }
+
+    @Test
+    void collectiveRefundResultsTrackBothRequestsForOnePayment() {
+
+        UUID eventId = UUID.randomUUID();
+        UUID cancellationId = UUID.randomUUID();
+        UUID paymentId = UUID.randomUUID();
+
+        String correlationId = UUID.randomUUID().toString();
+
+        Instant now = Instant.parse("2030-06-01T10:00:00Z");
+
+        UUID bookingId = createSagaBooking(eventId, now);
+
+        assertTrue(eventCancellationService.register(
+                cancellationId, eventId, correlationId, now
+        ));
+
+        assertTrue(eventCancellationService.cancelBooking(
+                cancellationId, eventId, bookingId,
+                now.plusSeconds(10)
+        ));
+
+        UUID pendingRequestId = jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_event_cancellation_pending_payment
+                WHERE cancellation_id = ?
+                  AND booking_id = ?
+                """, UUID.class, cancellationId, bookingId);
+
+        var resultService = new PaymentRefundResultService(jdbc);
+
+        // Payment peut rembourser avant la reception
+        // de PaymentSucceeded par Booking.
+        var firstResult = new PaymentRefundResultService.RefundResult(
+                UUID.randomUUID(),
+                now.plusSeconds(15),
+                pendingRequestId,
+                bookingId,
+                paymentId,
+                cancellationId,
+                correlationId,
+                PaymentRefundResultService.Status.REFUNDED,
+                null
+        );
+
+        assertTrue(resultService.recordResult(firstResult));
+        assertFalse(resultService.recordResult(firstResult));
+
+        assertEquals(
+                BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(
+                        bookingId,
+                        paymentId.toString(),
+                        now.plusSeconds(20),
+                        UUID.randomUUID().toString()
+                )
+        );
+
+        UUID refundRequestId = jdbc.queryForObject("""
+                SELECT request_id
+                FROM booking_event_cancellation_refund
+                WHERE cancellation_id = ?
+                  AND booking_id = ?
+                """, UUID.class, cancellationId, bookingId);
+
+        assertNotEquals(pendingRequestId, refundRequestId);
+
+        // Payment renvoie le resultat du remboursement existant
+        // pour la deuxieme demande.
+        var secondResult = new PaymentRefundResultService.RefundResult(
+                UUID.randomUUID(),
+                now.plusSeconds(30),
+                refundRequestId,
+                bookingId,
+                paymentId,
+                cancellationId,
+                correlationId,
+                PaymentRefundResultService.Status.REFUNDED,
+                null
+        );
+
+        assertTrue(resultService.recordResult(secondResult));
+        assertFalse(resultService.recordResult(secondResult));
+
+        assertEquals(2L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_payment_refund_result
+                WHERE booking_id = ?
+                  AND payment_id = ?
+                  AND status = 'REFUNDED'
+                """, Long.class, bookingId, paymentId));
+
+        entityManager.clear();
+
+        assertEquals("CANCELLED",
+                repository.findById(bookingId)
+                        .orElseThrow().getStatus());
+
+        assertEquals(0L, jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM booking_outbox
+                WHERE booking_id = ?
+                  AND event_type = 'BookingConfirmed'
+                """, Long.class, bookingId));
+    }
 }

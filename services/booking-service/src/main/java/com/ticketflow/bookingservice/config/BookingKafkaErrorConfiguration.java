@@ -15,7 +15,7 @@ import org.springframework.util.backoff.FixedBackOff;
 public class BookingKafkaErrorConfiguration {
 
     @Bean
-    @ConditionalOnExpression("${booking.payment-listener.enabled:false} or ${booking.event-cancellation.enabled:false}")
+    @ConditionalOnExpression("${booking.payment-listener.enabled:false} or ${booking.event-cancellation.enabled:false} or ${booking.refund-result.enabled:false}")
     DefaultErrorHandler kafkaErrorHandler(
             KafkaTemplate<Object, Object> kafkaTemplate,
 
@@ -32,16 +32,39 @@ public class BookingKafkaErrorConfiguration {
             String cancellationTopic,
 
             @Value("${booking.event-cancellation.requested-dlt:event.cancellation.requested-dlt}")
-            String cancellationDlt
+            String cancellationDlt,
+
+            @Value("${booking.kafka.topics.payment-refunded:payment.refunded}")
+            String refundedTopic,
+
+            @Value("${booking.kafka.topics.payment-refunded-dlt:payment.refunded-dlt}")
+            String refundedDlt,
+
+            @Value("${booking.kafka.topics.payment-refund-failed:payment.refund.failed}")
+            String refundFailedTopic,
+
+            @Value("${booking.kafka.topics.payment-refund-failed-dlt:payment.refund.failed-dlt}")
+            String refundFailedDlt
     ) {
 
         var recoverer = new DeadLetterPublishingRecoverer(
                 kafkaTemplate,
                 (record, exception) -> {
 
-                    String target = cancellationTopic.equals(record.topic())
-                            ? cancellationDlt
-                            : paymentDlt;
+                    String target;
+
+                    if (cancellationTopic.equals(record.topic())) {
+                        target = cancellationDlt;
+
+                    } else if (refundedTopic.equals(record.topic())) {
+                        target = refundedDlt;
+
+                    } else if (refundFailedTopic.equals(record.topic())) {
+                        target = refundFailedDlt;
+
+                    } else {
+                        target = paymentDlt;
+                    }
 
                     return new TopicPartition(
                             target,

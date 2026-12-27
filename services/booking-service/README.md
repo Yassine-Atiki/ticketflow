@@ -314,3 +314,62 @@ mais aucun remboursement réel n'a été exécuté.
 
 L'activation collective reste soumise à la validation des contrats
 et des consommateurs Event, Payment, Ticket et Notification.
+
+## Remboursements des paiements tardifs et suivi des compensations
+
+Booking enregistre durablement les demandes de remboursement des
+paiements recus apres expiration ou annulation individuelle d'une
+reservation, independamment de la Saga collective.
+
+La migration Flyway V16 introduit :
+
+- booking_late_payment_refund : demandes de remboursement tardif.
+- booking_payment_refund_result : suivi durable des resultats.
+
+### Configuration centralisee
+
+| Variable d'environnement | Valeur par defaut |
+|---|---|
+| BOOKING_LATE_PAYMENT_REFUND_ENABLED | false |
+| BOOKING_LATE_PAYMENT_REFUND_PUBLISHER_DELAY | PT5S |
+| BOOKING_REFUND_RESULT_ENABLED | false |
+| BOOKING_EVENT_CANCELLATION_ENABLED | false |
+
+La persistance des demandes tardives reste active meme lorsque
+les publishers et consommateurs Kafka sont desactives.
+
+### Topics Kafka
+
+| Topic | Responsabilite |
+|---|---|
+| payment.refund.requested | Publication des demandes |
+| payment.refunded | Reception des remboursements reussis |
+| payment.refund.failed | Reception des echecs definitifs |
+| payment.refunded-dlt | Messages de succes non traitables |
+| payment.refund.failed-dlt | Messages d'echec non traitables |
+
+Le groupe de consommation est booking-service-refund-results.
+
+Les parametres de retry existants sont reutilises.
+Les DLT doivent disposer d'au moins autant de partitions que
+leurs topics sources respectifs.
+
+Ne pas activer les echanges de remboursement avant la validation
+du contrat avec Payment Service.
+
+### Validation
+
+Les tests automatises couvrent :
+
+- La persistance des demandes tardives.
+- La publication transactionnelle et les rejeux.
+- La reception idempotente des resultats.
+- Les erreurs definitives et leurs codes.
+- Les deux demandes distinctes pour un meme paiement.
+- Les messages recus dans le desordre.
+- Le routage vers les DLT.
+- Kafka embarque et PostgreSQL Testcontainers.
+- Le fonctionnement sans activation de la Saga collective.
+
+Les reponses Payment sont simulees dans les tests Booking.
+L'integration avec le veritable Payment Service reste necessaire.

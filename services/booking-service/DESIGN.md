@@ -423,9 +423,9 @@ double remboursement effectif du même paiement.
 Les références de paiement transmises au publisher de remboursement
 doivent être des UUID compatibles avec le contrat Payment.
 
-Le traitement des résultats PaymentRefunded et PaymentRefundFailed
-reste soumis au contrat collectif. La finalisation de Booking
-n'attend pas le remboursement financier effectif.
+Le traitement idempotent des résultats PaymentRefunded et PaymentRefundFailed
+est implémenté dans Booking. La validation avec Payment Service reste nécessaire.
+La finalisation de la Saga n'attend pas le remboursement financier effectif.
 
 ### Intégration Notification et Ticket
 
@@ -482,3 +482,89 @@ Suite Maven : 166 tests recensés, 162 réussis, 4 ignorés,
 Les tests distinguent les publications Kafka réelles sur un broker
 embarqué et les appels interservices simulés. Ils ne constituent
 pas une validation de bout en bout de tous les microservices.
+
+## Compensation des paiements tardifs et suivi des remboursements
+
+### Paiements tardifs hors annulation collective
+
+Un PaymentSucceeded recu pour une reservation expiree ou annulee
+est conserve dans booking_payment_review avec le motif LATE_PAYMENT.
+
+Lorsque le paiement possede un identifiant UUID valide et ne releve
+pas d'une annulation collective, une demande de remboursement est
+enregistree dans booking_late_payment_refund au sein de la meme
+transaction PostgreSQL.
+
+Une contrainte unique sur payment_id protege contre la creation
+de demandes tardives multiples pour le meme paiement.
+
+Les conflits PAYMENT_ALREADY_ASSIGNED et DIFFERENT_PAYMENT
+ne declenchent pas automatiquement cette compensation.
+
+Les anciens enregistrements LATE_PAYMENT ne sont pas automatiquement
+rejoues par la migration V16. Leur regularisation doit etre coordonnee.
+
+### Transactional Outbox
+
+LatePaymentRefundPublisher publie PaymentRefundRequested sur le
+topic payment.refund.requested avec bookingId comme cle Kafka.
+
+Le message conserve durablement :
+
+- eventId et requestId stables.
+- bookingId.
+- paymentId.
+- correlationId.
+- reason = LATE_PAYMENT.
+
+Le champ cancellationId est absent hors annulation collective.
+
+La demande est marquee publiee uniquement apres confirmation Kafka.
+Un echec de publication laisse la demande disponible pour reprise.
+
+### Resultats des remboursements
+
+PaymentRefundResultListener consomme les evenements PaymentRefunded
+et PaymentRefundFailed, puis delegue la persistance a
+PaymentRefundResultService.
+
+Les resultats sont valides par rapport aux demandes existantes :
+reservation, paiement, annulation eventuelle et correlationId.
+
+La table booking_payment_refund_result conserve :
+
+- requestId et paymentId.
+- eventId.
+- bookingId.
+- cancellationId lorsque applicable.
+- correlationId.
+- status REFUNDED ou FAILED.
+- failureCode lorsque applicable.
+- Dates de reception et de production.
+
+Les rejeux identiques ne creent aucun nouveau resultat.
+Un resultat contradictoire ne remplace pas le resultat existant.
+
+Les messages invalides sont diriges vers leur DLT.
+Les erreurs temporaires beneficient des retries Kafka configures.
+
+### Responsabilites de Booking et Payment
+
+Booking assure la persistance et le suivi des demandes et resultats.
+
+Payment garantit un seul remboursement integral effectif par paymentId,
+meme lorsque plusieurs requestId concernent le meme paiement.
+
+Une demande sans paymentId peut etre conservee par Payment en attente
+d'un paiement tardif.
+
+Les resultats de plusieurs demandes concernant le meme paiement peuvent
+etre suivis independamment dans Booking sans representer plusieurs
+remboursements financiers.
+
+La Saga collective ne doit pas attendre le remboursement financier
+effectif avant sa finalisation lorsque les demandes de compensation
+sont durablement enregistrees.
+
+La Saga collective reste desactivee par defaut jusqu'a validation
+avec Event, Booking, Payment, Ticket et Notification.
