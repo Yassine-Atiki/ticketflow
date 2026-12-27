@@ -265,6 +265,14 @@ public class EventService {
                         HttpStatus.CONFLICT, "Seul un événement publié peut être modifié."
                 );
             }
+
+            if (!event.getStartDate().equals(request.startDate())
+                    && !request.startDate().isAfter(Instant.now())) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_REQUEST, "La nouvelle date de début doit être dans le futur."
+                );
+            }
+
             if (!request.endDate().isAfter(request.startDate())) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_REQUEST, "La fin doit être postérieure au début."
@@ -292,6 +300,18 @@ public class EventService {
                 ));
             }
             if (!oldVenue.getId().equals(venue.getId())) {
+                Integer venueCapacity = venue.getCapacity();
+                long totalTierCapacity = findTierResponses(eventId).stream()
+                        .mapToLong(EventResponse.TicketTierResponse::totalCapacity)
+                        .sum();
+
+                if (venueCapacity != null && totalTierCapacity > venueCapacity) {
+                    throw new ResponseStatusException(
+                            HttpStatus.CONFLICT,
+                            "La capacité du nouveau lieu est inférieure au nombre total de places proposées."
+                    );
+                }
+
                 changes.put("venue", Map.of(
                         "oldValue", Map.of("id", oldVenue.getId(), "name", oldVenue.getName()),
                         "newValue", Map.of("id", venue.getId(), "name", venue.getName())

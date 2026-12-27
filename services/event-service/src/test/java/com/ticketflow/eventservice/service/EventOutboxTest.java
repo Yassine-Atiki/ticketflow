@@ -84,6 +84,67 @@ class EventOutboxTest {
         em.flush();
         return id;
     }
+    @Test
+    void rejectsVenueWithCapacityBelowTicketQuota() {
+        UUID id = draft();
+        service.publish(id, "org", false, "corr-p");
+        var before = service.getNotificationSnapshot(id);
+
+        var smallerVenue = new Venue("Small Hall", "Address", "City", 49);
+        em.persist(smallerVenue);
+        em.flush();
+
+        var request = new UpdateEventScheduleRequest(
+                before.startDate(), before.endDate(), smallerVenue.getId()
+        );
+
+        assertThatThrownBy(() ->
+                service.updateSchedule(id, request, "org", false, "corr-u"))
+                .isInstanceOfSatisfying(ResponseStatusException.class, error -> {
+                    assertThat(error.getStatusCode().value()).isEqualTo(409);
+                    assertThat(error.getReason()).isEqualTo(
+                            "La capacité du nouveau lieu est inférieure au nombre total de places proposées."
+                    );
+                });
+
+        em.flush();
+        var after = service.getNotificationSnapshot(id);
+        assertThat(after.venueId()).isEqualTo(before.venueId());
+        assertThat(after.scheduleVersion()).isEqualTo(before.scheduleVersion());
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_outbox WHERE aggregate_id = ? AND event_type = ?",
+                Integer.class, id, "EventUpdated"
+        )).isZero();
+    }
+
+    @Test
+    void acceptsVenueWithCapacityEqualToTicketQuota() {
+        UUID id = draft();
+        service.publish(id, "org", false, "corr-p");
+        var before = service.getNotificationSnapshot(id);
+
+        var matchingVenue = new Venue("Matching Hall", "Address", "City", 50);
+        em.persist(matchingVenue);
+        em.flush();
+
+        var request = new UpdateEventScheduleRequest(
+                before.startDate(), before.endDate(), matchingVenue.getId()
+        );
+
+        service.updateSchedule(id, request, "org", false, "corr-u");
+        em.flush();
+
+        var after = service.getNotificationSnapshot(id);
+        assertThat(after.venueId()).isEqualTo(matchingVenue.getId());
+        assertThat(after.scheduleVersion()).isEqualTo(before.scheduleVersion() + 1);
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_outbox WHERE aggregate_id = ? AND event_type = ?",
+                Integer.class, id, "EventUpdated"
+        )).isEqualTo(1);
+    }
+
 
     @Test
     void publishWritesOutboxAndCorrelation() {
@@ -136,6 +197,39 @@ class EventOutboxTest {
         assertThat(UUID.fromString(correlationId).toString()).isEqualTo(correlationId);
         assertThat(message.get("payload").get("status").asText()).isEqualTo("CLOSED");
     }
+
+        @Test
+        void rejectsPastStartDateWithoutChangingScheduleOrWritingUpdate() {
+            UUID id = draft();
+            service.publish(id, "org", false, "corr-p");
+            var before = service.getNotificationSnapshot(id);
+
+            Instant pastStart = Instant.now().minusSeconds(7200);
+            var request = new UpdateEventScheduleRequest(
+                    pastStart,
+                    pastStart.plusSeconds(3600),
+                    before.venueId()
+            );
+
+            assertThatThrownBy(() ->
+                    service.updateSchedule(id, request, "org", false, "corr-u"))
+                    .isInstanceOfSatisfying(ResponseStatusException.class, error -> {
+                        assertThat(error.getStatusCode().value()).isEqualTo(400);
+                        assertThat(error.getReason())
+                                .isEqualTo("La nouvelle date de début doit être dans le futur.");
+                    });
+
+            em.flush();
+            var after = service.getNotificationSnapshot(id);
+            assertThat(after.startDate()).isEqualTo(before.startDate());
+            assertThat(after.scheduleVersion()).isEqualTo(before.scheduleVersion());
+
+            assertThat(jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM event_outbox "
+                            + "WHERE aggregate_id = ? AND event_type = 'EventUpdated'",
+                    Integer.class, id
+            )).isZero();
+        }
     @Test
     void keepsScheduleVersionAfterClosingAndPublishesOnlyOneUpdate() {
         UUID id = draft();

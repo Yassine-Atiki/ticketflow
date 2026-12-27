@@ -74,7 +74,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/EventResponse'
         '400':
-          description: Requête invalide ou fin non postérieure au début
+          description: Requête invalide, nouvelle date de début passée ou fin non postérieure au début
         '401':
           description: Authentification requise
         '403':
@@ -82,7 +82,7 @@ paths:
         '404':
           description: Événement ou lieu introuvable
         '409':
-          description: L'événement n'est pas publié
+          description: Événement non publié ou capacité du nouveau lieu insuffisante
   /api/v1/events:
     post:
       tags: [Events]
