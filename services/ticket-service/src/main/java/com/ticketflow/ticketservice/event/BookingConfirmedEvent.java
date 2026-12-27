@@ -11,7 +11,7 @@ public record BookingConfirmedEvent(
         int schemaVersion,
         Instant occurredAt,
         UUID aggregateId,
-        UUID correlationId,
+        String correlationId,
         BookingConfirmedPayload payload
 ) {
 }
