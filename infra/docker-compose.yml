@@ -18,6 +18,7 @@ services:
       CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD:-customer_dev}
       CUSTOMER_JWT_ISSUER_URI: http://localhost:8180/realms/ticketflow
       CUSTOMER_JWT_AUDIENCE: customer-service
+      SPRING_FLYWAY_BASELINEONMIGRATE: ${CUSTOMER_FLYWAY_BASELINE:-false}
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/certs
       SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://host.docker.internal:8761/eureka/"}}}}'
     depends_on:

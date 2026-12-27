@@ -155,3 +155,14 @@ Le lien est stocké dans `customer_identities` (`subject` = claim `sub`, unique 
 La suite de tests couvre la conversion des rôles Keycloak, les accès ADMIN, les contrôles de propriété, les accès aux préférences et les opérations CRUD. Exécution :
 
     .\mvnw.cmd -pl services/customer-service -am verify
+
+## Migrer une base PostgreSQL existante
+
+Une base créée avant Flyway doit être marquée **une seule fois**, après sauvegarde, sans supprimer le volume Docker :
+
+1. Sauvegarde : `docker exec ticketflow-postgres pg_dump -U postgres -f /tmp/customer_db.sql customer_db`.
+2. Premier démarrage avec le baseline : `CUSTOMER_FLYWAY_BASELINE=true` (Docker Compose) ou `SPRING_FLYWAY_BASELINEONMIGRATE=true` (IntelliJ).
+3. Flyway applique V2 et V3 ; les données sont conservées.
+4. Retirer la variable pour les démarrages suivants.
+
+Une base vide ne demande aucune variable.

@@ -33,7 +33,7 @@ class MigrationTest {
 
     @Test
     void migratedSchemaSupportsEveryTable() {
-        assertThat(flyway.info().applied()).hasSize(2);
+        assertThat(flyway.info().applied()).hasSize(3);
 
         Customer customer = customers.create(new CustomerRequest("Flyway", "Test",
                 UUID.randomUUID() + "@example.com", null));
