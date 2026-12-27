@@ -4,6 +4,7 @@ import com.ticketflow.ticketservice.event.BookingConfirmedEvent;
 import com.ticketflow.ticketservice.event.dto.BookingConfirmedPayload;
 import com.ticketflow.ticketservice.event.dto.BookingLine;
 import com.ticketflow.ticketservice.repository.TicketRepository;
+import com.ticketflow.ticketservice.repository.TicketBookingState;
 import com.ticketflow.ticketservice.event.TicketIssuedEvent;
 import com.ticketflow.ticketservice.outbox.TicketOutbox;
 import com.ticketflow.ticketservice.security.ControlCodeCipher;
@@ -21,17 +22,20 @@ public class BookingConfirmedService {
     private final BookingConfirmedValidator validator;
     private final TicketOutbox outbox;
     private final ControlCodeCipher cipher;
+    private final TicketBookingState bookingState;
 
     public BookingConfirmedService(
             TicketRepository ticketRepository,
             BookingConfirmedValidator validator,
             TicketOutbox outbox,
-            ControlCodeCipher cipher
+            ControlCodeCipher cipher,
+            TicketBookingState bookingState
     ) {
         this.ticketRepository = ticketRepository;
         this.validator = validator;
         this.outbox = outbox;
         this.cipher = cipher;
+        this.bookingState = bookingState;
     }
 
     @Transactional
@@ -39,6 +43,9 @@ public class BookingConfirmedService {
         validator.validate(event);
 
         BookingConfirmedPayload payload = event.payload();
+        if (bookingState.lockAndIsCancelled(payload.bookingId())) {
+            return;
+        }
         Instant issuedAt = Instant.now();
 
         for (BookingLine line : payload.lines()) {
