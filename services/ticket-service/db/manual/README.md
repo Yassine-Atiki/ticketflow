@@ -38,7 +38,8 @@ With a local PostgreSQL client, use `psql -X -U <migration_user> -d ticket_db -v
 The script creates the base ticket table on a fresh database, validates the booking
 constraint on an existing database, then applies 002 (outbox), 003 (encrypted code),
 004 (code fingerprint), 005 (outbox retries), 006 (verification rate limit), 007 (check-in),
-and 008 (check-in audit) in one transaction. It stops on the first error.
+008 (check-in audit), and 009 (booking cancellation state) in one transaction.
+It stops on the first error.
 Resolve legacy booking line values as described below if 001 fails.
 Use the first-start baseline procedure above after manual provisioning.
 

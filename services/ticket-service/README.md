@@ -63,9 +63,18 @@ Sur une base existante, vérifiez les données historiques avant la première mi
 
 ## Communication avec les autres services
 
+Ticket consomme `BookingCancelled` v1 sur `booking.cancelled` (propriété
+`ticket.kafka.booking-cancelled-topic`). Flyway applique la migration 009 au
+démarrage. L'annulation est enregistrée par `bookingId` avec l'identifiant
+du message et sa date. Ticket bloque toute confirmation tardive et passe les
+billets `ISSUED` à `CANCELLED`. Les billets `USED` et leur audit sont conservés.
+Les deux traitements verrouillent la même ligne PostgreSQL et supportent le rejeu.
+Le topic d'échec `booking.cancelled-dlt` suit la même règle de partitionnement
+que celui des confirmations.
+
 | Service | Interaction cible | Frontière |
 |---|---|---|
-| Booking Service | `BookingConfirmed` vers Ticket Service; corrélation de réservation | Événement Kafka versionné, consommateur idempotent |
+| Booking Service | `BookingConfirmed` et `BookingCancelled` vers Ticket Service | Événements Kafka versionnés, traitements idempotents par réservation |
 | Client / Gateway | Consultation des propres billets via REST | JWT OIDC validé côté API; propriétaire tiré du sujet/claims convenus |
 | Contrôle d’accès | Vérification en lecture seule et check-in | Rôle `ADMIN` dans la première version locale |
 | Notification Service | `TicketIssued` peut alimenter une notification | Kafka; échec de notification sans annuler le billet |
@@ -97,5 +106,13 @@ Le dépôt contient un test de démarrage et un test du JSON contractuel propos�
 - l’accès d’un client à ses seuls billets, ainsi que les refus sans jeton, avec jeton invalide et pour un autre propriétaire;
 - code invalide, billet déjà utilisé et consommation concurrente du check-in;
 - compatibilité du schéma d’événement et comportement sur message invalide/épuisé.
+
+Pour tester les deux ordres de concurrence entre annulation et check-in avec
+PostgreSQL 17 dans Docker, lancez depuis la racine :
+
+```powershell
+$env:TICKET_POSTGRES_IT = "true"
+.\mvnw.cmd -B -ntp -pl services/ticket-service -am "-Dtest=TicketCancellationPostgresTests" test
+```
 
 Ces cas ne sont pas tous couverts par le code présent. La commande Maven ci-dessus valide le réacteur jusqu’au module; elle ne remplace pas un test d'intégration Kafka/PostgreSQL avec un vrai producteur Booking.
