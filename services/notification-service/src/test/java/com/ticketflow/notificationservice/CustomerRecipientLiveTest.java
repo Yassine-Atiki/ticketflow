@@ -15,7 +15,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <p>Activé uniquement si NOTIFICATION_CUSTOMER_LIVE=true. Nécessite :
  * <ul>
- *   <li>Customer Service actif sur NOTIFICATION_CUSTOMER_BASE_URL (défaut http://localhost:8082)</li>
+ *   <li>Customer Service actif sur NOTIFICATION_CUSTOMER_BASE_URL (défaut http://localhost:8081)</li>
  *   <li>Keycloak actif sur http://localhost:8180/realms/ticketflow</li>
  *   <li>NOTIFICATION_M2M_CLIENT_SECRET : secret du client notification-service-m2m</li>
  *   <li>NOTIFICATION_TEST_CUSTOMER_SUB : UUID Keycloak (sub) d'un profil existant</li>
@@ -33,7 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
                 "eureka.client.enabled=false",
 
                 "notification.customer.enabled=true",
-                "notification.customer.base-url=${NOTIFICATION_CUSTOMER_BASE_URL:http://localhost:8082}",
+                "notification.customer.base-url=${NOTIFICATION_CUSTOMER_BASE_URL:http://localhost:8081}",
                 "notification.booking.enabled=false",
                 "notification.event.enabled=false",
                 "notification.booking-listener.enabled=false",

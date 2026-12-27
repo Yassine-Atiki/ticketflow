@@ -538,6 +538,7 @@ class EventUpdatedProcessorTest {
 
         int totalPages = (totalRecipients + 49) / 50;
         int expectedRequests = Math.max(1, totalPages);
+        var expectedBookingIds = new java.util.ArrayList<UUID>();
 
         for (int page = 0; page < expectedRequests; page++) {
 
@@ -549,8 +550,11 @@ class EventUpdatedProcessorTest {
                     NotificationBookingSummaryResponse>();
 
             for (int index = 0; index < currentSize; index++) {
+                UUID recipientBookingId = new UUID(
+                        0L, (long) totalRecipients * 1000 + expectedBookingIds.size() + 1);
+                expectedBookingIds.add(recipientBookingId);
                 entries.add(new NotificationBookingSummaryResponse(
-                        UUID.randomUUID(),
+                        recipientBookingId,
                         UUID.randomUUID(),
                         "CONFIRMED"
                 ));
@@ -573,12 +577,20 @@ class EventUpdatedProcessorTest {
 
         verifyNoMoreInteractions(client);
 
+        var capturedRecipients = org.mockito.ArgumentCaptor.forClass(
+                EventReminderPlanner.BookingSnapshot.class);
         verify(notices, times(totalRecipients)).enqueueScheduleUpdated(
                 eq(scheduleNoticeId(3L)),
                 eq(7L),
                 eq(3L),
                 any(EventChangePlanner.EventSnapshot.class),
-                any(EventReminderPlanner.BookingSnapshot.class)
+                capturedRecipients.capture()
+        );
+        assertEquals(
+                expectedBookingIds,
+                capturedRecipients.getAllValues().stream()
+                        .map(EventReminderPlanner.BookingSnapshot::bookingId)
+                        .toList()
         );
     }
 
