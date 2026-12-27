@@ -1,6 +1,8 @@
 package com.ticketflow.notificationservice;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.UUID;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
@@ -18,9 +20,6 @@ public class EventUpdatedProcessor {
     private final BookingNotificationLookup bookings;
     private final EventReminderRepository reminders;
     private final EventChangeNoticeRepository notices;
-
-    private final EventChangePlanner planner =
-            new EventChangePlanner();
 
     public EventUpdatedProcessor(
             EventChangeVersionRepository versions,
@@ -42,30 +41,29 @@ public class EventUpdatedProcessor {
         message.validate();
 
         var eventId = message.aggregateId();
-        long version = message.payload().eventVersion();
-        Instant now = Instant.now();
+        long messageEventVersion = message.payload().eventVersion();
+        long messageScheduleVersion = message.payload().scheduleVersion();
 
-        if (!versions.advance(
-                eventId,
-                version,
-                message.eventId(),
-                now
-        )) {
-            return;
-        }
+        Instant now = Instant.now();
 
         var snapshot = events.findSnapshot(eventId)
                 .orElseThrow(() -> new IllegalStateException(
                         "Event snapshot unavailable"
                 ));
 
-        if (!snapshot.hasValidVersion()) {
+        if (!eventId.equals(snapshot.eventId())) {
+            throw new IllegalStateException("Event identity mismatch");
+        }
+
+        if (!snapshot.hasValidVersion()
+                || !snapshot.hasValidScheduleVersion()) {
             throw new IllegalStateException(
                     "Event snapshot version missing"
             );
         }
 
-        if (snapshot.eventVersion() < version) {
+        if (snapshot.eventVersion() < messageEventVersion
+                || snapshot.scheduleVersion() < messageScheduleVersion) {
             throw new IllegalStateException(
                     "Event snapshot is older than message"
             );
@@ -76,31 +74,90 @@ public class EventUpdatedProcessor {
             return;
         }
 
+        if (snapshot.scheduleVersion() == messageScheduleVersion) {
+            validateCurrentChanges(message, snapshot);
+        }
+
+        long currentEventVersion = snapshot.eventVersion();
+        long currentScheduleVersion = snapshot.scheduleVersion();
+
+        if (!versions.advanceSchedule(
+                eventId,
+                currentEventVersion,
+                currentScheduleVersion,
+                message.eventId(),
+                now
+        )) {
+            return;
+        }
+
         reminders.reschedulePendingForEvent(
                 eventId,
                 snapshot.startDate(),
                 now
         );
 
-        // Ignore obsolete notification content.
-        if (snapshot.eventVersion() > version) {
-            return;
-        }
-
-        var changes = message.payload().changes();
-
-        var currentVenue =
+        var current = new EventChangePlanner.EventSnapshot(
+                eventId,
+                snapshot.startDate(),
+                snapshot.endDate(),
                 new EventChangePlanner.VenueSnapshot(
                         snapshot.venueId(),
                         snapshot.venueName()
+                ),
+                snapshot.status()
+        );
+
+        UUID changeId = UUID.nameUUIDFromBytes(
+                ("ticketflow:event-schedule:"
+                        + eventId
+                        + ":"
+                        + currentScheduleVersion)
+                        .getBytes(StandardCharsets.UTF_8)
+        );
+
+        int page = 0;
+        int size = 50;
+
+        while (true) {
+
+            var recipients = bookings.confirmedBookingsPage(
+                    eventId,
+                    page,
+                    size
+            );
+
+            for (var recipient : recipients.content()) {
+
+                var booking = new EventReminderPlanner.BookingSnapshot(
+                        recipient.bookingId(),
+                        recipient.customerId(),
+                        eventId,
+                        recipient.status()
                 );
 
-        var previousVenue = changes.venue() == null
-                ? currentVenue
-                : new EventChangePlanner.VenueSnapshot(
-                        changes.venue().oldValue().id(),
-                        changes.venue().oldValue().name()
+                notices.enqueueScheduleUpdated(
+                        changeId,
+                        currentEventVersion,
+                        currentScheduleVersion,
+                        current,
+                        booking
                 );
+            }
+
+            if ((long) page + 1 >= recipients.totalPages()) {
+                break;
+            }
+
+            page++;
+        }
+    }
+
+    private void validateCurrentChanges(
+            EventUpdatedEvent message,
+            com.ticketflow.notificationservice.dto.EventNotificationSnapshotResponse snapshot
+    ) {
+        var changes = message.payload().changes();
 
         if (changes.startDate() != null
                 && !snapshot.startDate().equals(
@@ -129,68 +186,6 @@ public class EventUpdatedProcessor {
             throw new IllegalStateException(
                     "Inconsistent venue"
             );
-        }
-
-        var previous = new EventChangePlanner.EventSnapshot(
-                eventId,
-                changes.startDate() == null
-                        ? snapshot.startDate()
-                        : changes.startDate().oldValue(),
-                changes.endDate() == null
-                        ? snapshot.endDate()
-                        : changes.endDate().oldValue(),
-                previousVenue,
-                snapshot.status()
-        );
-
-        var current = new EventChangePlanner.EventSnapshot(
-                eventId,
-                snapshot.startDate(),
-                snapshot.endDate(),
-                currentVenue,
-                snapshot.status()
-        );
-
-        var change = planner.detect(previous, current);
-
-        if (change.isEmpty()) {
-            return;
-        }
-
-        int page = 0;
-        int size = 50;
-
-        while (true) {
-
-            var recipients = bookings.confirmedBookingsPage(
-                    eventId,
-                    page,
-                    size
-            );
-
-            for (var recipient : recipients.content()) {
-
-                var booking =
-                        new EventReminderPlanner.BookingSnapshot(
-                                recipient.bookingId(),
-                                recipient.customerId(),
-                                eventId,
-                                recipient.status()
-                        );
-
-                notices.enqueueUpdated(
-                        message.eventId(),
-                        version,
-                        change.orElseThrow(),
-                        booking
-                );
-            }
-
-            if ((long) page + 1 >= recipients.totalPages()) {
-                break;
-            }
-
-            page++;
         }
     }
 }

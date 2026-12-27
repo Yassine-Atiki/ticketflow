@@ -11,7 +11,8 @@ public record EventNotificationSnapshotResponse(
         Instant endDate,
         Long venueId,
         String venueName,
-        Long eventVersion
+        Long eventVersion,
+        Long scheduleVersion
 ) {
 
     private static final Set<String> VALIDATED_STATUSES =
@@ -38,6 +39,7 @@ public record EventNotificationSnapshotResponse(
                 endDate,
                 venueId,
                 venueName,
+                null,
                 null
         );
     }
@@ -68,4 +70,25 @@ public record EventNotificationSnapshotResponse(
         return eventVersion != null
                 && eventVersion >= 0;
     }
+
+    public EventNotificationSnapshotResponse(
+            UUID eventId,
+            String status,
+            Instant startDate,
+            Instant endDate,
+            Long venueId,
+            String venueName,
+            Long eventVersion
+    ) {
+        this(
+                eventId, status, startDate, endDate,
+                venueId, venueName, eventVersion, null
+        );
+    }
+
+    public boolean hasValidScheduleVersion() {
+        return scheduleVersion != null
+                && scheduleVersion >= 0;
+    }
+
 }

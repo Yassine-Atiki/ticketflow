@@ -160,9 +160,12 @@ Le broker partagé est disponible sur `localhost:9092` depuis l'hôte et `kafka:
 - Clé Kafka attendue : aggregateId.
 - Type : EventUpdated.
 - Version du schéma : 1.
-- Version métier : eventVersion.
-- Persistance de la dernière version traitée dans event_change_version.
-- Ignorance des versions déjà traitées ou obsolètes.
+- Version métier générale : eventVersion.
+- Version du planning : scheduleVersion.
+- Persistance séparée des deux versions dans event_change_version.
+- Déduplication selon la version du planning.
+- Consultation du planning complet le plus récent.
+- Conservation des dates et du lieu lors des modifications successives.
 - Consultation du snapshot Event via OpenFeign et OAuth2 M2M.
 - Replanification des rappels existants non envoyés.
 - Consultation paginée des réservations confirmées.
@@ -323,16 +326,55 @@ Un `EventUpdated` reçu après annulation :
 ### Remboursements
 
 Notification Service n'annonce ni ne déclenche de remboursement. L'email informe
-uniquement de l'annulation de l'événement. Payment Service (Yahya) est responsable
+uniquement de l'annulation de l'événement. Payment Service est responsable
 du flux payment.refund.requested / PaymentRefunded / PaymentRefundFailed, dont le
 contrat reste à valider.
 
 ## Validation finale des rappels et des versions Event
 
-Le traitement des versions Event utilise une progression strictement
-croissante. Une mise a jour conditionnelle, suivie si necessaire
-d'une insertion et d'une nouvelle mise a jour conditionnelle,
-permet de gerer les courses concurrentes sans regression de version.
+Le contrat Event distingue eventVersion, version générale de
+l'événement, et scheduleVersion, version du planning.
+
+Une fermeture augmente la version générale sans invalider
+une notification portant sur un planning inchangé.
+
+Le processor utilise le snapshot actuel faisant autorité
+et prépare une notification contenant les horaires et le lieu,
+même si le dernier message Kafka ne modifie qu'un seul champ.
+
+La migration V12 ajoute :
+
+- last_processed_schedule_version dans event_change_version.
+- schedule_version dans event_change_notice.
+- Une contrainte d'unicité par événement, réservation et version du planning.
+
+Le curseur du planning progresse de manière atomique et monotone.
+Le curseur, la replanification des rappels et l'enregistrement des notices
+participent à la même transaction.
+
+L'identifiant de notice est déterministe pour chaque événement
+et version du planning.
+
+Avant livraison :
+
+- Un planning inchangé reste applicable après fermeture de l'événement.
+- Un snapshot en retard entraîne une erreur permettant une nouvelle tentative.
+- Une notice ancienne est ignorée si une notice plus récente existe
+  pour la même réservation.
+- Si le planning est plus récent mais que la notice de remplacement
+  n'est pas encore persistée, le worker applique sa politique de retry.
+- Les événements annulés ne déclenchent pas de notification de modification.
+
+La migration conserve les anciennes notices sans schedule_version.
+Leur contrôle de version historique reste applicable.
+
+Les anciens messages Kafka dépourvus de scheduleVersion ne satisfont
+pas le nouveau contrat et sont traités par la politique DLT.
+Avant activation collective, coordonner le déploiement du producteur
+Event et le traitement des anciens messages, sans inventer de version.
+
+Les tests PostgreSQL valident la concurrence, la déduplication,
+les rollbacks et les modifications successives avec rejeu.
 
 Les rappels SCHEDULED dont la livraison n'a pas commence peuvent
 etre replanifies ou neutralises par une annulation.

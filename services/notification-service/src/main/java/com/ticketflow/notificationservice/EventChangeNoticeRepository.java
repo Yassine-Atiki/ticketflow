@@ -109,20 +109,29 @@ public class EventChangeNoticeRepository {
             UUID bookingId
     ) {
         return jdbc.query("""
-                SELECT notice_type, event_version
+                SELECT notice_type, event_version, schedule_version
                 FROM event_change_notice
                 WHERE change_id = ? AND booking_id = ?
                 """,
                 (row, index) -> new NoticeMetadata(
                         row.getString("notice_type"),
-                        row.getObject("event_version", Long.class)
+                        row.getObject("event_version", Long.class),
+                        row.getObject("schedule_version", Long.class)
                 ),
                 changeId,
                 bookingId
         ).stream().findFirst();
     }
 
-    record NoticeMetadata(String type, Long eventVersion) {}
+    record NoticeMetadata(
+            String type,
+            Long eventVersion,
+            Long scheduleVersion
+    ) {
+        NoticeMetadata(String type, Long eventVersion) {
+            this(type, eventVersion, null);
+        }
+    }
 
     List<Key> findDue(Instant now) {
         return jdbc.query("""
@@ -157,4 +166,65 @@ public class EventChangeNoticeRepository {
 
     record Key(UUID changeId, UUID bookingId) {}
     record Pending(UUID customerId, UUID eventId, String subject, String body, int attempts, Instant firstStartedAt) {}
+
+    public boolean enqueueScheduleUpdated(
+            UUID changeId,
+            long eventVersion,
+            long scheduleVersion,
+            EventChangePlanner.EventSnapshot current,
+            EventReminderPlanner.BookingSnapshot booking
+    ) {
+        if (eventVersion < 0 || scheduleVersion < 0) {
+            throw new IllegalArgumentException("Invalid schedule version");
+        }
+
+        var draft = planner.draftCurrentSchedule(current, booking);
+
+        if (draft.isEmpty()) {
+            return false;
+        }
+
+        return jdbc.update("""
+                INSERT INTO event_change_notice (
+                    change_id, booking_id, customer_id,
+                    event_id, subject, body,
+                    notice_type, event_version, schedule_version
+                )
+                VALUES (?, ?, ?, ?, ?, ?, 'UPDATED', ?, ?)
+                ON CONFLICT DO NOTHING
+                """,
+                changeId,
+                booking.bookingId(),
+                booking.customerId(),
+                current.eventId(),
+                draft.get().subject(),
+                draft.get().body(),
+                eventVersion,
+                scheduleVersion
+        ) == 1;
+    }
+
+
+    public boolean hasNewerScheduleNotice(
+            UUID eventId,
+            UUID bookingId,
+            long scheduleVersion
+    ) {
+        Long count = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM event_change_notice
+                WHERE event_id = ?
+                  AND booking_id = ?
+                  AND notice_type = 'UPDATED'
+                  AND schedule_version > ?
+                """,
+                Long.class,
+                eventId,
+                bookingId,
+                scheduleVersion
+        );
+
+        return count != null && count > 0;
+    }
+
 }

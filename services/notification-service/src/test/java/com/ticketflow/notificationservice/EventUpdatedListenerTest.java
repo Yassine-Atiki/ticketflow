@@ -31,7 +31,7 @@ class EventUpdatedListenerTest {
                 UUID.randomUUID().toString(),
                 1,
                 new EventUpdatedEvent.Payload(
-                        7L,
+                        7L, 3L,
                         new EventUpdatedEvent.Changes(
                                 new EventUpdatedEvent.DateChange(
                                         Instant.parse("2027-06-10T10:00:00Z"),

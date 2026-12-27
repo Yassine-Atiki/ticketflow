@@ -59,6 +59,8 @@ class EventCancelledRepositoryTest {
         pop.addScript(new ClassPathResource("db/migration/V11__add_reminder_cancellation.sql"));
         pop.addScript(new ClassPathResource("db/migration/V6__create_event_change_notice.sql"));
         pop.addScript(new ClassPathResource("db/migration/V9__add_event_change_metadata.sql"));
+        pop.addScript(new ClassPathResource("db/migration/V10__create_event_change_version.sql"));
+        pop.addScript(new ClassPathResource("db/migration/V12__add_notification_schedule_version.sql"));
         pop.execute(ds);
 
         jdbc = new JdbcTemplate(ds);

@@ -803,3 +803,41 @@ Validation globale après correction :
 - 10 tests ignorés.
 - Aucun échec ni erreur.
 - BUILD SUCCESS.
+
+## Validation du versionnement du planning
+
+Le contrat Event utilise deux versions distinctes :
+
+- eventVersion : version métier générale.
+- scheduleVersion : version du planning.
+
+Les tests couvrent les scénarios suivants :
+
+- Modification suivie d'une fermeture.
+- Changement de dates suivi d'un changement de lieu.
+- Réception désordonnée des messages.
+- Rejeu d'un message déjà traité.
+- Conservation des dates et du lieu dans le planning communiqué.
+- Déduplication par événement, réservation et version du planning.
+- Progression monotone du curseur.
+- Rollback atomique du curseur et des notices.
+
+EventSchedulePostgreSQLTest utilise une instance PostgreSQL 17
+isolée avec Testcontainers et les migrations Flyway V1 à V12.
+
+Les scénarios combinent le processor et les repositories réels,
+avec simulation des réponses HTTP des services distants.
+
+Résultat de la suite complète :
+
+| Indicateur | Résultat |
+|---|---:|
+| Tests recensés | 331 |
+| Tests réussis | 321 |
+| Échecs | 0 |
+| Erreurs | 0 |
+| Tests ignorés | 10 |
+
+La validation de bout en bout avec Event et Booking reste prévue
+lors de l'intégration collective.
+

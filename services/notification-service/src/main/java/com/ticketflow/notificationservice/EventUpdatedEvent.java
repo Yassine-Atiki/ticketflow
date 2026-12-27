@@ -15,6 +15,7 @@ public record EventUpdatedEvent(
 
     public record Payload(
             Long eventVersion,
+            Long scheduleVersion,
             Changes changes
     ) {}
 
@@ -51,6 +52,8 @@ public record EventUpdatedEvent(
                 || payload == null
                 || payload.eventVersion() == null
                 || payload.eventVersion() < 0
+                || payload.scheduleVersion() == null
+                || payload.scheduleVersion() < 0
                 || payload.changes() == null) {
 
             throw new IllegalArgumentException(

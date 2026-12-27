@@ -220,4 +220,99 @@ class EventChangeContextLookupTest {
         assertFalse(recipient.stillApplicable());
         assertNull(recipient.email());
     }
+
+    private void prepareScheduleNotice(Long scheduleVersion) {
+        when(notices.findMetadata(changeId, bookingId))
+                .thenReturn(Optional.of(
+                        new EventChangeNoticeRepository.NoticeMetadata(
+                                "UPDATED", 7L, scheduleVersion
+                        )
+                ));
+    }
+
+    private EventNotificationSnapshotResponse scheduleSnapshot(
+            Long version, Long scheduleVersion, String status
+    ) {
+        return new EventNotificationSnapshotResponse(
+                eventId,
+                status,
+                Instant.parse("2027-02-11T19:00:00Z"),
+                Instant.parse("2027-02-11T21:30:00Z"),
+                1L,
+                "Salle Atlas",
+                version,
+                scheduleVersion
+        );
+    }
+
+    @Test
+    void closingPreservesScheduleNotice() {
+        prepareScheduleNotice(3L);
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        scheduleSnapshot(8L, 3L, "CLOSED")
+                ));
+
+        var recipient = resolve();
+
+        assertTrue(recipient.stillApplicable());
+        assertTrue(recipient.changesEnabled());
+        assertEquals("customer@example.com", recipient.email());
+    }
+
+    @Test
+    void newerPersistedScheduleNoticeSupersedesOldNotice() {
+        prepareScheduleNotice(3L);
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        scheduleSnapshot(8L, 4L, "PUBLISHED")
+                ));
+
+        when(notices.hasNewerScheduleNotice(eventId, bookingId, 3L))
+                .thenReturn(true);
+
+        assertFalse(resolve().stillApplicable());
+    }
+
+    @Test
+    void newerScheduleWithoutReplacementRequiresRetry() {
+        prepareScheduleNotice(3L);
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        scheduleSnapshot(8L, 4L, "PUBLISHED")
+                ));
+
+        when(notices.hasNewerScheduleNotice(eventId, bookingId, 3L))
+                .thenReturn(false);
+
+        assertThrows(IllegalStateException.class, this::resolve);
+    }
+
+    @Test
+    void olderScheduleSnapshotRequiresRetry() {
+        prepareScheduleNotice(3L);
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        scheduleSnapshot(7L, 2L, "PUBLISHED")
+                ));
+
+        assertThrows(IllegalStateException.class, this::resolve);
+    }
+
+    @Test
+    void missingScheduleVersionRequiresRetry() {
+        prepareScheduleNotice(3L);
+
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        scheduleSnapshot(7L, null, "PUBLISHED")
+                ));
+
+        assertThrows(IllegalStateException.class, this::resolve);
+    }
+
 }

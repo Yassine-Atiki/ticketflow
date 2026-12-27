@@ -108,14 +108,45 @@ public class EventChangeContextLookup
         long currentVersion = event.eventVersion();
         long noticeVersion = metadata.eventVersion();
 
-        if (currentVersion > noticeVersion) {
-            return skipped();
-        }
-
         if (currentVersion < noticeVersion) {
             throw new IllegalStateException(
                     "Event snapshot is older than notification"
             );
+        }
+
+        if (metadata.scheduleVersion() == null) {
+            // Legacy notice: retain the historical version policy.
+            if (currentVersion > noticeVersion) {
+                return skipped();
+            }
+        } else {
+            if (!event.hasValidScheduleVersion()
+                    || metadata.scheduleVersion() < 0) {
+                throw new IllegalStateException(
+                        "Missing schedule version"
+                );
+            }
+
+            long currentSchedule = event.scheduleVersion();
+            long noticeSchedule = metadata.scheduleVersion();
+
+            if (currentSchedule < noticeSchedule) {
+                throw new IllegalStateException(
+                        "Event schedule is older than notification"
+                );
+            }
+
+            if (currentSchedule > noticeSchedule) {
+                if (notices.hasNewerScheduleNotice(
+                        eventId, bookingId, noticeSchedule
+                )) {
+                    return skipped();
+                }
+
+                throw new IllegalStateException(
+                        "Newer schedule notice not available yet"
+                );
+            }
         }
 
         var recipientResult =

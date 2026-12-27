@@ -109,4 +109,96 @@ public class EventChangeVersionRepository {
                 eventVersion
         ) == 1;
     }
+
+    public Optional<Long> findLastScheduleVersion(UUID eventId) {
+        return jdbc.query("""
+                SELECT last_processed_schedule_version
+                FROM event_change_version
+                WHERE event_id = ?
+                  AND last_processed_schedule_version IS NOT NULL
+                """,
+                (row, index) ->
+                        row.getLong("last_processed_schedule_version"),
+                eventId
+        ).stream().findFirst();
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean advanceSchedule(
+            UUID eventId,
+            long eventVersion,
+            long scheduleVersion,
+            UUID messageId,
+            Instant processedAt
+    ) {
+        if (eventVersion < 0 || scheduleVersion < 0) {
+            throw new IllegalArgumentException("Invalid schedule version");
+        }
+
+        var timestamp = processedAt.atOffset(ZoneOffset.UTC);
+
+        if (updateScheduleCursor(
+                eventId, eventVersion, scheduleVersion,
+                messageId, timestamp
+        ) == 1) {
+            return true;
+        }
+
+        boolean inserted = jdbc.update("""
+                INSERT INTO event_change_version (
+                    event_id,
+                    last_processed_version,
+                    last_processed_schedule_version,
+                    last_message_id,
+                    updated_at
+                )
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT DO NOTHING
+                """,
+                eventId,
+                eventVersion,
+                scheduleVersion,
+                messageId,
+                timestamp
+        ) == 1;
+
+        if (inserted) {
+            return true;
+        }
+
+        return updateScheduleCursor(
+                eventId, eventVersion, scheduleVersion,
+                messageId, timestamp
+        ) == 1;
+    }
+
+    private int updateScheduleCursor(
+            UUID eventId,
+            long eventVersion,
+            long scheduleVersion,
+            UUID messageId,
+            java.time.OffsetDateTime timestamp
+    ) {
+        return jdbc.update("""
+                UPDATE event_change_version
+                SET last_processed_version =
+                        GREATEST(last_processed_version, ?),
+                    last_processed_schedule_version = ?,
+                    last_message_id = ?,
+                    updated_at = ?
+                WHERE event_id = ?
+                  AND (
+                      last_processed_schedule_version IS NULL
+                      OR last_processed_schedule_version < ?
+                  )
+                """,
+                eventVersion,
+                scheduleVersion,
+                messageId,
+                timestamp,
+                eventId,
+                scheduleVersion
+        );
+    }
+
 }

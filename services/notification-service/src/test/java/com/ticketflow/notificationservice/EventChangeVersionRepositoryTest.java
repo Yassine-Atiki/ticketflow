@@ -35,7 +35,10 @@ class EventChangeVersionRepositoryTest {
                 .setType(EmbeddedDatabaseType.H2)
                 .setName("versions-" + UUID.randomUUID()
                         + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1")
+                .addScript("db/migration/V6__create_event_change_notice.sql")
+                .addScript("db/migration/V9__add_event_change_metadata.sql")
                 .addScript("db/migration/V10__create_event_change_version.sql")
+                .addScript("db/migration/V12__add_notification_schedule_version.sql")
                 .build();
 
         jdbc = new JdbcTemplate(db);
@@ -197,4 +200,77 @@ class EventChangeVersionRepositoryTest {
         );
         assertThat(lastMessage).isNotNull();
     }
+
+    private boolean advanceSchedule(long version, long schedule) {
+        return transaction.execute(status ->
+                repository.advanceSchedule(
+                        eventId,
+                        version,
+                        schedule,
+                        UUID.randomUUID(),
+                        processedAt
+                )
+        );
+    }
+
+    @Test
+    void scheduleCursorIgnoresRepeatedAndOlderVersions() {
+        assertThat(advanceSchedule(7L, 3L)).isTrue();
+        assertThat(advanceSchedule(8L, 4L)).isTrue();
+
+        assertThat(advanceSchedule(9L, 4L)).isFalse();
+        assertThat(advanceSchedule(7L, 3L)).isFalse();
+
+        assertThat(repository.findLastScheduleVersion(eventId))
+                .contains(4L);
+    }
+
+    @Test
+    void legacyCursorCanReceiveItsFirstScheduleVersion() {
+        assertThat(advance(7L)).isTrue();
+
+        assertThat(repository.findLastScheduleVersion(eventId))
+                .isEmpty();
+
+        assertThat(advanceSchedule(8L, 3L)).isTrue();
+
+        assertThat(repository.findLastScheduleVersion(eventId))
+                .contains(3L);
+
+        assertThat(repository.findLastVersion(eventId))
+                .contains(8L);
+    }
+
+    @Test
+    void rolledBackScheduleCanBeProcessedAgain() {
+        assertThat(advanceSchedule(7L, 3L)).isTrue();
+
+        transaction.execute(status -> {
+            assertThat(repository.advanceSchedule(
+                    eventId, 8L, 4L,
+                    UUID.randomUUID(), processedAt
+            )).isTrue();
+
+            status.setRollbackOnly();
+            return null;
+        });
+
+        assertThat(repository.findLastScheduleVersion(eventId))
+                .contains(3L);
+
+        assertThat(advanceSchedule(8L, 4L)).isTrue();
+
+        assertThat(repository.findLastScheduleVersion(eventId))
+                .contains(4L);
+    }
+
+    @Test
+    void rejectsNegativeScheduleVersion() {
+        assertThatThrownBy(() -> advanceSchedule(7L, -1L))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThat(repository.findLastScheduleVersion(eventId))
+                .isEmpty();
+    }
+
 }

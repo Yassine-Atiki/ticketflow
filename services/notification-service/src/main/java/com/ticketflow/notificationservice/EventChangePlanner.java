@@ -64,4 +64,35 @@ public final class EventChangePlanner {
     }
 
     public record Change(UUID eventId, Set<Kind> kinds, EventSnapshot previous, EventSnapshot current) {}
+
+    public Optional<Draft> draftCurrentSchedule(
+            EventSnapshot current,
+            EventReminderPlanner.BookingSnapshot booking
+    ) {
+        if (!current.eventId().equals(booking.eventId())
+                || !"CONFIRMED".equals(booking.status())) {
+            return Optional.empty();
+        }
+
+        if (!"PUBLISHED".equals(current.status())
+                && !"CLOSED".equals(current.status())) {
+            return Optional.empty();
+        }
+
+        String body = "Votre événement a été modifié.\n\n"
+                + "Horaires actuels : "
+                + current.startDate()
+                + " – "
+                + current.endDate()
+                + "\nLieu actuel : "
+                + current.venue().description()
+                + "\n\nRéférence de réservation : "
+                + booking.bookingId();
+
+        return Optional.of(new Draft(
+                "Information importante TicketFlow",
+                body
+        ));
+    }
+
 }

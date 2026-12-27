@@ -55,9 +55,9 @@ class EventUpdatedProcessorTest {
                 reminders, notices
         );
 
-        when(versions.advance(
+        when(versions.advanceSchedule(
                 eq(eventId),
-                eq(7L),
+                eq(7L), eq(3L),
                 eq(messageId),
                 any(Instant.class)
         )).thenReturn(true);
@@ -73,7 +73,7 @@ class EventUpdatedProcessorTest {
                 "test-correlation",
                 1,
                 new EventUpdatedEvent.Payload(
-                        7L,
+                        7L, 3L,
                         new EventUpdatedEvent.Changes(
                                 new EventUpdatedEvent.DateChange(
                                         oldStart, newStart
@@ -98,7 +98,8 @@ class EventUpdatedProcessorTest {
                 newEnd,
                 1L,
                 "Salle Atlas",
-                version
+                version,
+                3L
         );
     }
 
@@ -123,10 +124,11 @@ class EventUpdatedProcessorTest {
                 any(Instant.class)
         );
 
-        verify(notices).enqueueUpdated(
-                eq(messageId),
+        verify(notices).enqueueScheduleUpdated(
+                eq(scheduleNoticeId(3L)),
                 eq(7L),
-                any(EventChangePlanner.Change.class),
+                eq(3L),
+                any(EventChangePlanner.EventSnapshot.class),
                 eq(new EventReminderPlanner.BookingSnapshot(
                         bookingId,
                         customerId,
@@ -138,38 +140,68 @@ class EventUpdatedProcessorTest {
 
     @Test
     void duplicateMessageIsIgnored() {
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        snapshot(7L, "PUBLISHED")
+                ));
 
-        when(versions.advance(
+        when(versions.advanceSchedule(
                 eq(eventId),
                 eq(7L),
+                eq(3L),
                 eq(messageId),
                 any(Instant.class)
         )).thenReturn(false);
 
         processor.process(message());
 
-        verifyNoInteractions(
-                events, bookings, reminders, notices
-        );
+        verify(events).findSnapshot(eventId);
+        verifyNoInteractions(bookings, reminders, notices);
     }
 
     @Test
-    void newerSnapshotReschedulesWithoutOldNotice() {
-
+    void newerSnapshotPreservesCompleteSchedule() {
         when(events.findSnapshot(eventId))
                 .thenReturn(Optional.of(
-                        snapshot(8L, "PUBLISHED")
+                        new EventNotificationSnapshotResponse(
+                                eventId, "PUBLISHED",
+                                newStart, newEnd,
+                                2L, "Salle Phoceen",
+                                8L, 4L
+                        )
+                ));
+
+        when(versions.advanceSchedule(
+                eq(eventId), eq(8L), eq(4L),
+                eq(messageId), any(Instant.class)
+        )).thenReturn(true);
+
+        when(bookings.confirmedBookingsPage(eventId, 0, 50))
+                .thenReturn(recipientsPage(
+                        List.of(bookingSummary()), 0, 1L
                 ));
 
         processor.process(message());
 
         verify(reminders).reschedulePendingForEvent(
-                eq(eventId),
-                eq(newStart),
-                any(Instant.class)
+                eq(eventId), eq(newStart), any(Instant.class)
         );
 
-        verifyNoInteractions(bookings, notices);
+        verify(notices).enqueueScheduleUpdated(
+                eq(scheduleNoticeId(4L)),
+                eq(8L),
+                eq(4L),
+                eq(new EventChangePlanner.EventSnapshot(
+                        eventId,
+                        newStart,
+                        newEnd,
+                        new EventChangePlanner.VenueSnapshot(
+                                2L, "Salle Phoceen"
+                        ),
+                        "PUBLISHED"
+                )),
+                any(EventReminderPlanner.BookingSnapshot.class)
+        );
     }
 
     @Test
@@ -238,10 +270,11 @@ class EventUpdatedProcessorTest {
 
         processor.process(message());
 
-        verify(notices).enqueueUpdated(
-                eq(messageId),
+        verify(notices).enqueueScheduleUpdated(
+                eq(scheduleNoticeId(3L)),
                 eq(7L),
-                any(EventChangePlanner.Change.class),
+                eq(3L),
+                any(EventChangePlanner.EventSnapshot.class),
                 any(EventReminderPlanner.BookingSnapshot.class)
         );
     }
@@ -256,7 +289,7 @@ class EventUpdatedProcessorTest {
                 Instant.parse("2027-02-01T10:30:00Z"),
                 "test-correlation", 1,
                 new EventUpdatedEvent.Payload(
-                        7L,
+                        7L, 3L,
                         new EventUpdatedEvent.Changes(
                                 null,
                                 new EventUpdatedEvent.DateChange(
@@ -274,7 +307,7 @@ class EventUpdatedProcessorTest {
                 Instant.parse("2027-02-01T10:30:00Z"),
                 "test-correlation", 1,
                 new EventUpdatedEvent.Payload(
-                        7L,
+                        7L, 3L,
                         new EventUpdatedEvent.Changes(
                                 null, null,
                                 new EventUpdatedEvent.VenueChange(
@@ -296,7 +329,7 @@ class EventUpdatedProcessorTest {
                 Instant.parse("2027-02-01T10:30:00Z"),
                 "test-correlation", 1,
                 new EventUpdatedEvent.Payload(
-                        7L,
+                        7L, 3L,
                         new EventUpdatedEvent.Changes(
                                 null,
                                 new EventUpdatedEvent.DateChange(
@@ -320,7 +353,7 @@ class EventUpdatedProcessorTest {
         return new EventNotificationSnapshotResponse(
                 eventId, "PUBLISHED",
                 oldStart, newEnd,
-                1L, "Salle Atlas", 7L
+                1L, "Salle Atlas", 7L, 3L
         );
     }
 
@@ -329,7 +362,7 @@ class EventUpdatedProcessorTest {
         return new EventNotificationSnapshotResponse(
                 eventId, "PUBLISHED",
                 oldStart, oldEnd,
-                2L, "Salle Phoceen", 7L
+                2L, "Salle Phoceen", 7L, 3L
         );
     }
 
@@ -338,7 +371,7 @@ class EventUpdatedProcessorTest {
         return new EventNotificationSnapshotResponse(
                 eventId, "PUBLISHED",
                 oldStart, newEnd,
-                2L, "Salle Phoceen", 7L
+                2L, "Salle Phoceen", 7L, 3L
         );
     }
 
@@ -355,9 +388,11 @@ class EventUpdatedProcessorTest {
 
         processor.process(endDateOnlyMessage());
 
-        verify(notices, times(1)).enqueueUpdated(
-                eq(messageId), eq(7L),
-                any(EventChangePlanner.Change.class),
+        verify(notices, times(1)).enqueueScheduleUpdated(
+                eq(scheduleNoticeId(3L)),
+                eq(7L),
+                eq(3L),
+                any(EventChangePlanner.EventSnapshot.class),
                 any(EventReminderPlanner.BookingSnapshot.class)
         );
     }
@@ -375,9 +410,11 @@ class EventUpdatedProcessorTest {
 
         processor.process(venueOnlyMessage());
 
-        verify(notices, times(1)).enqueueUpdated(
-                eq(messageId), eq(7L),
-                any(EventChangePlanner.Change.class),
+        verify(notices, times(1)).enqueueScheduleUpdated(
+                eq(scheduleNoticeId(3L)),
+                eq(7L),
+                eq(3L),
+                any(EventChangePlanner.EventSnapshot.class),
                 any(EventReminderPlanner.BookingSnapshot.class)
         );
     }
@@ -395,9 +432,11 @@ class EventUpdatedProcessorTest {
 
         processor.process(combinedEndAndVenueMessage());
 
-        verify(notices, times(1)).enqueueUpdated(
-                eq(messageId), eq(7L),
-                any(EventChangePlanner.Change.class),
+        verify(notices, times(1)).enqueueScheduleUpdated(
+                eq(scheduleNoticeId(3L)),
+                eq(7L),
+                eq(3L),
+                any(EventChangePlanner.EventSnapshot.class),
                 any(EventReminderPlanner.BookingSnapshot.class)
         );
     }
@@ -453,9 +492,11 @@ class EventUpdatedProcessorTest {
 
         processor.process(message());
 
-        verify(notices, times(51)).enqueueUpdated(
-                eq(messageId), eq(7L),
-                any(EventChangePlanner.Change.class),
+        verify(notices, times(51)).enqueueScheduleUpdated(
+                eq(scheduleNoticeId(3L)),
+                eq(7L),
+                eq(3L),
+                any(EventChangePlanner.EventSnapshot.class),
                 any(EventReminderPlanner.BookingSnapshot.class)
         );
     }
@@ -532,10 +573,54 @@ class EventUpdatedProcessorTest {
 
         verifyNoMoreInteractions(client);
 
-        verify(notices, times(totalRecipients)).enqueueUpdated(
-                eq(messageId),
+        verify(notices, times(totalRecipients)).enqueueScheduleUpdated(
+                eq(scheduleNoticeId(3L)),
                 eq(7L),
-                any(EventChangePlanner.Change.class),
+                eq(3L),
+                any(EventChangePlanner.EventSnapshot.class),
+                any(EventReminderPlanner.BookingSnapshot.class)
+        );
+    }
+
+
+    private UUID scheduleNoticeId(long scheduleVersion) {
+        return UUID.nameUUIDFromBytes(
+                ("ticketflow:event-schedule:"
+                        + eventId + ":" + scheduleVersion)
+                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        );
+    }
+
+
+    @Test
+    void closingDoesNotInvalidateScheduleChange() {
+        when(events.findSnapshot(eventId))
+                .thenReturn(Optional.of(
+                        new EventNotificationSnapshotResponse(
+                                eventId, "CLOSED",
+                                newStart, newEnd,
+                                1L, "Salle Atlas",
+                                8L, 3L
+                        )
+                ));
+
+        when(versions.advanceSchedule(
+                eq(eventId), eq(8L), eq(3L),
+                eq(messageId), any(Instant.class)
+        )).thenReturn(true);
+
+        when(bookings.confirmedBookingsPage(eventId, 0, 50))
+                .thenReturn(recipientsPage(
+                        List.of(bookingSummary()), 0, 1L
+                ));
+
+        processor.process(message());
+
+        verify(notices).enqueueScheduleUpdated(
+                eq(scheduleNoticeId(3L)),
+                eq(8L),
+                eq(3L),
+                any(EventChangePlanner.EventSnapshot.class),
                 any(EventReminderPlanner.BookingSnapshot.class)
         );
     }
