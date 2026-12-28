@@ -15,9 +15,11 @@ services:
     environment:
       CONFIG_SERVER_URL: http://host.docker.internal:8888
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/customer_db
-      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD:-customer_dev}
+      CUSTOMER_DB_PASSWORD: ${CUSTOMER_DB_PASSWORD:-}
       CUSTOMER_JWT_ISSUER_URI: http://localhost:8180/realms/ticketflow
       CUSTOMER_JWT_AUDIENCE: customer-service
+      EUREKA_INSTANCE_PREFERIPADDRESS: ${CUSTOMER_EUREKA_PREFER_IP:-false}
+      EUREKA_INSTANCE_HOSTNAME: ${CUSTOMER_EUREKA_HOSTNAME:-localhost}
       SPRING_FLYWAY_BASELINEONMIGRATE: ${CUSTOMER_FLYWAY_BASELINE:-false}
       SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/certs
       SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://host.docker.internal:8761/eureka/"}}}}'

@@ -166,3 +166,10 @@ Une base créée avant Flyway doit être marquée **une seule fois**, après sau
 4. Retirer la variable pour les démarrages suivants.
 
 Une base vide ne demande aucune variable.
+
+## Prérequis Docker Compose
+
+- `CUSTOMER_DB_PASSWORD` doit être défini dans le fichier `.env` à la racine (non commité), lu avec `docker compose --env-file .env -f infra/docker-compose.yml ...` : aucun mot de passe par défaut.
+- Config Server (8888), Eureka (8761) et Keycloak (8180) doivent être démarrés.
+- Customer s'enregistre dans Eureka avec `localhost`, joignable par la Gateway ou Booking lancés sur la machine (IntelliJ).
+- Si tous les appelants sont dans Docker : `CUSTOMER_EUREKA_PREFER_IP=true` et `CUSTOMER_EUREKA_HOSTNAME=customer-service`.
