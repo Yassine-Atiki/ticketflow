@@ -155,6 +155,43 @@ class ToolArgumentsTest {
     }
 
     @Test
+    void bookingLinesRejectDuplicateTiersAndOrdersAboveTenTickets() {
+        String firstTier = "f1e2d3c4-b5a6-4978-8695-a4b3c2d1e0f9";
+        String secondTier = "a1b2c3d4-e5f6-4789-8abc-def012345678";
+        ToolArguments duplicate = new ToolArguments(Map.of(
+                "lines", List.of(
+                        Map.of("ticketTierId", firstTier, "quantity", 1),
+                        Map.of("ticketTierId", firstTier, "quantity", 1))));
+        ToolArguments overLimit = new ToolArguments(Map.of(
+                "lines", List.of(
+                        Map.of("ticketTierId", firstTier, "quantity", 6),
+                        Map.of("ticketTierId", secondTier, "quantity", 5))));
+        ToolArguments accepted = new ToolArguments(Map.of(
+                "lines", List.of(
+                        Map.of("ticketTierId", firstTier, "quantity", 6),
+                        Map.of("ticketTierId", secondTier, "quantity", 4))));
+
+        assertThatThrownBy(duplicate::requiredBookingLines)
+                .isInstanceOf(ToolFailureException.class)
+                .hasMessageContaining("single booking line");
+        assertThatThrownBy(overLimit::requiredBookingLines)
+                .isInstanceOf(ToolFailureException.class)
+                .hasMessageContaining("limited to 10");
+        assertThat(accepted.requiredBookingLines()).hasSize(2);
+    }
+
+    @Test
+    void paymentProviderMatchesThePaymentRequestPattern() {
+        ToolArguments accepted = new ToolArguments(Map.of("provider", "SIMULATED"));
+        ToolArguments rejected = new ToolArguments(Map.of("provider", "card 4242"));
+
+        assertThat(accepted.optionalPaymentProvider()).isEqualTo("SIMULATED");
+        assertThatThrownBy(rejected::optionalPaymentProvider)
+                .isInstanceOf(ToolFailureException.class)
+                .hasMessageContaining("provider");
+    }
+
+    @Test
     void ticketStatusFilterAcceptsUsedAndRejectsUnknownValues() {
         ToolArguments used = new ToolArguments(Map.of("status", "USED"));
         ToolArguments invalid = new ToolArguments(Map.of("status", "PENDING"));

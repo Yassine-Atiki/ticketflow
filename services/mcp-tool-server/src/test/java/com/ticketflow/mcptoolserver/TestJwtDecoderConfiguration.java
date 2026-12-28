@@ -23,12 +23,12 @@ public class TestJwtDecoderConfiguration {
         return token -> switch (token) {
             case CUSTOMER_TOKEN -> jwt(
                     token,
-                    List.of("mcp-tool-server", "customer-service", "ticket-service", "booking-service"),
+                    List.of("mcp-tool-server", "customer-service", "ticket-service", "booking-service", "payment-service"),
                     List.of("CUSTOMER"));
             case MCP_ONLY_TOKEN -> jwt(token, List.of("mcp-tool-server"), List.of("CUSTOMER"));
             case NO_ROLE_TOKEN -> jwt(
                     token,
-                    List.of("mcp-tool-server", "customer-service", "ticket-service", "booking-service"),
+                    List.of("mcp-tool-server", "customer-service", "ticket-service", "booking-service", "payment-service"),
                     List.of());
             default -> throw new BadJwtException("Invalid token");
         };

@@ -38,6 +38,14 @@ final class McpTestClient {
         return client;
     }
 
+    static String text(McpSchema.CallToolResult result) {
+        if (result.content() == null || result.content().isEmpty()) {
+            return "";
+        }
+        McpSchema.TextContent content = (McpSchema.TextContent) result.content().get(0);
+        return content.text() == null ? "" : content.text();
+    }
+
     static Map<String, Object> body(McpSchema.CallToolResult result) {
         if (result.structuredContent() instanceof Map<?, ?> structured) {
             Map<String, Object> copy = new LinkedHashMap<>();

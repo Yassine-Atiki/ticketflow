@@ -1,6 +1,8 @@
 package com.ticketflow.mcptoolserver.services;
 
 import com.ticketflow.mcptoolserver.clients.EventServiceClient;
+import com.ticketflow.mcptoolserver.exceptions.ToolFailure;
+import com.ticketflow.mcptoolserver.exceptions.ToolFailureException;
 import com.ticketflow.mcptoolserver.security.CallerContext;
 import com.ticketflow.mcptoolserver.tools.ToolArguments;
 import java.util.LinkedHashMap;
@@ -33,6 +35,9 @@ public class EventIntegrationService {
         Double maxPrice = arguments.optionalDecimal("maxPrice", 0);
         if (maxPrice != null) {
             filters.put("maxPrice", maxPrice);
+        }
+        if (minPrice != null && maxPrice != null && minPrice > maxPrice) {
+            throw new ToolFailureException(ToolFailure.invalid("minPrice must be less than or equal to maxPrice."));
         }
         Integer page = arguments.optionalInt("page", 0, 10_000);
         if (page != null) {

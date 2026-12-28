@@ -5,6 +5,7 @@ import com.ticketflow.mcptoolserver.exceptions.ToolFailureException;
 import java.time.DateTimeException;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +20,8 @@ public final class ToolArguments {
     private static final Pattern IDEMPOTENCY_KEY = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,99}");
     private static final int BOOKING_IDEMPOTENCY_LIMIT = 100;
     private static final int PAYMENT_IDEMPOTENCY_LIMIT = 255;
+    private static final int BOOKING_ORDER_QUANTITY_LIMIT = 10;
+    private static final Pattern PAYMENT_PROVIDER = Pattern.compile("[A-Za-z0-9_-]{1,40}");
     private static final Pattern CUSTOMER_ID = Pattern.compile("[1-9][0-9]{0,18}");
     private static final Set<String> TICKET_STATUSES = Set.of("ISSUED", "CANCELLED", "USED");
     private static final Set<String> BOOKING_STATUSES =
@@ -172,6 +175,18 @@ public final class ToolArguments {
         return readText("idempotencyKey", true, PAYMENT_IDEMPOTENCY_LIMIT);
     }
 
+    public String optionalPaymentProvider() {
+        String value = optionalText("provider");
+        if (value == null) {
+            return null;
+        }
+        if (!PAYMENT_PROVIDER.matcher(value).matches()) {
+            throw new ToolFailureException(ToolFailure.invalid(
+                    "provider must contain only letters, digits, underscores and hyphens, with at most 40 characters."));
+        }
+        return value;
+    }
+
     public String optionalTicketStatus() {
         String value = optionalText("status");
         if (value == null) {
@@ -229,6 +244,8 @@ public final class ToolArguments {
             throw new ToolFailureException(ToolFailure.invalid("lines must contain at least one ticket tier."));
         }
         List<Map<String, Object>> lines = new ArrayList<>();
+        Set<String> tiers = new HashSet<>();
+        int totalQuantity = 0;
         for (Object item : list) {
             if (!(item instanceof Map<?, ?> map)) {
                 throw new ToolFailureException(ToolFailure.invalid(
@@ -238,11 +255,20 @@ public final class ToolArguments {
             if (!(tier instanceof String ticketTierId) || !UUID.matcher(ticketTierId).matches()) {
                 throw new ToolFailureException(ToolFailure.invalid("ticketTierId must be a UUID."));
             }
+            if (!tiers.add(ticketTierId)) {
+                throw new ToolFailureException(ToolFailure.invalid(
+                        "each ticket tier must appear on a single booking line."));
+            }
             int quantity = lineQuantity(map.get("quantity"));
+            totalQuantity += quantity;
             Map<String, Object> line = new LinkedHashMap<>();
             line.put("ticketTierId", ticketTierId);
             line.put("quantity", quantity);
             lines.add(line);
+        }
+        if (totalQuantity > BOOKING_ORDER_QUANTITY_LIMIT) {
+            throw new ToolFailureException(ToolFailure.invalid(
+                    "the booking order is limited to " + BOOKING_ORDER_QUANTITY_LIMIT + " tickets."));
         }
         return lines;
     }

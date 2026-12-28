@@ -10,6 +10,7 @@ public final class ToolDefinitions {
     public static final String IDEMPOTENCY_PATTERN = "^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$";
     public static final String CUSTOMER_ID_PATTERN = "^[1-9][0-9]{0,18}$";
     public static final String DATE_PATTERN = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$";
+    public static final String PAYMENT_PROVIDER_PATTERN = "^[A-Za-z0-9_-]{1,40}$";
 
     private ToolDefinitions() {
     }

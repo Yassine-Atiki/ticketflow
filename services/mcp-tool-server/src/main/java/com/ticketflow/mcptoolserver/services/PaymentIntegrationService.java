@@ -19,21 +19,30 @@ public class PaymentIntegrationService {
     public Object initiate(ToolArguments arguments, CallerContext caller) {
         Map<String, Object> fields = new LinkedHashMap<>();
         fields.put("bookingId", arguments.requiredUuid("bookingId"));
-        String provider = arguments.optionalText("provider");
+        String provider = arguments.optionalPaymentProvider();
         if (provider != null) {
             fields.put("provider", provider);
         }
         String idempotencyKey = arguments.requiredPaymentIdempotencyKey();
-        caller.requireAuthenticated("Payment Service", "initiate");
+        requirePaymentCaller(caller, "initiate");
         arguments.requireConfirmation("initiate_payment");
         return payments.initiate(fields, caller, idempotencyKey);
     }
 
     public Object status(ToolArguments arguments, CallerContext caller) {
-        return payments.status(arguments.requiredUuid("paymentId"), caller);
+        String paymentId = arguments.requiredUuid("paymentId");
+        requirePaymentCaller(caller, "status");
+        return payments.status(paymentId, caller);
     }
 
     public Object byBooking(ToolArguments arguments, CallerContext caller) {
-        return payments.byBooking(arguments.requiredUuid("bookingId"), caller);
+        String bookingId = arguments.requiredUuid("bookingId");
+        requirePaymentCaller(caller, "byBooking");
+        return payments.byBooking(bookingId, caller);
+    }
+
+    private static void requirePaymentCaller(CallerContext caller, String operation) {
+        caller.requireCustomer("Payment Service", operation);
+        caller.requireAudience("Payment Service", operation, "payment-service");
     }
 }

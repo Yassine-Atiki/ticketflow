@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 class ConsequentialOperationTest {
 
     private static final CallerContext CALLER = CallerContext.customer(
-            "Bearer test-token", "mcp-tool-server", "customer-service", "booking-service");
+            "Bearer test-token", "mcp-tool-server", "customer-service", "booking-service", "payment-service");
     private static final String EVENT_ID = "e4f5a6b7-c8d9-4e0f-a1b2-c3d4e5f6a7b8";
     private static final String TIER_ID = "f1e2d3c4-b5a6-4978-8695-a4b3c2d1e0f9";
     private static final String BOOKING_ID = "b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
@@ -41,6 +41,23 @@ class ConsequentialOperationTest {
         BookingIntegrationService bookings = new BookingIntegrationService(new BookingServiceClient(invoker));
 
         assertThatThrownBy(() -> bookings.create(new ToolArguments(bookingArguments()), CallerContext.anonymous()))
+                .isInstanceOf(ToolFailureException.class)
+                .extracting(ex -> ((ToolFailureException) ex).failure().code())
+                .isEqualTo("AUTHENTICATION_FAILED");
+        assertThat(invoker.calls).isEmpty();
+    }
+
+    @Test
+    void paymentReadsRequireACustomerTokenForPaymentService() {
+        RecordingInvoker invoker = new RecordingInvoker();
+        PaymentIntegrationService payments = new PaymentIntegrationService(new PaymentServiceClient(invoker));
+        CallerContext mcpOnly = CallerContext.customer("Bearer mcp-only", "mcp-tool-server");
+
+        assertThatThrownBy(() -> payments.status(new ToolArguments(Map.of("paymentId", BOOKING_ID)), mcpOnly))
+                .isInstanceOf(ToolFailureException.class)
+                .extracting(ex -> ((ToolFailureException) ex).failure().code())
+                .isEqualTo("AUTHENTICATION_FAILED");
+        assertThatThrownBy(() -> payments.byBooking(new ToolArguments(Map.of("bookingId", BOOKING_ID)), CallerContext.anonymous()))
                 .isInstanceOf(ToolFailureException.class)
                 .extracting(ex -> ((ToolFailureException) ex).failure().code())
                 .isEqualTo("AUTHENTICATION_FAILED");

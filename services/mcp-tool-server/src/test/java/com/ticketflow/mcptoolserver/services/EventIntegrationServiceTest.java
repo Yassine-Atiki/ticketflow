@@ -36,6 +36,26 @@ class EventIntegrationServiceTest {
     }
 
     @Test
+    void searchForwardsPublishedPriceFilters() {
+        CapturingInvoker invoker = new CapturingInvoker();
+        EventIntegrationService events = new EventIntegrationService(new EventServiceClient(invoker));
+
+        events.search(new ToolArguments(Map.of("minPrice", 100, "maxPrice", 200.5)), CallerContext.anonymous());
+
+        assertThat(invoker.arguments).containsEntry("minPrice", 100.0).containsEntry("maxPrice", 200.5);
+    }
+
+    @Test
+    void searchRejectsAnInvertedPriceRange() {
+        EventIntegrationService events = new EventIntegrationService(new EventServiceClient(new CapturingInvoker()));
+
+        assertThatThrownBy(() -> events.search(
+                new ToolArguments(Map.of("minPrice", 90, "maxPrice", 80)), CallerContext.anonymous()))
+                .isInstanceOf(ToolFailureException.class)
+                .hasMessageContaining("minPrice");
+    }
+
+    @Test
     void eventDetailsRejectsANonUuid() {
         EventIntegrationService events = new EventIntegrationService(new EventServiceClient(new CapturingInvoker()));
 

@@ -36,7 +36,7 @@ public class BookingToolConfiguration {
                 objectSchema(properties(
                         "eventId", stringProperty("Event identifier. The booking contract requires a UUID.", UUID_PATTERN),
                         "lines", arrayProperty(
-                                "Ticket tiers to reserve. Each line quantity is 1 to 10.",
+                                "Ticket tiers to reserve. Each line quantity is 1 to 10, each tier appears once, and the order total is at most 10.",
                                 objectSchema(properties(
                                         "ticketTierId", stringProperty("Ticket tier identifier. The booking contract requires a UUID.", UUID_PATTERN),
                                         "quantity", integerProperty("Quantity for this tier. The booking contract caps a line at 10.", 1, 10)),
