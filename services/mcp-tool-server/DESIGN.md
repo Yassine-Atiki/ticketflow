@@ -14,9 +14,9 @@ Il n'existe pas de Notification Service. Les outils de notification ont été re
 |---|---|---|
 | Outils MCP | Schéma, validation, JWT, en-têtes | Pas de décision métier |
 | Customer | `GET /api/customers/me`, puis `GET /api/customers/{id}/preferences` | Rôle `CUSTOMER`. L'id vient du profil authentifié, jamais d'un argument LLM. `language` ∈ fr\|en\|ar, `notificationChannel` ∈ EMAIL\|TELEGRAM |
-| Booking | `GET /api/v1/me/bookings`, `GET /api/v1/bookings/{id}` | Désactivé tant que les contrôleurs Booking ne sont pas sur `develop`. Création et annulation désactivées |
+| Booking | `GET /api/v1/me/bookings`, `GET /api/v1/bookings/{id}` | Désactivé tant que les contrôleurs Booking ne sont pas sur `develop`. Création et annulation désactivées. Une ligne a une quantité 1..10, chaque `ticketTierId` n'apparaît qu'une fois, et le total de commande est au plus 10 |
 | Ticket | `GET /api/v1/me/tickets`, `GET /api/v1/me/tickets/{ticketId}` | Même règle d'identité. `status` ∈ ISSUED\|CANCELLED\|USED. `controlCode` est rédigé. Port local publié : 8084 |
-| Payment | `POST /api/payments`, `GET /api/payments/{id}`, `GET /api/payments/booking/{bookingId}` | Désactivé. Pas de contrôleurs sur `develop` |
+| Payment | `POST /api/payments`, `GET /api/payments/{id}`, `GET /api/payments/booking/{bookingId}` | Désactivé. Pas de contrôleurs sur `develop`. Rôle `CUSTOMER` et audience `payment-service` exigés. `provider` optionnel : `[A-Za-z0-9_-]{1,40}` |
 | Event | `GET /api/v1/events`, `GET /api/v1/events/{id}` | Catalogue public. Le jeton MCP n'est pas transmis. Paramètres `q`, `categoryId`, `city`, `dateFrom`, `dateTo`, `minPrice`, `maxPrice`, `page`, `size`, `sort` |
 
 ## Identité
@@ -27,8 +27,8 @@ Le realm commun contient le client resource server `mcp-tool-server` et le scope
 
 1. Les clients appelants (`ticketflow-postman`, futur client AI Assistant) demandent `mcp-api` plus les scopes métier nécessaires.
 2. MCP n'accepte que les jetons dont l'audience contient `mcp-tool-server`.
-3. MCP ne transmet le jeton à Customer, Ticket ou Booking que si l'audience contient aussi `customer-service`, `ticket-service` ou `booking-service`. Sinon l'appel est refusé, sans transmission aveugle.
-4. Les lectures Event publiques n'emportent pas le jeton.
+3. MCP ne transmet le jeton à Customer, Ticket, Booking ou Payment que si l'audience contient aussi `customer-service`, `ticket-service`, `booking-service` ou `payment-service`. Sinon l'appel est refusé, sans transmission aveugle.
+4. Les lectures Event publiques n'emportent pas le jeton. Les outils Ticket et Payment exigent le rôle `CUSTOMER`.
 
 L'issuer Docker reste `http://localhost:8180/realms/ticketflow`, identique au claim `iss`. Le conteneur récupère les clés via `MCP_JWT_JWK_SET_URI` sur `host.docker.internal`. La validation de l'issuer n'est pas désactivée.
 
@@ -54,3 +54,11 @@ Les hôtes acceptés sont `localhost`, `127.0.0.1` et `mcp-tool-server`. Un autr
 ## Documentation HTTP
 
 Le contrat statique est `src/main/resources/static/openapi.yaml`. Swagger UI le charge. `GET /api/tools` reste le catalogue exécutable. `/mcp` est du JSON-RPC Streamable HTTP, pas une API REST des services métier.
+
+## Configuration
+
+`application.yaml` importe Config Server et échoue si le serveur ou le fichier `mcp-tool-server.yml` est absent (`fail-fast: true`). Le label attendu est `main` sur `Yassine-Atiki/ticketflow-config`. Ce fichier doit fournir l'issuer JWT, l'audience MCP, les audiences aval, `forward-authorization`, les chemins et les drapeaux `contract-confirmed`. Les lectures Event, Ticket et Customer confirmées peuvent être activées. Booking, Payment et `preferencesPut` restent `false` tant que leurs contrôleurs ou la confirmation d'écriture ne sont pas en place.
+
+## Tests
+
+Les tests unitaires et WireMock n'appellent pas les autres services. `LiveEventCatalogIntegrationTest` appelle Event Service réel sur le port 8082 lorsqu'il est UP. Ticket, Customer, Booking et Payment ne sont pas exercés en live dans ce module.

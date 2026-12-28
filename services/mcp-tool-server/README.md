@@ -72,7 +72,7 @@ Tests, including WireMock scenarios that do not need the other services:
 
 ## Configuration
 
-`src/main/resources/application.yaml` only names the service and points at Config Server. Port, Eureka, Swagger, JWT issuer, service addresses and tool settings are in `mcp-tool-server.yml` on the `main` label of [ticketflow-config](https://github.com/Yassine-Atiki/ticketflow-config). Tests do not call Config Server: they start from `src/test/resources/application-test.yaml`.
+`src/main/resources/application.yaml` only names the service and points at Config Server. The import is fail-fast: if Config Server is down, or `mcp-tool-server.yml` is missing, the process does not start. Port, Eureka, Swagger, JWT issuer, MCP audience, downstream audiences, authorization forwarding, service addresses and tool settings are in `mcp-tool-server.yml` on the `main` label of [ticketflow-config](https://github.com/Yassine-Atiki/ticketflow-config). Tests do not call Config Server: they start from `src/test/resources/application-test.yaml`.
 
 Service URLs and endpoint paths come from that remote file. Empty URLs are allowed: a tool whose service has no URL returns `SERVICE_NOT_CONFIGURED` and does not open a connection.
 
@@ -110,8 +110,9 @@ The shared realm now contains resource-server client `mcp-tool-server` and optio
 
 1. Postman and the future AI Assistant client request `mcp-api` plus the business scopes they need.
 2. MCP accepts only tokens whose audience contains `mcp-tool-server`.
-3. MCP forwards the token to Customer, Ticket or Booking only when the audience also contains that service. Otherwise the call is refused.
+3. MCP forwards the token to Customer, Ticket, Booking or Payment only when the audience also contains that service. Otherwise the call is refused.
 4. Public Event catalog reads do not carry the token.
+5. Ticket and Payment tools require realm role `CUSTOMER`. Payment tools also require audience `payment-service` before any downstream call.
 
 A Keycloak instance that imported the realm before this change must add the same client and scope, or be recreated from `infra/keycloak/ticketflow-realm.json`. Existing service audiences and optional scopes are unchanged.
 
@@ -123,9 +124,9 @@ Tool descriptions start with `AVAILABLE.` or `DISABLED.` so the catalog distingu
 
 `create_booking`, `cancel_booking`, `initiate_payment` and `update_customer_preferences` stay disabled until a confirmation is bound to the authenticated user, the exact action and its parameters, with replay protection. A client-supplied `userConfirmed` flag is not accepted.
 
-`initiate_payment` would accept a booking id. It rejects card numbers, CVV, PAN and an amount. Payment Service decides the amount from the booking. Payment tools stay disabled because Payment Service on `develop` has no controllers.
+`initiate_payment` would accept a booking id. It rejects card numbers, CVV, PAN and an amount. Payment Service decides the amount from the booking. An optional `provider` must match `[A-Za-z0-9_-]{1,40}`. Payment tools stay disabled because Payment Service on `develop` has no controllers.
 
-Booking `eventId`, `ticketTierId` and `bookingId`, payment `bookingId` and `paymentId`, and `get_event_details` `eventId` must be UUIDs. `search_events` `categoryId` is a positive 64-bit integer. A booking line quantity is 1..10.
+Booking `eventId`, `ticketTierId` and `bookingId`, payment `bookingId` and `paymentId`, and `get_event_details` `eventId` must be UUIDs. `search_events` `categoryId` is a positive 64-bit integer. A booking line quantity is 1..10. Each ticket tier may appear only once, and the order total is at most 10. `search_events` rejects `minPrice` greater than `maxPrice`.
 
 | Tool | State | Required arguments | Optional arguments | Downstream |
 |---|---|---|---|---|
@@ -139,9 +140,9 @@ Booking `eventId`, `ticketTierId` and `bookingId`, payment `bookingId` and `paym
 | `get_customer_preferences` | AVAILABLE | bearer token | | `GET /api/customers/me` then `GET /api/customers/{id}/preferences` |
 | `create_booking` | DISABLED | `eventId`, `lines`, `idempotencyKey`, bearer token | | `POST /api/v1/bookings` |
 | `cancel_booking` | DISABLED | `bookingId`, bearer token | `reason`, `idempotencyKey` | `POST /api/v1/bookings/{id}/cancel` |
-| `initiate_payment` | DISABLED | `bookingId`, `idempotencyKey` | `provider` | `POST /api/payments` |
-| `get_payment_status` | DISABLED | `paymentId` | | `GET /api/payments/{id}` |
-| `get_payments_by_booking` | DISABLED | `bookingId` | | `GET /api/payments/booking/{bookingId}` |
+| `initiate_payment` | DISABLED | `bookingId`, `idempotencyKey`, bearer token | `provider` | `POST /api/payments` |
+| `get_payment_status` | DISABLED | `paymentId`, bearer token | | `GET /api/payments/{id}` |
+| `get_payments_by_booking` | DISABLED | `bookingId`, bearer token | | `GET /api/payments/booking/{bookingId}` |
 | `update_customer_preferences` | DISABLED | `language`, `notificationChannel`, bearer token | | `PUT /api/customers/{id}/preferences` |
 
 Every input schema sets `additionalProperties` to `false`.
@@ -244,4 +245,6 @@ Still out of scope unless product asks: notification tools, payment simulate/web
 
 `PublishedContractAlignmentTest` checks the configured paths against the implemented team contracts.
 
-`McpDownstreamIntegrationTest` drives Streamable HTTP against WireMock. It covers event search and details, customer `/me`, audience refusal, ticket redaction, and writes that stay blocked even when `contract-confirmed` is true.
+`McpDownstreamIntegrationTest` drives Streamable HTTP against WireMock. It covers event search and details, price filters, customer `/me`, audience refusal, ticket `USED` and redaction, payment audience checks, and writes that stay blocked even when `contract-confirmed` is true.
+
+`LiveEventCatalogIntegrationTest` drives Streamable HTTP against a live Event Service on `http://127.0.0.1:8082` when that process is healthy. It covers catalog search, event details with `availableCapacity`, a downstream 404, and local argument rejection. MCP authentication in that test still uses the test JWT decoder. Ticket, Customer, Booking and Payment are not live-tested here.
