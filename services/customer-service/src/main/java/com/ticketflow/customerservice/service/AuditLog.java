@@ -27,7 +27,7 @@ public class AuditLog {
                 action, user.getName(), resource, correlationId());
     }
 
-    // Only a well formed UUID is logged: the header is client input.
+    // The header is client input: keep a well formed UUID, otherwise generate one.
     private static String correlationId() {
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
             HttpServletRequest request = attributes.getRequest();
@@ -36,10 +36,10 @@ public class AuditLog {
                 try {
                     return UUID.fromString(header).toString();
                 } catch (IllegalArgumentException ignored) {
-                    return "-";
+                    return UUID.randomUUID().toString();
                 }
             }
         }
-        return "-";
+        return UUID.randomUUID().toString();
     }
 }

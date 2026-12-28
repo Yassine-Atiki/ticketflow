@@ -56,7 +56,7 @@ class AdminAuditTest {
                 .andExpect(status().isOk());
 
         assertThat(output.getOut())
-                .contains("action=CUSTOMER_LIST actor=audit-reader resource=customers correlationId=-")
+                .containsPattern("action=CUSTOMER_LIST actor=audit-reader resource=customers correlationId=[0-9a-f-]{36}")
                 .doesNotContain("fake-value");
     }
 

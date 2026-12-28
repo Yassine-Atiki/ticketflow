@@ -173,3 +173,7 @@ Une base vide ne demande aucune variable.
 - Config Server (8888), Eureka (8761) et Keycloak (8180) doivent être démarrés.
 - Customer s'enregistre dans Eureka avec `localhost`, joignable par la Gateway ou Booking lancés sur la machine (IntelliJ).
 - Si tous les appelants sont dans Docker : `CUSTOMER_EUREKA_PREFER_IP=true` et `CUSTOMER_EUREKA_HOSTNAME=customer-service`.
+
+## Liaison Telegram (partielle)
+
+Un client peut générer et révoquer un code de liaison. La consommation du code (expiration, usage unique, lien enregistré, révocation du lien) et le contrat avec AI Assistant ne sont pas livrés : la fonctionnalité n'est pas opérationnelle.
