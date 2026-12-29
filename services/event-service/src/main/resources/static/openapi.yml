@@ -31,6 +31,58 @@ security:
   - bearerAuth: []
 
 paths:
+  /api/v1/events/{id}/schedule:
+    patch:
+      summary: Modifier les dates et le lieu d'un événement publié
+      operationId: updateEventSchedule
+      security:
+        - bearerAuth: [ ]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: X-Correlation-Id
+          in: header
+          required: false
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ startDate, endDate, venueId ]
+              properties:
+                startDate:
+                  type: string
+                  format: date-time
+                endDate:
+                  type: string
+                  format: date-time
+                venueId:
+                  type: integer
+                  format: int64
+      responses:
+        '200':
+          description: Événement mis à jour (ou inchangé)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventResponse'
+        '400':
+          description: Requête invalide, nouvelle date de début passée ou fin non postérieure au début
+        '401':
+          description: Authentification requise
+        '403':
+          description: Rôle insuffisant ou appelant non propriétaire
+        '404':
+          description: Événement ou lieu introuvable
+        '409':
+          description: Événement non publié ou capacité du nouveau lieu insuffisante
   /api/v1/events:
     post:
       tags: [Events]
@@ -283,6 +335,95 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/internal/events/{eventId}/notification-snapshot:
+    get:
+      tags: [Internal]
+      servers:
+        - url: http://localhost:8082
+          description: Accès direct à Event Service pour les échanges internes
+      operationId: getNotificationSnapshot
+      summary: Lire le snapshot d'un événement pour Notification Service
+      description: |
+        Retourne le snapshot et la version métier de l'événement, quel que soit
+        son statut.
+
+        Le jeton doit cibler l'audience event-service et contenir le rôle realm
+        event:notification:read. Event Service vérifie également que les claims
+        azp et sub correspondent au client et au compte technique Notification
+        configurés. L'endpoint est appelé directement sur Event Service.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          description: Identifiant de l'événement
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Snapshot de l'événement
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - eventId
+                  - status
+                  - startDate
+                  - endDate
+                  - venueId
+                  - venueName
+                  - eventVersion
+                  - scheduleVersion
+                properties:
+                  scheduleVersion:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                    description: Version du planning, incrémentée lors d’un changement de dates ou de lieu
+                  eventId:
+                    type: string
+                    format: uuid
+                  status:
+                    type: string
+                    enum: [DRAFT, PUBLISHED, CLOSED, CANCELLED]
+                  startDate:
+                    type: string
+                    format: date-time
+                  endDate:
+                    type: string
+                    format: date-time
+                  venueId:
+                    type: integer
+                    format: int64
+                  venueName:
+                    type: string
+                  eventVersion:
+                    type: integer
+                    format: int64
+                    minimum: 0
+                    description: Version métier de l'événement
+              example:
+                eventId: "24ad0c8f-3c59-4473-a740-ddb6c9304356"
+                status: PUBLISHED
+                startDate: "2027-02-10T18:00:00Z"
+                endDate: "2027-02-10T20:00:00Z"
+                venueId: 1
+                venueName: Salle validation Kafka
+                eventVersion: 3
+                scheduleVersion: 2
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          description: Jeton absent ou invalide
+        '403':
+          description: Jeton valide sans autorisation de lire le snapshot
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+
 
   /api/v1/internal/events/{id}/capacity/reservations:
     post:

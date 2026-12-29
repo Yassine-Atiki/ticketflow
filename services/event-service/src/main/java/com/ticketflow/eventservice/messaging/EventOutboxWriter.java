@@ -8,10 +8,12 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.UUID;
 
 @Component
 public class EventOutboxWriter {
+
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
 
@@ -35,6 +37,45 @@ public class EventOutboxWriter {
                 new EventLifecycleMessage.Payload(status)
         );
 
+        insert(eventId, aggregateId, type, message, now);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void appendUpdated(
+            UUID aggregateId,
+            long eventVersion,
+            long scheduleVersion,
+            Map<String, Object> changes,
+            String correlationId
+    ) {
+        UUID eventId = UUID.randomUUID();
+        Instant now = Instant.now();
+        String type = "EventUpdated";
+
+        var message = Map.of(
+                "eventId", eventId,
+                "eventType", type,
+                "schemaVersion", 1,
+                "occurredAt", now.toString(),
+                "aggregateId", aggregateId,
+                "correlationId", normalizeCorrelationId(correlationId),
+                "payload", Map.of(
+                        "eventVersion", eventVersion,
+                        "scheduleVersion", scheduleVersion,
+                        "changes", changes
+                )
+        );
+
+        insert(eventId, aggregateId, type, message, now);
+    }
+
+    private void insert(
+            UUID eventId,
+            UUID aggregateId,
+            String type,
+            Object message,
+            Instant createdAt
+    ) {
         jdbc.update(
                 """
                 INSERT INTO event_outbox (event_id, aggregate_id, event_type, payload, created_at)
@@ -44,7 +85,7 @@ public class EventOutboxWriter {
                 aggregateId,
                 type,
                 mapper.writeValueAsString(message),
-                now.atOffset(ZoneOffset.UTC)
+                createdAt.atOffset(ZoneOffset.UTC)
         );
     }
 
