@@ -12,7 +12,7 @@ info:
     role CUSTOMER or ADMIN. Payment reads booking state with a service token.
 
 servers:
-  - url: http://localhost:8082
+  - url: http://localhost:8086
     description: Payment Service direct
   - url: http://localhost:8080
     description: Via API Gateway

@@ -72,9 +72,9 @@ Les communications interservices se font via API REST/OpenFeign ou événements 
 
 ## 6. Configuration locale
 
-**Port :** `8082`
+**Port :** `8086`
 
-**API :** `http://localhost:8082/api/payments`
+**API :** `http://localhost:8086/api/payments`
 
 **Base de données :** H2 en mémoire par défaut (`payment`). PostgreSQL `payment_db` si `PAYMENT_DB_URL` est défini.
 
@@ -124,8 +124,18 @@ Depuis la racine du dépôt :
 
 L'API démarre avec le JDK : H2 est embarquée. Config Server et Eureka sont utilisés s'ils répondent, sans bloquer le démarrage. Booking Service doit répondre pour créer un paiement.
 
+Config Server doit servir `payment-service.yml` avec `server.port: 8086`. Tant que le label `main` publie encore `8082`, démarrer avec `SPRING_CLOUD_CONFIG_LABEL=fix/payment-service-port` (Config Server encode `/` en `(_)`). Event Service conserve le port `8082`.
+
+Docker Compose, depuis la racine :
+
 ```bash
-curl -i -X POST http://localhost:8082/api/payments \
+docker compose -f infra/docker-compose.yml up --build payment-service
+```
+
+Le conteneur écoute sur `payment-service:8086` et publie `127.0.0.1:8086`.
+
+```bash
+curl -i -X POST http://localhost:8086/api/payments \
   -H 'Authorization: Bearer <token>' \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: demo-1' \
@@ -135,7 +145,7 @@ curl -i -X POST http://localhost:8082/api/payments \
 Puis simuler le résultat :
 
 ```bash
-curl -i -X POST http://localhost:8082/api/payments/<paymentId>/simulate \
+curl -i -X POST http://localhost:8086/api/payments/<paymentId>/simulate \
   -H 'Authorization: Bearer <token>' \
   -H 'Content-Type: application/json' \
   -d '{"outcome":"SUCCEEDED"}'
@@ -148,7 +158,7 @@ Pour PostgreSQL, exporter `PAYMENT_DB_URL`, `PAYMENT_DB_USERNAME` et `PAYMENT_DB
 ### Health check
 
 ```http
-GET http://localhost:8082/actuator/health
+GET http://localhost:8086/actuator/health
 ```
 
 ### Eureka
@@ -161,7 +171,7 @@ GET http://localhost:8082/actuator/health
 
 ### Swagger UI
 
-`http://localhost:8082/swagger-ui/index.html`
+`http://localhost:8086/swagger-ui/index.html`
 
 ### Tests
 

@@ -59,12 +59,13 @@ services:
       dockerfile: services/payment-service/Dockerfile
     container_name: payment-service
     ports:
-      # Event Service already publishes host port 8082. Payment keeps container port 8082.
-      - "127.0.0.1:8086:8082"
+      # Event Service keeps host port 8082. Payment listens on 8086 in the container and on the host.
+      - "127.0.0.1:8086:8086"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
       CONFIG_SERVER_URL: http://host.docker.internal:8888
+      SERVER_PORT: "8086"
       SPRING_CLOUD_CONFIG_OVERRIDE_NONE: "true"
       SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://host.docker.internal:8761/eureka/"}}}}'
       PAYMENT_DB_URL: jdbc:postgresql://postgres:5432/payment_db
@@ -84,6 +85,8 @@ services:
       PAYMENT_M2M_CLIENT_SECRET: ${PAYMENT_M2M_CLIENT_SECRET:-}
       PAYMENT_M2M_TOKEN_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/token
       PAYMENT_BOOKING_M2M_ENABLED: "true"
+    # Config Server label main still publishes 8082. Command-line port wins over remote config.
+    command: ["--server.port=8086"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -110,7 +113,7 @@ services:
       # container reaches them through the host gateway. Ticket listens on 8084.
       CUSTOMER_SERVICE_URL: http://customer-service:8081
       EVENT_SERVICE_URL: http://host.docker.internal:8082
-      PAYMENT_SERVICE_URL: http://payment-service:8082
+      PAYMENT_SERVICE_URL: http://payment-service:8086
       BOOKING_SERVICE_URL: http://booking-service:8083
       TICKET_SERVICE_URL: http://host.docker.internal:8084
 
