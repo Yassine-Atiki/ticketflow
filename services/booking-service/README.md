@@ -3,7 +3,7 @@
 Microservice de **réservation** de la plateforme TicketFlow.
 Il gère le cycle de vie des réservations : création, contrôle de disponibilité, retenue temporaire, expiration, confirmation et annulation.
 
-> Statut : conception initiale (voir [DESIGN.md](DESIGN.md) et [openapi.yml](openapi.yml)).
+> Statut : fonctionnalités Booking implémentées et testées ; intégrations Customer, Event et Ticket validées dans les scénarios isolés décrits ci-dessous. Payment réel et Saga collective restent à valider (voir [DESIGN.md](DESIGN.md) et [openapi.yml](openapi.yml)).
 
 ---
 
@@ -21,16 +21,16 @@ Il gère le cycle de vie des réservations : création, contrôle de disponibili
 
 | # | Fonctionnalité | Priorité | État |
 |---|---|---|---|
-| 1 | Créer une réservation (`PENDING_PAYMENT`, durée limitée) | P1 | À développer |
-| 2 | Vérifier la capacité de façon atomique | P1 | À développer |
-| 3 | Calculer et figer le prix (snapshot) | P1 | À développer |
-| 4 | Expirer automatiquement les réservations non payées | P1 | À développer |
-| 5 | Confirmer une réservation après paiement réussi (une seule fois) | P1 | À développer |
-| 6 | Annuler une réservation selon la politique | P2 | À développer |
-| 7 | Lister mes réservations (`/api/v1/me/bookings`) | P1 | À développer |
-| 8 | Consulter le détail d'une réservation (propriétaire uniquement) | P1 | À développer |
-| 9 | Idempotence de la création via l'en-tête `Idempotency-Key` | P1 | À développer |
-| 10 | Publication / consommation d'événements Kafka | P1 | À développer |
+| 1 | Créer une réservation (`PENDING_PAYMENT`, durée limitée) | P1 | Implémentée et validée en HTTP réel |
+| 2 | Vérifier la capacité de façon atomique | P1 | Implémentée et validée avec Event |
+| 3 | Calculer et figer le prix (snapshot) | P1 | Implémentée et testée |
+| 4 | Expirer automatiquement les réservations non payées | P1 | Implémentée et validée avec Event |
+| 5 | Confirmer une réservation après paiement réussi (une seule fois) | P1 | Implémentée et testée avec paiement simulé |
+| 6 | Annuler une réservation selon la politique | P2 | Implémentée et testée ; Saga collective à valider |
+| 7 | Lister mes réservations (`/api/v1/me/bookings`) | P1 | Implémentée et testée |
+| 8 | Consulter le détail d'une réservation (propriétaire uniquement) | P1 | Implémentée et testée |
+| 9 | Idempotence de la création via l'en-tête `Idempotency-Key` | P1 | Implémentée et validée en HTTP réel |
+| 10 | Publication / consommation d'événements Kafka | P1 | Implémentée ; confirmation Kafka validée avec Ticket |
 
 ## 3. Technologies
 
@@ -239,7 +239,7 @@ BOOKING_M2M_CLIENT_SECRET.
 
 ## 8. Règles de contribution
 
-- Branche de travail : `feature/booking-service` (depuis `develop`), Pull Request vers `develop`.
+- Branche de contribution actuelle : `feature/booking-notification-integration` (PR #23 vers `develop`).
 - Aucun mot de passe, token ou fichier `.env` dans Git.
 - Aucun accès direct aux tables d'un autre service.
 
@@ -373,3 +373,23 @@ Les tests automatises couvrent :
 
 Les reponses Payment sont simulees dans les tests Booking.
 L'integration avec le veritable Payment Service reste necessaire.
+
+## Bilan de validation — 29 décembre 2026
+
+Suite Booking au commit `a6f54b7` : **189 tests recensés, 185 réussis, 4 ignorés, 0 échec, 0 erreur (BUILD SUCCESS)**. Les tests live conditionnels sont distincts de cette suite. Le schéma isolé Booking utilise les migrations Flyway V1 à V16.
+
+| Scénario isolé | Résultat observé |
+|---|---|
+| Booking–Customer, éligibilité OAuth2 M2M | HTTP 200, client éligible |
+| Création de réservation via HTTP | 201 ; capacité Event 50 → 49 |
+| Rejeu même clé et même payload | 200, même réservation, capacité 49, aucune nouvelle ligne ni retenue |
+| Client inconnu | 422 `CUSTOMER_NOT_FOUND`, aucune écriture métier |
+| Customer indisponible | 503 `DEPENDENCY_UNAVAILABLE`, aucune écriture métier |
+| JWT Event présenté à Booking | 401, aucune écriture métier ; le jeton portait aussi un rôle ORGANIZER |
+| Expiration d'une réservation ancienne | `EXPIRED`, retenue libérée, capacité 49 → 50, une ligne `BookingExpired` non publiée |
+| Confirmation Kafka avec Ticket réel | Paiement simulé, deux billets émis avec le même `bookingLineId` et des index distincts |
+| Rejeu de la confirmation chez Ticket | Aucun doublon ; UUID des deux billets inchangés |
+
+La preuve HTTP/SQL de création, rejeu et refus est conservée dans le rapport local `booking-customer-live-evidence-20261229112628-1e703c3e93d14f7c8b7d256444362680.json`. Le test Booking–Ticket utilise une confirmation produite par Booking via Kafka, mais **pas** un paiement réel. Les annulations Ticket ont été vérifiées avec des messages synthétiques distincts de la Saga collective.
+
+Restent à valider : Payment réel, remboursements, livraison des résultats de remboursement et Saga collective coordonnée. Les fonctionnalités désactivées par défaut restent protégées par leurs indicateurs de configuration. L'éligibilité d'un événement dont la date de fin est passée malgré le statut `PUBLISHED` est un point de contrat à clarifier ; les tests de création utilisent un événement futur.
