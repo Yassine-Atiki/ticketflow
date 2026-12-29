@@ -12,6 +12,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.tomakehurst.wiremock.WireMockServer;
 import io.modelcontextprotocol.client.McpSyncClient;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
@@ -141,14 +145,7 @@ class McpPreparedReadsIntegrationTest {
 
     @Test
     void paymentReadsForwardTheCustomerTokenAndAcceptAnArrayPayload() {
-        WIREMOCK.stubFor(get(urlEqualTo("/api/payments/" + PAYMENT_ID))
-                .willReturn(aResponse()
-                        .withHeader("Content-Type", "application/json")
-                        .withBody("{\"id\":\"" + PAYMENT_ID + "\",\"bookingId\":\"" + BOOKING_ID + "\",\"status\":\"PENDING\"}")));
-        WIREMOCK.stubFor(get(urlEqualTo("/api/payments/booking/" + BOOKING_ID))
-                .willReturn(aResponse()
-                        .withHeader("Content-Type", "application/json")
-                        .withBody("[{\"id\":\"" + PAYMENT_ID + "\",\"status\":\"PENDING\"}]")));
+        stubOwnedPaymentReads();
 
         try (McpSyncClient client = McpTestClient.connect(port, "Bearer " + TestJwtDecoderConfiguration.CUSTOMER_TOKEN)) {
             var status = client.callTool(McpTestClient.call("get_payment_status", Map.of("paymentId", PAYMENT_ID)));
@@ -164,32 +161,121 @@ class McpPreparedReadsIntegrationTest {
                 .withHeader("Authorization", equalTo("Bearer " + TestJwtDecoderConfiguration.CUSTOMER_TOKEN)));
         WIREMOCK.verify(getRequestedFor(urlEqualTo("/api/payments/booking/" + BOOKING_ID))
                 .withHeader("Authorization", equalTo("Bearer " + TestJwtDecoderConfiguration.CUSTOMER_TOKEN)));
+        WIREMOCK.verify(getRequestedFor(urlEqualTo("/api/v1/bookings/" + BOOKING_ID))
+                .withHeader("Authorization", equalTo("Bearer " + TestJwtDecoderConfiguration.CUSTOMER_TOKEN)));
     }
 
     @Test
-    void paymentReadsAllowAdminAndRefuseTechnicalIdentityOrMissingAudience() {
-        WIREMOCK.stubFor(get(urlEqualTo("/api/payments/" + PAYMENT_ID))
-                .willReturn(aResponse()
-                        .withHeader("Content-Type", "application/json")
-                        .withBody("{\"id\":\"" + PAYMENT_ID + "\",\"status\":\"SUCCEEDED\"}")));
+    void customerAdminCanReadOwnPaymentAndOwnershipIsStillChecked() {
+        stubOwnedPaymentReads();
+
+        try (McpSyncClient client = McpTestClient.connect(
+                port, "Bearer " + TestJwtDecoderConfiguration.CUSTOMER_ADMIN_TOKEN)) {
+            var status = client.callTool(McpTestClient.call("get_payment_status", Map.of("paymentId", PAYMENT_ID)));
+            var byBooking = client.callTool(McpTestClient.call(
+                    "get_payments_by_booking", Map.of("bookingId", BOOKING_ID)));
+
+            assertThat(status.isError()).isFalse();
+            assertThat(McpTestClient.body(status)).containsEntry("status", "OK");
+            assertThat(byBooking.isError()).isFalse();
+            assertThat(McpTestClient.body(byBooking)).containsEntry("status", "OK");
+        }
+        WIREMOCK.verify(getRequestedFor(urlEqualTo("/api/v1/bookings/" + BOOKING_ID))
+                .withHeader("Authorization", equalTo("Bearer " + TestJwtDecoderConfiguration.CUSTOMER_ADMIN_TOKEN)));
+        WIREMOCK.verify(getRequestedFor(urlEqualTo("/api/payments/" + PAYMENT_ID))
+                .withHeader("Authorization", equalTo("Bearer " + TestJwtDecoderConfiguration.CUSTOMER_ADMIN_TOKEN)));
+    }
+
+    @Test
+    void paymentReadsRefuseAdminTechnicalIdentityMissingAudienceAndMissingRole() {
+        stubOwnedPaymentReads();
 
         try (McpSyncClient admin = McpTestClient.connect(port, "Bearer " + TestJwtDecoderConfiguration.ADMIN_TOKEN);
                 McpSyncClient technical = McpTestClient.connect(
                         port, "Bearer " + TestJwtDecoderConfiguration.TECHNICAL_TOKEN);
                 McpSyncClient mcpOnly = McpTestClient.connect(
-                        port, "Bearer " + TestJwtDecoderConfiguration.MCP_ONLY_TOKEN)) {
+                        port, "Bearer " + TestJwtDecoderConfiguration.MCP_ONLY_TOKEN);
+                McpSyncClient noRole = McpTestClient.connect(
+                        port, "Bearer " + TestJwtDecoderConfiguration.NO_ROLE_TOKEN)) {
             var adminRead = admin.callTool(McpTestClient.call("get_payment_status", Map.of("paymentId", PAYMENT_ID)));
+            var adminByBooking = admin.callTool(McpTestClient.call(
+                    "get_payments_by_booking", Map.of("bookingId", BOOKING_ID)));
             var technicalRead = technical.callTool(McpTestClient.call(
                     "get_payment_status", Map.of("paymentId", PAYMENT_ID)));
             var missingAudience = mcpOnly.callTool(McpTestClient.call(
                     "get_payments_by_booking", Map.of("bookingId", BOOKING_ID)));
+            var missingRole = noRole.callTool(McpTestClient.call(
+                    "get_payment_status", Map.of("paymentId", PAYMENT_ID)));
 
-            assertThat(adminRead.isError()).isFalse();
+            assertThat(adminRead.isError()).isTrue();
+            assertThat(McpTestClient.body(adminRead)).containsEntry("code", "AUTHENTICATION_FAILED");
+            assertThat(adminByBooking.isError()).isTrue();
+            assertThat(McpTestClient.body(adminByBooking)).containsEntry("code", "AUTHENTICATION_FAILED");
             assertThat(McpTestClient.body(technicalRead)).containsEntry("code", "AUTHENTICATION_FAILED");
             assertThat(McpTestClient.body(missingAudience)).containsEntry("code", "AUTHENTICATION_FAILED");
+            assertThat(McpTestClient.body(missingRole)).containsEntry("code", "AUTHENTICATION_FAILED");
         }
-        WIREMOCK.verify(getRequestedFor(urlEqualTo("/api/payments/" + PAYMENT_ID))
-                .withHeader("Authorization", equalTo("Bearer " + TestJwtDecoderConfiguration.ADMIN_TOKEN)));
+        WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/payments/" + PAYMENT_ID)));
+        WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/payments/booking/" + BOOKING_ID)));
+        WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/v1/bookings/" + BOOKING_ID)));
+    }
+
+    @Test
+    void customerCannotReadAnotherCustomersPayment() {
+        WIREMOCK.stubFor(get(urlEqualTo("/api/payments/" + PAYMENT_ID))
+                .willReturn(aResponse()
+                        .withStatus(404)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"code\":\"PAYMENT_NOT_FOUND\",\"message\":\"Paiement introuvable.\"}")));
+        WIREMOCK.stubFor(get(urlEqualTo("/api/v1/bookings/" + BOOKING_ID))
+                .willReturn(aResponse()
+                        .withStatus(404)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"code\":\"BOOKING_NOT_FOUND\",\"message\":\"Réservation introuvable.\"}")));
+
+        try (McpSyncClient client = McpTestClient.connect(port, "Bearer " + TestJwtDecoderConfiguration.CUSTOMER_TOKEN)) {
+            var status = client.callTool(McpTestClient.call("get_payment_status", Map.of("paymentId", PAYMENT_ID)));
+            var byBooking = client.callTool(McpTestClient.call(
+                    "get_payments_by_booking", Map.of("bookingId", BOOKING_ID)));
+
+            assertThat(status.isError()).isTrue();
+            assertThat(McpTestClient.body(status)).containsEntry("code", "DOWNSTREAM_HTTP_ERROR");
+            assertThat(byBooking.isError()).isTrue();
+            assertThat(McpTestClient.body(byBooking)).containsEntry("code", "DOWNSTREAM_HTTP_ERROR");
+        }
+        WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/payments/booking/" + BOOKING_ID)));
+    }
+
+    @Test
+    void customerAdminCannotBypassOwnershipWhenPaymentWouldReturnAnotherCustomersPayment() {
+        WIREMOCK.stubFor(get(urlEqualTo("/api/payments/" + PAYMENT_ID))
+                .willReturn(aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"id\":\"" + PAYMENT_ID + "\",\"bookingId\":\"" + BOOKING_ID
+                                + "\",\"status\":\"SUCCEEDED\"}")));
+        WIREMOCK.stubFor(get(urlEqualTo("/api/payments/booking/" + BOOKING_ID))
+                .willReturn(aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("[{\"id\":\"" + PAYMENT_ID + "\",\"status\":\"SUCCEEDED\"}]")));
+        WIREMOCK.stubFor(get(urlEqualTo("/api/v1/bookings/" + BOOKING_ID))
+                .willReturn(aResponse()
+                        .withStatus(404)
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"code\":\"BOOKING_NOT_FOUND\",\"message\":\"Réservation introuvable.\"}")));
+
+        try (McpSyncClient client = McpTestClient.connect(
+                port, "Bearer " + TestJwtDecoderConfiguration.CUSTOMER_ADMIN_TOKEN)) {
+            var status = client.callTool(McpTestClient.call("get_payment_status", Map.of("paymentId", PAYMENT_ID)));
+            var byBooking = client.callTool(McpTestClient.call(
+                    "get_payments_by_booking", Map.of("bookingId", BOOKING_ID)));
+
+            assertThat(status.isError()).isTrue();
+            assertThat(McpTestClient.body(status)).containsEntry("code", "DOWNSTREAM_HTTP_ERROR");
+            assertThat(McpTestClient.text(status)).doesNotContain("SUCCEEDED");
+            assertThat(byBooking.isError()).isTrue();
+            assertThat(McpTestClient.body(byBooking)).containsEntry("code", "DOWNSTREAM_HTTP_ERROR");
+            assertThat(McpTestClient.text(byBooking)).doesNotContain("SUCCEEDED");
+        }
         WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/payments/booking/" + BOOKING_ID)));
     }
 
@@ -207,6 +293,39 @@ class McpPreparedReadsIntegrationTest {
             assertThat(result.isError()).isTrue();
             assertThat(McpTestClient.body(result)).containsEntry("code", "AUTHENTICATION_FAILED");
         }
+        WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/v1/bookings/" + BOOKING_ID)));
+    }
+
+    private static void stubOwnedPaymentReads() {
+        WIREMOCK.stubFor(get(urlEqualTo("/api/payments/" + PAYMENT_ID))
+                .willReturn(aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"id\":\"" + PAYMENT_ID + "\",\"bookingId\":\"" + BOOKING_ID
+                                + "\",\"status\":\"PENDING\"}")));
+        WIREMOCK.stubFor(get(urlEqualTo("/api/payments/booking/" + BOOKING_ID))
+                .willReturn(aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("[{\"id\":\"" + PAYMENT_ID + "\",\"status\":\"PENDING\"}]")));
+        WIREMOCK.stubFor(get(urlEqualTo("/api/v1/bookings/" + BOOKING_ID))
+                .willReturn(aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"id\":\"" + BOOKING_ID + "\",\"status\":\"CONFIRMED\"}")));
+    }
+
+    @Test
+    void paymentReadsRejectMissingOrInvalidAuthentication() throws Exception {
+        String initialize = """
+                {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"payment-auth","version":"0.0.1"}}}
+                """;
+        HttpClient client = HttpClient.newHttpClient();
+        HttpResponse<String> missing = client.send(mcpRequest(initialize, null), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> invalid = client.send(
+                mcpRequest(initialize, "Bearer not-a-token"), HttpResponse.BodyHandlers.ofString());
+
+        assertThat(missing.statusCode()).isEqualTo(401);
+        assertThat(invalid.statusCode()).isEqualTo(401);
+        WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/payments/" + PAYMENT_ID)));
+        WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/v1/bookings/" + BOOKING_ID)));
     }
 
     @Test
@@ -223,5 +342,17 @@ class McpPreparedReadsIntegrationTest {
             assertThat(McpTestClient.body(result)).containsEntry("status", "OK");
         }
         WIREMOCK.verify(getRequestedFor(urlPathEqualTo("/api/v1/events")).withHeader("Authorization", absent()));
+    }
+
+    private HttpRequest mcpRequest(String body, String authorization) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/mcp"))
+                .header("Host", "localhost:" + port)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json, text/event-stream")
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (authorization != null) {
+            builder.header("Authorization", authorization);
+        }
+        return builder.build();
     }
 }

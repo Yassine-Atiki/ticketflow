@@ -16,7 +16,7 @@ MCP ne publie pas d'outils de notification.
 | Customer | `GET /api/customers/me`, puis `GET /api/customers/{id}/preferences` | Rôle `CUSTOMER`. L'id vient du profil authentifié, jamais d'un argument LLM. `language` ∈ fr\|en\|ar, `notificationChannel` ∈ EMAIL\|TELEGRAM |
 | Booking | `GET /api/v1/me/bookings`, `GET /api/v1/bookings/{id}` | Désactivé tant que les contrôleurs Booking ne sont pas sur `develop`. Le contrat observé filtre par le `sub` UUID, exige `CUSTOMER` et l'audience `booking-service`. Paramètres `status`, `page`, `size` (size 1..50). Création et annulation désactivées |
 | Ticket | `GET /api/v1/me/tickets`, `GET /api/v1/me/tickets/{ticketId}` | Même règle d'identité. `status` ∈ ISSUED\|CANCELLED\|USED. `controlCode` est rédigé. Port local publié : 8084 |
-| Payment | `POST /api/payments`, `GET /api/payments/{id}`, `GET /api/payments/booking/{bookingId}` | Désactivé. Pas de contrôleurs sur `develop`. Lectures : rôle `CUSTOMER` ou `ADMIN`, audience `payment-service`, contrôle de propriétaire côté Payment. `GET /api/payments/booking/{bookingId}` renvoie un tableau |
+| Payment | `POST /api/payments`, `GET /api/payments/{id}`, `GET /api/payments/booking/{bookingId}` | Désactivé. Pas de contrôleurs sur `develop`. Lectures personnelles : rôle `CUSTOMER` obligatoire, audiences `payment-service` et `booking-service`, propriétaire toujours contrôlé via `GET /api/v1/bookings/{id}`. Un jeton `ADMIN` seul est refusé. Un jeton `CUSTOMER`+`ADMIN` ne contourne pas le contrôle de propriétaire. Les capacités administratives de Payment Service restent inchangées. `GET /api/payments/booking/{bookingId}` renvoie un tableau |
 | Event | `GET /api/v1/events`, `GET /api/v1/events/{id}` | Catalogue public. Le jeton MCP n'est pas transmis |
 
 ## Identité
@@ -28,7 +28,7 @@ Le realm commun contient le client resource server `mcp-tool-server` et le scope
 1. Les clients appelants (`ticketflow-postman`, futur client AI Assistant) demandent `mcp-api` plus les scopes métier nécessaires.
 2. MCP n'accepte que les jetons dont l'audience contient `mcp-tool-server`. Un jeton sans cette audience, un jeton invalide ou une requête sans jeton reçoit HTTP 401.
 3. MCP ne transmet le jeton à Customer, Ticket, Booking ou Payment que si l'audience contient aussi le service cible.
-4. Les lectures Event publiques n'emportent pas le jeton. Une identité technique avec l'audience `mcp-tool-server` et sans rôle `CUSTOMER` peut appeler `search_events` et `get_event_details`. Les outils Customer, Ticket et Booking exigent `CUSTOMER`. Les lectures Payment exigent `CUSTOMER` ou `ADMIN`. L'identité technique est refusée avant tout appel aval. Le catalogue `/api/tools` liste encore les outils privés : l'autorisation est appliquée à l'appel, pas seulement à l'affichage.
+4. Les lectures Event publiques n'emportent pas le jeton. Une identité technique avec l'audience `mcp-tool-server` et sans rôle `CUSTOMER` peut appeler `search_events` et `get_event_details`. Les outils Customer, Ticket, Booking et Payment personnels exigent `CUSTOMER`. Les lectures Payment vérifient toujours que la réservation appartient au `sub` du jeton, y compris si le jeton porte aussi `ADMIN`. Un jeton `ADMIN` seul est refusé. L'identité technique est refusée avant tout appel aval. Le catalogue `/api/tools` liste encore les outils privés : l'autorisation est appliquée à l'appel, pas seulement à l'affichage.
 
 ### Identité technique AI Assistant
 
@@ -66,7 +66,7 @@ Un utilisateur Telegram authentifié doit présenter à `/mcp` un JWT Keycloak d
 
 ## Ports locaux
 
-`ticketflow-config` publie Customer 8081, Event 8082, Booking 8083, Ticket 8084, Payment 8082, MCP 8090. Event occupe 8082 sur l'hôte. Le conteneur Payment local est publié sur `127.0.0.1:8086`. MCP utilise donc `PAYMENT_SERVICE_URL` par défaut `http://localhost:8086`, surchargeable si Payment écoute ailleurs. Les lectures Payment restent désactivées tant que le contrat n'est pas sur `develop`.
+`ticketflow-config` publie Customer 8081, Event 8082, Booking 8083, Ticket 8084, MCP 8090. Event conserve 8082. Payment déclare encore 8082 dans `payment-service.yml`, ce qui entre en conflit avec Event en exécution IntelliJ. Le conteneur Payment actuel publie `127.0.0.1:8086` vers le port interne 8082. MCP lit `PAYMENT_SERVICE_URL` : défaut hôte `http://localhost:8086`, défaut Compose `http://host.docker.internal:8086`. Le port applicatif Payment proposé, distinct et identique en IntelliJ et Docker, est 8086. Cette décision doit être confirmée par le propriétaire de Payment Service avant de modifier `payment-service.yml`, `application.properties` et le mapping Compose Payment. Les lectures Payment restent désactivées tant que le contrat n'est pas sur `develop`.
 
 ## Hôte MCP
 
@@ -82,4 +82,4 @@ Le contrat statique est `src/main/resources/static/openapi.yaml`. Swagger UI le 
 
 ## Tests
 
-Les tests unitaires et WireMock n'appellent pas les autres services. `McpPreparedReadsIntegrationTest` active seulement les lectures Booking et Payment dans le contexte de test pour vérifier le transfert du jeton, les rôles, les audiences et les erreurs de propriétaire. `LiveEventCatalogIntegrationTest` appelle Event Service sur 8082. `LivePlatformIntegrationTest` s'exécute seulement si `MCP_LIVE_CUSTOMER_TOKEN` est fourni et utilise le décodeur Keycloak réel.
+Les tests unitaires et WireMock n'appellent pas les autres services. `McpPreparedReadsIntegrationTest` active seulement les lectures Booking et Payment dans le contexte de test pour vérifier le transfert du jeton, le rôle `CUSTOMER`, le refus d'un jeton `ADMIN` seul, le maintien du contrôle de propriétaire pour `CUSTOMER`+`ADMIN`, les audiences et les erreurs de propriétaire. `LiveEventCatalogIntegrationTest` appelle Event Service sur 8082. `LivePlatformIntegrationTest` s'exécute seulement si `MCP_LIVE_CUSTOMER_TOKEN` est fourni et utilise le décodeur Keycloak réel.

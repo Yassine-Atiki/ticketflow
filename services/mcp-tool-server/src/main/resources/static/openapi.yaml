@@ -12,6 +12,8 @@ info:
     Payment reads stay disabled until Payment controllers land on develop.
     Write tools stay disabled even if contract-confirmed is set to true.
     A technical identity without realm role CUSTOMER may call the public Event tools only.
+    Personal Payment tools require realm role CUSTOMER and always enforce booking ownership.
+    An ADMIN-only token is refused. A CUSTOMER token that also has ADMIN does not bypass ownership.
     Private tools remain listed and are refused at invocation.
 servers:
   - url: http://localhost:8090

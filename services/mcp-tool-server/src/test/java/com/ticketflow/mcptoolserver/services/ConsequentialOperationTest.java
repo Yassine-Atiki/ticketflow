@@ -63,7 +63,7 @@ class ConsequentialOperationTest {
     @Test
     void paymentReadsRequireACustomerTokenForPaymentService() {
         RecordingInvoker invoker = new RecordingInvoker();
-        PaymentIntegrationService payments = new PaymentIntegrationService(new PaymentServiceClient(invoker));
+        PaymentIntegrationService payments = payments(invoker);
         CallerContext mcpOnly = CallerContext.customer("Bearer mcp-only", "mcp-tool-server");
 
         assertThatThrownBy(() -> payments.status(new ToolArguments(Map.of("paymentId", BOOKING_ID)), mcpOnly))
@@ -78,25 +78,56 @@ class ConsequentialOperationTest {
     }
 
     @Test
-    void paymentReadsAllowAnAdminTokenForPaymentService() {
+    void paymentReadsRejectAnAdminOnlyToken() {
         RecordingInvoker invoker = new RecordingInvoker();
-        PaymentIntegrationService payments = new PaymentIntegrationService(new PaymentServiceClient(invoker));
-        CallerContext admin = new CallerContext(
-                "Bearer admin-token",
-                "admin-subject",
-                List.of("mcp-tool-server", "payment-service"),
-                java.util.Set.of("ADMIN"),
+        PaymentIntegrationService payments = payments(invoker);
+        CallerContext admin = caller("Bearer admin-token", "admin-subject", java.util.Set.of("ADMIN"));
+
+        assertThatThrownBy(() -> payments.status(new ToolArguments(Map.of("paymentId", BOOKING_ID)), admin))
+                .isInstanceOf(ToolFailureException.class)
+                .extracting(ex -> ((ToolFailureException) ex).failure().code())
+                .isEqualTo("AUTHENTICATION_FAILED");
+        assertThatThrownBy(() -> payments.byBooking(new ToolArguments(Map.of("bookingId", BOOKING_ID)), admin))
+                .isInstanceOf(ToolFailureException.class)
+                .extracting(ex -> ((ToolFailureException) ex).failure().code())
+                .isEqualTo("AUTHENTICATION_FAILED");
+        assertThat(invoker.calls).isEmpty();
+    }
+
+    @Test
+    void paymentReadsAllowCustomerAndCustomerAdminTokens() {
+        RecordingInvoker customerInvoker = new RecordingInvoker();
+        payments(customerInvoker).status(new ToolArguments(Map.of("paymentId", BOOKING_ID)), CALLER);
+        assertThat(customerInvoker.calls).extracting(RecordingInvoker.Call::operation).containsExactly("status", "status");
+
+        RecordingInvoker combinedInvoker = new RecordingInvoker();
+        CallerContext customerAdmin = caller(
+                "Bearer customer-admin-token", "test-subject", java.util.Set.of("CUSTOMER", "ADMIN"));
+        payments(combinedInvoker).byBooking(new ToolArguments(Map.of("bookingId", BOOKING_ID)), customerAdmin);
+        assertThat(combinedInvoker.calls).extracting(RecordingInvoker.Call::operation).containsExactly("status", "byBooking");
+    }
+
+    @Test
+    void paymentReadsRejectATechnicalIdentity() {
+        RecordingInvoker invoker = new RecordingInvoker();
+        CallerContext technical = new CallerContext(
+                "Bearer technical-token",
+                "assistant-subject",
+                List.of("mcp-tool-server", "payment-service", "booking-service"),
+                java.util.Set.of(),
                 true);
 
-        payments.status(new ToolArguments(Map.of("paymentId", BOOKING_ID)), admin);
-
-        assertThat(invoker.calls).extracting(RecordingInvoker.Call::operation).containsExactly("status");
+        assertThatThrownBy(() -> payments(invoker).status(new ToolArguments(Map.of("paymentId", BOOKING_ID)), technical))
+                .isInstanceOf(ToolFailureException.class)
+                .extracting(ex -> ((ToolFailureException) ex).failure().code())
+                .isEqualTo("AUTHENTICATION_FAILED");
+        assertThat(invoker.calls).isEmpty();
     }
 
     @Test
     void initiatePaymentDoesNotSendCredentialsOrReachPaymentService() {
         RecordingInvoker invoker = new RecordingInvoker();
-        PaymentIntegrationService payments = new PaymentIntegrationService(new PaymentServiceClient(invoker));
+        PaymentIntegrationService payments = payments(invoker);
 
         assertThatThrownBy(() -> payments.initiate(new ToolArguments(Map.of(
                 "bookingId", BOOKING_ID,
@@ -134,6 +165,19 @@ class ConsequentialOperationTest {
         assertThat(invoker.pathVariables).containsExactly(Map.of());
     }
 
+    private static PaymentIntegrationService payments(RecordingInvoker invoker) {
+        return new PaymentIntegrationService(new PaymentServiceClient(invoker), new BookingServiceClient(invoker));
+    }
+
+    private static CallerContext caller(String authorization, String subject, java.util.Set<String> roles) {
+        return new CallerContext(
+                authorization,
+                subject,
+                List.of("mcp-tool-server", "booking-service", "payment-service"),
+                roles,
+                true);
+    }
+
     private static Map<String, Object> bookingArguments() {
         return Map.of(
                 "eventId", EVENT_ID,
@@ -156,7 +200,7 @@ class ConsequentialOperationTest {
                 String idempotencyKey) {
             calls.add(new Call(operationName, arguments, idempotencyKey));
             this.pathVariables.add(pathVariables);
-            return Map.of("accepted", true);
+            return Map.of("accepted", true, "bookingId", BOOKING_ID);
         }
 
         private record Call(String operation, Map<String, Object> arguments, String idempotencyKey) {

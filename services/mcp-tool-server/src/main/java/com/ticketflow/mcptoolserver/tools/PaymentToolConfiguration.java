@@ -23,7 +23,8 @@ public class PaymentToolConfiguration {
                     + "A client-supplied userConfirmed flag is not accepted.";
     private static final String READ_DISABLED =
             " DISABLED. Payment reads stay disabled until Payment controllers land on develop. "
-                    + "The observed Payment API requires audience payment-service, role CUSTOMER or ADMIN, and owner checks.";
+                    + "Personal Payment tools require realm role CUSTOMER, audience payment-service, and booking ownership. "
+                    + "An ADMIN role does not grant access and does not bypass the owner check.";
 
     @Bean
     McpTool initiatePaymentTool(PaymentIntegrationService payments) {
@@ -54,7 +55,8 @@ public class PaymentToolConfiguration {
         return tool(payments::status, ToolDefinitions.define(
                 "get_payment_status",
                 "DISABLED. Retrieve one payment with GET /api/payments/{id}. "
-                        + "The caller must be an authenticated CUSTOMER or ADMIN whose token audience includes payment-service. "
+                        + "The caller must be an authenticated CUSTOMER whose token audience includes payment-service and booking-service. "
+                        + "Ownership is always checked against the booking owner, including when the token also has ADMIN. "
                         + "The returned status is not interpreted as capture."
                         + READ_DISABLED,
                 objectSchema(properties(
@@ -68,7 +70,8 @@ public class PaymentToolConfiguration {
         return tool(payments::byBooking, ToolDefinitions.define(
                 "get_payments_by_booking",
                 "DISABLED. List payments for a booking with GET /api/payments/booking/{bookingId}. "
-                        + "The caller must be an authenticated CUSTOMER or ADMIN whose token audience includes payment-service. "
+                        + "The caller must be an authenticated CUSTOMER whose token audience includes payment-service and booking-service. "
+                        + "Ownership is always checked against the booking owner, including when the token also has ADMIN. "
                         + "The returned statuses are not interpreted as capture."
                         + READ_DISABLED,
                 objectSchema(properties(

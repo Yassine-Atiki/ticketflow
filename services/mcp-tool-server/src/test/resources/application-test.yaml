@@ -129,6 +129,7 @@ ticketflow:
             page: page
             size: size
     payment:
+      # Same host default as mcp-tool-server.yml. Tests override this with WireMock.
       base-url: ${PAYMENT_SERVICE_URL:http://localhost:8086}
       connect-timeout: 2s
       response-timeout: 5s

@@ -19,6 +19,7 @@ public class TestJwtDecoderConfiguration {
     public static final String TECHNICAL_TOKEN = "technical-token";
     public static final String WRONG_AUDIENCE_TOKEN = "wrong-audience-token";
     public static final String ADMIN_TOKEN = "admin-token";
+    public static final String CUSTOMER_ADMIN_TOKEN = "customer-admin-token";
 
     @Bean
     @Primary
@@ -43,6 +44,10 @@ public class TestJwtDecoderConfiguration {
                         token,
                         List.of("mcp-tool-server", "customer-service", "ticket-service", "booking-service", "payment-service"),
                         List.of("ADMIN"));
+                case CUSTOMER_ADMIN_TOKEN -> jwt(
+                        token,
+                        List.of("mcp-tool-server", "customer-service", "ticket-service", "booking-service", "payment-service"),
+                        List.of("CUSTOMER", "ADMIN"));
                 default -> throw new BadJwtException("Invalid token");
             };
             if (jwt.getAudience() == null || !jwt.getAudience().contains("mcp-tool-server")) {

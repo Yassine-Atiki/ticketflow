@@ -90,7 +90,7 @@ Service URLs and endpoint paths come from that remote file. Empty URLs are allow
 | `PAYMENT_SERVICE_URL` | Payment Service base URL | `http://localhost:8086` |
 | `CUSTOMER_SERVICE_URL` | Customer Service base URL | `http://localhost:8081` |
 
-Local ports published by `ticketflow-config`: Customer 8081, Event 8082, Booking 8083, Ticket 8084, Payment 8082, MCP 8090. Event already occupies 8082 on the host. The local Payment container is published on `127.0.0.1:8086`, so MCP defaults `PAYMENT_SERVICE_URL` to that host port. Override the variable if Payment listens elsewhere. Ticket no longer shares 8083 with Booking. Setting the Payment URL does not enable payment tools.
+Local ports published by `ticketflow-config`: Customer 8081, Event 8082, Booking 8083, Ticket 8084, MCP 8090. Event keeps 8082. Payment Service still declares application port 8082 in `payment-service.yml` and `application.properties`, which collides with Event on the host. The running Payment container currently maps host `127.0.0.1:8086` to container 8082. MCP therefore defaults `PAYMENT_SERVICE_URL` to `http://localhost:8086` for IntelliJ and host processes, and Docker Compose defaults the same variable to `http://host.docker.internal:8086`. Override `PAYMENT_SERVICE_URL` when Payment listens elsewhere. The proposed distinct Payment application port is 8086 for both IntelliJ (`server.port=8086`) and Docker (`payment-service:8086`, published `8086:8086`). That change belongs to the Payment Service owner and is not applied here. Ticket no longer shares 8083 with Booking. Setting the Payment URL does not enable payment tools.
 
 Timeouts, HTTP methods, paths, query names, body field names and the idempotency header are in `mcp-tool-server.yml` under `ticketflow.services.<service>`. Each operation has `contract-confirmed`. While that flag is `false`, the tool is still discoverable, and invoking it returns `CONTRACT_NOT_CONFIRMED` without an HTTP call. Write operations stay blocked even if that flag is set to `true`.
 
@@ -114,8 +114,8 @@ The shared realm now contains resource-server client `mcp-tool-server` and optio
 2. MCP accepts only tokens whose audience contains `mcp-tool-server`.
 3. MCP forwards the token to Customer, Ticket, Booking or Payment only when the audience also contains that service. Otherwise the call is refused.
 4. Public Event catalog reads do not carry the token.
-5. Ticket, Booking and Customer tools require realm role `CUSTOMER`. Payment reads require `CUSTOMER` or `ADMIN`, matching Payment Service. Payment tools also require audience `payment-service` before any downstream call. Booking reads require audience `booking-service`.
-6. A technical identity that holds audience `mcp-tool-server` and does not hold realm role `CUSTOMER` or `ADMIN` can call `search_events` and `get_event_details`. The same identity is refused on private tools before any downstream call. `GET /api/tools` still lists those private tools: authorization is enforced at invocation.
+5. Ticket, Booking, Customer and personal Payment tools require realm role `CUSTOMER`. An ADMIN-only token is refused. A token that contains both `CUSTOMER` and `ADMIN` is treated as a customer token: ownership is still enforced and the extra ADMIN role does not bypass it. Payment reads also require audiences `payment-service` and `booking-service`. MCP confirms booking ownership with `GET /api/v1/bookings/{id}` because Payment Service skips owner checks for ADMIN and `PaymentResponse` has no `customerId`. Payment Service administrative APIs are unchanged. Booking reads require audience `booking-service`.
+6. A technical identity that holds audience `mcp-tool-server` and does not hold realm role `CUSTOMER` can call `search_events` and `get_event_details`. The same identity is refused on private tools, including Payment tools, before any downstream call. `GET /api/tools` still lists those private tools: authorization is enforced at invocation.
 7. The local realm does not yet contain an AI Assistant technical client. The Assistant team must create an identity with audience `mcp-tool-server` and without `CUSTOMER`/`ADMIN`.
 8. Telegram users must present a Keycloak user JWT to `/mcp`. MCP does not accept a Telegram id or bot secret as authorization. Token exchange stays disabled until the teams choose a delegated mechanism.
 
@@ -236,7 +236,7 @@ The assistant should:
 |---|---|
 | Booking controllers land on `develop` after PR #23 | Recheck live `GET /api/v1/me/bookings` and `GET /api/v1/bookings/{id}`, then enable `list_my_bookings` and `get_booking_status` with `contract-confirmed: true` |
 | Bound confirmation and delegated authorization | Re-enable the four write tools |
-| Payment controllers land on `develop` | Recheck live payment reads, audience `payment-service`, roles `CUSTOMER`/`ADMIN` and owner checks, then enable `get_payment_status` and `get_payments_by_booking` |
+| Payment controllers land on `develop` | Recheck live payment reads, audience `payment-service`, realm role `CUSTOMER`, and booking ownership, then enable `get_payment_status` and `get_payments_by_booking`. Booking status must also be confirmed, because personal Payment reads use it to enforce ownership |
 | AI Assistant technical identity | Create a Keycloak identity with audience `mcp-tool-server` and without `CUSTOMER`/`ADMIN` |
 | Telegram users | Present a Keycloak user JWT to `/mcp`. Do not invent a weaker authorization path |
 
@@ -254,7 +254,7 @@ Still out of scope unless product asks: notification tools, payment simulate/web
 
 `McpDownstreamIntegrationTest` drives Streamable HTTP against WireMock. It covers event search and details, price filters, customer `/me`, audience refusal, ticket `USED` and redaction, payment audience checks, writes that stay blocked even when `contract-confirmed` is true, and a technical identity that can call the public Event tools without reaching personal tools.
 
-`McpPreparedReadsIntegrationTest` enables Booking and Payment reads only inside that test context. It checks token forwarding, owner arguments, ADMIN payment reads, technical-identity refusal, missing audiences, and downstream 403/404 handling.
+`McpPreparedReadsIntegrationTest` enables Booking and Payment reads only inside that test context. It checks token forwarding, owner arguments, CUSTOMER and CUSTOMER+ADMIN payment reads, ADMIN-only refusal, technical-identity refusal, missing audiences, missing or invalid authentication, and downstream 403/404 ownership handling.
 
 `LiveEventCatalogIntegrationTest` drives Streamable HTTP against a live Event Service on `http://127.0.0.1:8082` when that process is healthy. MCP authentication in that test still uses the test JWT decoder.
 
