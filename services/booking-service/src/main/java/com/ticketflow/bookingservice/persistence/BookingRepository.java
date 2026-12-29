@@ -87,6 +87,23 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
             @Param("cancelledAt") Instant cancelledAt
     );
 
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Transactional
+    @Query("""
+        UPDATE Booking b
+        SET b.status = 'CANCELLED',
+            b.cancelReason = :reason,
+            b.updatedAt = :cancelledAt,
+            b.version = b.version + 1
+        WHERE b.id = :id
+          AND b.status = 'CONFIRMED'
+        """)
+    int cancelConfirmedBooking(
+            @Param("id") UUID id,
+            @Param("reason") String reason,
+            @Param("cancelledAt") Instant cancelledAt
+    );
+
     @Modifying
     @Query(value = """
         INSERT INTO booking_outbox

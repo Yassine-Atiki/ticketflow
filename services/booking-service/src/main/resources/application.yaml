@@ -3,3 +3,8 @@ spring:
     name: booking-service
   config:
     import: "configserver:${CONFIG_SERVER_URL:http://localhost:8888}"
+
+booking:
+  security:
+    payment-client-id: ${BOOKING_PAYMENT_CLIENT_ID:payment-service-m2m}
+    jwk-set-uri: ${BOOKING_JWT_JWK_SET_URI:}

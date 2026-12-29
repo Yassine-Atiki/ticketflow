@@ -64,4 +64,46 @@ public class BookingCancellationService {
 
         return true;
     }
+
+    @Transactional
+    public boolean cancelConfirmedAfterRefund(UUID bookingId, String reason, Instant cancelledAt) {
+        if (bookings.cancelConfirmedBooking(bookingId, reason, cancelledAt) == 0) {
+            var existing = bookings.findById(bookingId);
+            return existing.isPresent() && "CANCELLED".equals(existing.get().getStatus());
+        }
+
+        jdbc.update("""
+                INSERT INTO booking_capacity_release
+                    (booking_id, event_id, requested_at)
+                SELECT id, event_id, ?
+                FROM booking
+                WHERE id = ?
+                """, cancelledAt.atOffset(ZoneOffset.UTC), bookingId);
+
+        UUID messageId = UUID.randomUUID();
+
+        jdbc.update("""
+        INSERT INTO booking_outbox
+            (event_id, booking_id, event_type, payload, created_at)
+        SELECT ?, b.id, 'BookingCancelled',
+               jsonb_build_object(
+                   'eventId', CAST(? AS UUID),
+                   'eventType', 'BookingCancelled',
+                   'schemaVersion', 1,
+                   'occurredAt', CAST(? AS TEXT),
+                   'aggregateId', b.id,
+                   'payload', jsonb_build_object(
+                       'bookingId', b.id,
+                       'customerId', b.customer_id,
+                       'eventId', b.event_id,
+                       'status', b.status
+                   )
+               ),
+               b.updated_at
+        FROM booking b
+        WHERE b.id = ?
+        """, messageId, messageId, cancelledAt.toString(), bookingId);
+
+        return true;
+    }
 }

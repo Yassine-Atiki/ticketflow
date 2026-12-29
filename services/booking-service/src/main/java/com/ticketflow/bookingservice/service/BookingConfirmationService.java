@@ -53,6 +53,7 @@ public class BookingConfirmationService {
                 INSERT INTO booking_payment_review (booking_id, payment_reference, reason, received_at)
                 VALUES (?, ?, ?, ?) ON CONFLICT (booking_id, payment_reference) DO NOTHING
                 """, bookingId, paymentReference, reason, confirmedAt.atOffset(ZoneOffset.UTC));
+            enqueueRefundRequested(bookingId, paymentReference, reason, confirmedAt);
             return PaymentResult.REVIEW_REQUIRED;
         }
 
@@ -91,5 +92,38 @@ public class BookingConfirmationService {
                 confirmedAt.atOffset(ZoneOffset.UTC));
 
         return PaymentResult.CONFIRMED;
+    }
+
+    private void enqueueRefundRequested(
+            UUID bookingId, String paymentReference, String reason, Instant occurredAt
+    ) {
+        UUID paymentId;
+        try {
+            paymentId = UUID.fromString(paymentReference);
+        } catch (IllegalArgumentException exception) {
+            return;
+        }
+        UUID requestId = UUID.randomUUID();
+        var message = Map.of(
+                "eventId", requestId,
+                "eventType", "PaymentRefundRequested",
+                "schemaVersion", 1,
+                "occurredAt", occurredAt.toString(),
+                "aggregateId", bookingId,
+                "correlationId", paymentReference,
+                "payload", Map.of(
+                        "requestId", requestId,
+                        "bookingId", bookingId,
+                        "paymentId", paymentId,
+                        "reason", reason
+                )
+        );
+        jdbc.update("""
+                INSERT INTO booking_outbox
+                (event_id, booking_id, event_type, payload, created_at)
+                VALUES (?, ?, 'PaymentRefundRequested', CAST(? AS jsonb), ?)
+                ON CONFLICT (booking_id, event_type) DO NOTHING
+                """, requestId, bookingId, objectMapper.writeValueAsString(message),
+                occurredAt.atOffset(ZoneOffset.UTC));
     }
 }

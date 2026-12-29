@@ -27,7 +27,9 @@ public class BookingConfirmedPublisher {
     private final String expiredTopic;
     private final String createdTopic;
     private final String cancelledTopic;
+    private final String refundRequestedTopic;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public BookingConfirmedPublisher(
             JdbcTemplate jdbc,
             KafkaTemplate<String, String> kafka,
@@ -40,12 +42,25 @@ public class BookingConfirmedPublisher {
             @Value("${booking.kafka.topics.booking-cancelled:booking.cancelled}")
                     String cancelledTopic
     ) {
+        this(jdbc, kafka, topic, expiredTopic, createdTopic, cancelledTopic, "payment.refund.requested");
+    }
+
+    public BookingConfirmedPublisher(
+            JdbcTemplate jdbc,
+            KafkaTemplate<String, String> kafka,
+            String topic,
+            String expiredTopic,
+            String createdTopic,
+            String cancelledTopic,
+            String refundRequestedTopic
+    ) {
         this.jdbc = jdbc;
         this.kafka = kafka;
         this.topic = topic;
         this.expiredTopic = expiredTopic;
         this.createdTopic = createdTopic;
         this.cancelledTopic = cancelledTopic;
+        this.refundRequestedTopic = refundRequestedTopic;
     }
 
     @Scheduled(fixedDelayString = "${booking.confirmation-publisher.delay:PT5S}")
@@ -71,6 +86,12 @@ public class BookingConfirmedPublisher {
     @Transactional
     public void publishNextCancelled() {
         publishNextOfType("BookingCancelled", cancelledTopic);
+    }
+
+    @Scheduled(fixedDelayString = "${booking.confirmation-publisher.delay:PT5S}")
+    @Transactional
+    public void publishNextRefundRequested() {
+        publishNextOfType("PaymentRefundRequested", refundRequestedTopic);
     }
 
     private void publishNextOfType(String eventType, String targetTopic) {

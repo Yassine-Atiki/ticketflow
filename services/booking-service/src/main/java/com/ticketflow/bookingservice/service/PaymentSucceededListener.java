@@ -18,18 +18,23 @@ public class PaymentSucceededListener {
 
     private final ObjectMapper objectMapper;
     private final BookingConfirmationService confirmation;
+    private final BookingProcessedEvents processedEvents;
 
     public PaymentSucceededListener(
-            ObjectMapper objectMapper, BookingConfirmationService confirmation
+            ObjectMapper objectMapper,
+            BookingConfirmationService confirmation,
+            BookingProcessedEvents processedEvents
     ) {
         this.objectMapper = objectMapper;
         this.confirmation = confirmation;
+        this.processedEvents = processedEvents;
     }
 
     @KafkaListener(
             topics = "${booking.kafka.topics.payment-succeeded:payment.succeeded}",
             groupId = "${booking.kafka.payment-group-id:booking-service}"
     )
+    @org.springframework.transaction.annotation.Transactional
     public void onPaymentSucceeded(String json) {
         PaymentSucceeded event;
 
@@ -51,7 +56,12 @@ public class PaymentSucceededListener {
             throw new IllegalArgumentException("Message PaymentSucceeded invalide.");
         }
 
+        if (processedEvents.alreadyProcessed(event.eventId())) {
+            return;
+        }
+
         var result = confirmation.processPayment(event.bookingId(), event.paymentId().toString(), Instant.now());
+        processedEvents.markProcessed(event.eventId(), "PaymentSucceeded");
         if (result == BookingConfirmationService.PaymentResult.REVIEW_REQUIRED) {
             org.slf4j.LoggerFactory.getLogger(PaymentSucceededListener.class)
                     .warn("Payment {} requires review for booking {}.", event.paymentId(), event.bookingId());

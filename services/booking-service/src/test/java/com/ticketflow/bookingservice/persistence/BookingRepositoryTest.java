@@ -37,6 +37,9 @@ import com.ticketflow.bookingservice.service.BookingExpirationService;
 import com.ticketflow.bookingservice.service.BookingExpirationScheduler;
 import com.ticketflow.bookingservice.service.BookingConfirmationService;
 import com.ticketflow.bookingservice.service.PaymentSucceededListener;
+import com.ticketflow.bookingservice.service.BookingProcessedEvents;
+import com.ticketflow.bookingservice.service.PaymentFailedListener;
+import com.ticketflow.bookingservice.service.PaymentRefundedListener;
 
 import com.ticketflow.bookingservice.service.BookingConfirmedPublisher;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -1579,7 +1582,7 @@ class BookingRepositoryTest {
                 quote, now.minusSeconds(60), now.plusSeconds(300)
         ));
 
-        var listener = new PaymentSucceededListener(objectMapper, confirmation);
+        var listener = new PaymentSucceededListener(objectMapper, confirmation, new BookingProcessedEvents(jdbc));
 
         String message = """
             {
@@ -2013,7 +2016,7 @@ class BookingRepositoryTest {
             kafka.send(paymentTopic, bookingId.toString(), paymentJson).get(10, TimeUnit.SECONDS);
             kafka.send(paymentTopic, bookingId.toString(), paymentJson).get(10, TimeUnit.SECONDS);
             consumer.subscribe(List.of(paymentTopic));
-            var listener = new PaymentSucceededListener(objectMapper, confirmation);
+            var listener = new PaymentSucceededListener(objectMapper, confirmation, new BookingProcessedEvents(jdbc));
             int received = 0;
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
             while (received < 2 && System.nanoTime() < deadline) {
@@ -2061,5 +2064,128 @@ class BookingRepositoryTest {
         } finally {
             producerFactory.destroy();
         }
+    }
+
+    @Test
+    void paiementEchoueLaisseLaReservationPayable() {
+        var bookingId = UUID.randomUUID();
+        var paymentId = UUID.randomUUID();
+        var now = Instant.now();
+        var price = new BigDecimal("150.00");
+        var quote = new BookingPricing.Quote(
+                List.of(new BookingPricing.PricedLine(UUID.randomUUID(), 1, price)), price, "MAD");
+        repository.saveAndFlush(new Booking(
+                bookingId, UUID.randomUUID(), UUID.randomUUID(), "fail-retry",
+                quote, now, now.plusSeconds(600)));
+
+        var listener = new PaymentFailedListener(objectMapper, new BookingProcessedEvents(jdbc));
+        String message = """
+            {
+              "eventId": "%s",
+              "eventType": "PaymentFailed",
+              "schemaVersion": 1,
+              "occurredAt": "%s",
+              "paymentId": "%s",
+              "bookingId": "%s",
+              "correlationId": "fail-001"
+            }
+            """.formatted(UUID.randomUUID(), now, paymentId, bookingId);
+        listener.onPaymentFailed(message);
+        listener.onPaymentFailed(message);
+
+        assertEquals("PENDING_PAYMENT", repository.findById(bookingId).orElseThrow().getStatus());
+    }
+
+    @Test
+    void paiementTardifPublieUneDemandeDeRemboursement() {
+        var bookingId = UUID.randomUUID();
+        var paymentId = UUID.randomUUID();
+        var now = Instant.now();
+        var price = new BigDecimal("150.00");
+        var quote = new BookingPricing.Quote(
+                List.of(new BookingPricing.PricedLine(UUID.randomUUID(), 1, price)), price, "MAD");
+        repository.saveAndFlush(new Booking(
+                bookingId, UUID.randomUUID(), UUID.randomUUID(), "late-refund",
+                quote, now.minusSeconds(120), now.minusSeconds(30)));
+        jdbc.update("UPDATE booking SET status = 'EXPIRED' WHERE id = ?", bookingId);
+        entityManager.clear();
+
+        assertEquals(BookingConfirmationService.PaymentResult.REVIEW_REQUIRED,
+                confirmation.processPayment(bookingId, paymentId.toString(), now));
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM booking_outbox WHERE booking_id = ? AND event_type = 'PaymentRefundRequested'",
+                Long.class, bookingId).longValue());
+    }
+
+    @Test
+    void remboursementTotalAnnuleLaReservationConfirmee() {
+        var bookingId = UUID.randomUUID();
+        var now = Instant.now();
+        var price = new BigDecimal("150.00");
+        var quote = new BookingPricing.Quote(
+                List.of(new BookingPricing.PricedLine(UUID.randomUUID(), 1, price)), price, "MAD");
+        repository.saveAndFlush(new Booking(
+                bookingId, UUID.randomUUID(), UUID.randomUUID(), "refund-cancel",
+                quote, now, now.plusSeconds(600)));
+        assertTrue(confirmation.confirm(bookingId, UUID.randomUUID().toString(), now));
+
+        var listener = new PaymentRefundedListener(
+                objectMapper, new BookingProcessedEvents(jdbc), cancellation);
+        UUID eventId = UUID.randomUUID();
+        String message = """
+            {
+              "eventId": "%s",
+              "eventType": "PaymentRefunded",
+              "schemaVersion": 1,
+              "occurredAt": "%s",
+              "aggregateId": "%s",
+              "correlationId": "refund-001",
+              "payload": {
+                "paymentId": "%s",
+                "bookingId": "%s",
+                "status": "REFUNDED"
+              }
+            }
+            """.formatted(eventId, now, bookingId, UUID.randomUUID(), bookingId);
+        listener.onPaymentRefunded(message);
+        listener.onPaymentRefunded(message);
+
+        assertEquals("CANCELLED", repository.findById(bookingId).orElseThrow().getStatus());
+        assertEquals(1L, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM booking_outbox WHERE booking_id = ? AND event_type = 'BookingCancelled'",
+                Long.class, bookingId).longValue());
+    }
+
+    @Test
+    void remboursementPartielConserveLaReservationConfirmee() {
+        var bookingId = UUID.randomUUID();
+        var now = Instant.now();
+        var price = new BigDecimal("150.00");
+        var quote = new BookingPricing.Quote(
+                List.of(new BookingPricing.PricedLine(UUID.randomUUID(), 1, price)), price, "MAD");
+        repository.saveAndFlush(new Booking(
+                bookingId, UUID.randomUUID(), UUID.randomUUID(), "partial-refund",
+                quote, now, now.plusSeconds(600)));
+        assertTrue(confirmation.confirm(bookingId, UUID.randomUUID().toString(), now));
+
+        var listener = new PaymentRefundedListener(
+                objectMapper, new BookingProcessedEvents(jdbc), cancellation);
+        listener.onPaymentRefunded("""
+            {
+              "eventId": "%s",
+              "eventType": "PaymentRefunded",
+              "schemaVersion": 1,
+              "occurredAt": "%s",
+              "aggregateId": "%s",
+              "correlationId": "partial-001",
+              "payload": {
+                "paymentId": "%s",
+                "bookingId": "%s",
+                "status": "PARTIALLY_REFUNDED"
+              }
+            }
+            """.formatted(UUID.randomUUID(), now, bookingId, UUID.randomUUID(), bookingId));
+
+        assertEquals("CONFIRMED", repository.findById(bookingId).orElseThrow().getStatus());
     }
 }
