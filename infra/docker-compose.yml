@@ -176,6 +176,12 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      - type: bind
+        source: ./keycloak/themes/ticketflow
+        target: /opt/keycloak/themes/ticketflow
+        read_only: true
+        bind:
+          create_host_path: false
 
     depends_on:
       postgres:
