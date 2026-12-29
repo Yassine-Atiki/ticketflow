@@ -66,7 +66,7 @@ Un utilisateur Telegram authentifié doit présenter à `/mcp` un JWT Keycloak d
 
 ## Ports locaux
 
-`ticketflow-config` publie Customer 8081, Event 8082, Booking 8083, Ticket 8084, MCP 8090. Event conserve 8082. Payment déclare encore 8082 dans `payment-service.yml`, ce qui entre en conflit avec Event en exécution IntelliJ. Le conteneur Payment actuel publie `127.0.0.1:8086` vers le port interne 8082. MCP lit `PAYMENT_SERVICE_URL` : défaut hôte `http://localhost:8086`, défaut Compose `http://host.docker.internal:8086`. Le port applicatif Payment proposé, distinct et identique en IntelliJ et Docker, est 8086. Cette décision doit être confirmée par le propriétaire de Payment Service avant de modifier `payment-service.yml`, `application.properties` et le mapping Compose Payment. Les lectures Payment restent désactivées tant que le contrat n'est pas sur `develop`.
+Les ports locaux sont Customer 8081, Event 8082, Booking 8083, Ticket 8084, Payment 8086 et MCP 8090. Event conserve 8082. Payment Service écoute sur le port applicatif 8086, en IntelliJ (`localhost:8086`) et en Docker (`payment-service:8086`, publié `8086:8086`). MCP lit `PAYMENT_SERVICE_URL` : défaut hôte `http://localhost:8086`. Ce fichier Compose ne déclare pas `payment-service`, donc le défaut Compose est `http://host.docker.internal:8086`. Lorsque MCP et Payment partagent le même réseau Docker, définir `PAYMENT_SERVICE_URL=http://payment-service:8086`. La variable reste configurable. Les lectures Payment restent désactivées tant que le contrat n'est pas sur `develop`. Le label Config Server `main` publie encore `payment-service.yml` sur 8082 tant que la branche de configuration Payment n'est pas fusionnée.
 
 ## Hôte MCP
 

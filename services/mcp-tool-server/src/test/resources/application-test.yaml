@@ -129,7 +129,8 @@ ticketflow:
             page: page
             size: size
     payment:
-      # Same host default as mcp-tool-server.yml. Tests override this with WireMock.
+      # Host default. Payment listens on 8086. Tests override this with WireMock
+      # or PAYMENT_SERVICE_URL, including http://payment-service:8086 on a shared Docker network.
       base-url: ${PAYMENT_SERVICE_URL:http://localhost:8086}
       connect-timeout: 2s
       response-timeout: 5s
