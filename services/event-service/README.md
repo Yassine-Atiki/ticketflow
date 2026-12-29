@@ -1,3 +1,4 @@
+
 # Event Service
 
 ## Rôle
@@ -10,8 +11,9 @@ Permettre la création, la modification, la publication, la fermeture et la rech
 - Public : `GET /api/v1/events` et `GET /api/v1/events/{id}`. Le catalogue accepte
   `minPrice` et `maxPrice`, appliqués au tarif le moins cher avant pagination.
 - Organisateurs et administrateurs : `POST /api/v1/events` et les transitions
-  `PATCH /api/v1/events/{id}/publish`, `/close` et `/cancel`. Un brouillon
-  doit avoir au moins un tarif pour être publié. Le propriétaire est le `sub` du JWT.
+  `PATCH /api/v1/events/{id}/publish`, `/close`, `/cancel` et `/archive`. Un
+  brouillon doit avoir au moins un tarif pour être publié. Le propriétaire est le
+  `sub` du JWT.
 - Configurer `EVENT_JWT_ISSUER_URI` et `EVENT_JWT_AUDIENCE` sur le Config Server.
   Les rôles du realm peuvent être configurés via `EVENT_JWT_ORGANIZER_ROLE`
   et `EVENT_JWT_ADMIN_ROLE`.
@@ -66,3 +68,22 @@ mvn spring-boot:run
 ```
 
 Swagger UI : http://localhost:8082/swagger-ui.html
+
+## Annulation, audit et archivage
+
+La Saga d'annulation Event (`event.cancellation.enabled`) reste désactivée par
+défaut jusqu'à validation de l'équipe. Lorsqu'elle est activée, Event passe à
+`CANCELLATION_PENDING`, refuse les nouvelles retenues et attend
+`BookingEventCancellationCompleted` avant de passer à `CANCELLED`. Ce retour
+signifie que Booking a terminé son traitement; les remboursements et l'invalidation
+des billets restent asynchrones. Le test d'intégration Event envoie un message
+Booking simulé conforme; il ne valide pas le parcours collectif avec les vrais
+services Booking, Payment, Ticket et Notification.
+
+`EventAudit` (migration V6) est écrit dans la transaction métier; un rollback
+annule également la trace et aucun JWT n'est stocké. La migration V7 ajoute
+`organizerDisplayName` et `attendanceInstructions` à la fiche publique sans
+exposer le `sub` Keycloak. L'archivage (V9) conserve le statut; un événement
+archivé sort du catalogue public et ne peut plus recevoir de nouvelles réservations.
+Les tests d'intégration PostgreSQL/Kafka sont opt-in avec `EVENT_OUTBOX_IT=true`,
+`EVENT_IT_JDBC`, `EVENT_IT_USER`, `EVENT_IT_PASSWORD` et `EVENT_IT_BROKER`.

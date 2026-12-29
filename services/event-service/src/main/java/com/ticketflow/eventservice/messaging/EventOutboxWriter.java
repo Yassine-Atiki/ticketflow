@@ -12,7 +12,9 @@ import java.util.Map;
 import java.util.UUID;
 
 @Component
-public class EventOutboxWriter {
+public class
+
+EventOutboxWriter {
 
     private final JdbcTemplate jdbc;
     private final ObjectMapper mapper;
@@ -66,6 +68,20 @@ public class EventOutboxWriter {
                 )
         );
 
+        insert(eventId, aggregateId, type, message, now);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void appendCancellation(UUID aggregateId, UUID cancellationId, String correlationId, boolean completed) {
+        UUID eventId = UUID.randomUUID();
+        Instant now = Instant.now();
+        String type = completed ? "EventCancelled" : "EventCancellationRequested";
+        Map<String, Object> payload = completed
+                ? Map.of("status", "CANCELLED", "cancellationId", cancellationId)
+                : Map.of("eventId", aggregateId, "cancellationId", cancellationId);
+        var message = Map.of("eventId", eventId, "eventType", type, "schemaVersion", 1,
+                "occurredAt", now.toString(), "aggregateId", aggregateId,
+                "correlationId", correlationId, "payload", payload);
         insert(eventId, aggregateId, type, message, now);
     }
 

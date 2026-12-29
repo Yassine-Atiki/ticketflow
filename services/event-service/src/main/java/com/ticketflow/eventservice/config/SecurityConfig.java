@@ -25,6 +25,7 @@ import java.util.List;
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 class SecurityConfig {
 
+
     @Bean
     SecurityFilterChain eventSecurityFilterChain(
             HttpSecurity http,
@@ -69,6 +70,32 @@ class SecurityConfig {
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/internal/events/{eventId}/notification-snapshot")
                         .hasAuthority("EVENT_NOTIFICATION_READ")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/categories",
+                                "/api/v1/venues")
+                        .permitAll()
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/categories",
+                                "/api/v1/venues")
+                        .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PUT,
+                                "/api/v1/categories/{id}",
+                                "/api/v1/venues/{id}")
+                        .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/organizer/events")
+                        .hasAnyRole("ORGANIZER", "ADMIN")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/organizer/events",
+                                "/api/v1/organizer/events/{id}")
+                        .hasAnyRole("ORGANIZER", "ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/organizer/events/{id}")
+                        .hasAnyRole("ORGANIZER", "ADMIN")
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/events",
+                                "/api/v1/events/{id}/tiers")
+                        .hasAnyRole("ORGANIZER", "ADMIN")
+                        .requestMatchers(HttpMethod.PUT, "/api/v1/events/{id}/tiers/{tierId}")
+                        .hasAnyRole("ORGANIZER", "ADMIN")
                         .anyRequest().denyAll());
 
         if (issuer.isBlank() != audience.isBlank()) {

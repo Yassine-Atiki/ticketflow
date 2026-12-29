@@ -1,4 +1,3 @@
-
 openapi: 3.0.3
 
 info:
@@ -104,6 +103,9 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+
+        '409':
+          description: La capacité totale des billets dépasse la capacité du lieu.
         '422': { $ref: '#/components/responses/Unprocessable' }
     get:
       tags: [Events]
@@ -128,7 +130,124 @@ paths:
               schema:
                 $ref: '#/components/schemas/PageEventSummary'
         '400': { $ref: '#/components/responses/BadRequest' }
-
+  /api/v1/organizer/events:
+    get:
+      tags: [ Events ]
+      operationId: listManagedEvents
+      summary: Lister les événements administrables
+      description: >
+        Un ORGANIZER voit ses propres événements, y compris les brouillons.
+        Un ADMIN peut consulter les événements de tous les organisateurs.
+        La liste est triée par date de début puis par identifiant.
+      security:
+        - bearerAuth: [ ]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Page des événements accessibles
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ content, page, size, totalElements, totalPages ]
+                properties:
+                  content:
+                    type: array
+                    items:
+                      type: object
+                      required: [ id, title, status, startDate, endDate ]
+                      properties:
+                        id: { type: string, format: uuid }
+                        title: { type: string }
+                        status: { type: string }
+                        startDate: { type: string, format: date-time }
+                        endDate: { type: string, format: date-time }
+                  page: { type: integer }
+                  size: { type: integer }
+                  totalElements: { type: integer, format: int64 }
+                  totalPages: { type: integer }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    /api/v1/organizer/events/{id}:
+      get:
+        tags: [ Events ]
+        operationId: getManagedEvent
+        summary: Consulter la fiche privée d'un événement
+        description: >
+          Un ORGANIZER peut consulter ses propres événements, y compris ses
+          brouillons. Un ADMIN peut consulter tous les événements.
+        security:
+          - bearerAuth: [ ]
+        parameters:
+          - name: id
+            in: path
+            required: true
+            schema: { type: string, format: uuid }
+        responses:
+          '200':
+            description: Fiche de l'événement
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/EventResponse'
+          '400': { $ref: '#/components/responses/BadRequest' }
+          '401': { $ref: '#/components/responses/Unauthorized' }
+          '403': { $ref: '#/components/responses/Forbidden' }
+          '404':
+            description: Événement introuvable ou inaccessible à cet organisateur
+      put:
+        tags: [ Events ]
+        operationId: updateManagedDraft
+        summary: Modifier un brouillon
+        description: >
+          Le propriétaire ou un ADMIN peut modifier un événement au statut DRAFT.
+          Les tarifs existants sont conservés. Une description ou une image
+          omise est effacée.
+        security:
+          - bearerAuth: [ ]
+        parameters:
+          - name: id
+            in: path
+            required: true
+            schema: { type: string, format: uuid }
+        requestBody:
+          required: true
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ title, categoryId, venueId, startDate, endDate ]
+                properties:
+                  title: { type: string, minLength: 1, maxLength: 255 }
+                  description: { type: string, nullable: true }
+                  imageUrl: { type: string, nullable: true }
+                  categoryId: { type: integer, format: int64, minimum: 1 }
+                  venueId: { type: integer, format: int64, minimum: 1 }
+                  startDate: { type: string, format: date-time }
+                  endDate: { type: string, format: date-time }
+        responses:
+          '200':
+            description: Brouillon modifié
+            content:
+              application/json:
+                schema:
+                  $ref: '#/components/schemas/EventResponse'
+          '400': { $ref: '#/components/responses/BadRequest' }
+          '401': { $ref: '#/components/responses/Unauthorized' }
+          '403': { $ref: '#/components/responses/Forbidden' }
+          '404':
+            description: Événement inexistant ou inaccessible, catégorie ou lieu introuvable
+          '409':
+            description: Événement hors brouillon ou capacité du lieu insuffisante
+          '422':
+            description: Date de début passée ou date de fin non postérieure au début
   /api/v1/events/{id}:
     parameters:
       - $ref: '#/components/parameters/EventId'
@@ -219,10 +338,22 @@ paths:
   /api/v1/events/{id}/cancel:
     patch:
       tags: [Events]
-      summary: Annuler un événement (PUBLISHED → CANCELLED)
-      description:
-        Retourne HTTP 409 si l'événement ne peut pas être annulé dans son état
-        actuel ou s'il possède au moins une réservation non libérée.
+      summary: Demander l'annulation d'un événement
+      description: |
+        La Saga est désactivée par défaut (`event.cancellation.enabled=false`).
+        Dans ce mode, l'événement passe de PUBLISHED à CANCELLED si aucune retenue
+        n'est active; une retenue active entraîne HTTP 409.
+
+        Lorsque la Saga est activée, l'événement passe à CANCELLATION_PENDING,
+        refuse les nouvelles retenues et publie `EventCancellationRequested` via
+        l'outbox. Event le passe à CANCELLED après réception d'un
+        `BookingEventCancellationCompleted` v1 dont les identifiants correspondent
+        à la Saga et après libération des retenues actives. Ce message indique que
+        Booking a terminé son traitement d'annulation; les remboursements et
+        l'invalidation des billets restent asynchrones et ne sont pas confirmés
+        par ce message.
+
+        Une demande réussie renvoie HTTP 200 et l'état courant de l'événement.
       parameters:
         - $ref: '#/components/parameters/EventId'
       responses:
@@ -237,11 +368,42 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /api/v1/events/{id}/archive:
+    patch:
+      tags: [Events]
+      summary: Archiver un événement
+      description: >
+        Réservé au propriétaire ou à un ADMIN. L'archivage est permis pour un
+        événement CLOSED après sa fin ou CANCELLED après finalisation de la Saga.
+        Le statut métier est conservé; l'événement disparaît du catalogue public
+        et les nouvelles réservations sont refusées. Les accès historiques
+        autorisés restent disponibles.
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+        - in: header
+          name: X-Correlation-Id
+          required: false
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Evenement archive
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventResponse'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
   /api/v1/events/{id}/tiers:
     post:
       tags: [Ticket tiers]
-      summary: "[Prévu] Ajouter une catégorie de billet"
-      x-implementation-status: planned
+      operationId: addDraftTicketTier
+      summary: Ajouter un tarif à un brouillon
+      description: >
+        Accessible au propriétaire du brouillon ou à un ADMIN.
+        L'ajout est refusé si le quota total dépasse la capacité du lieu.
       parameters:
         - $ref: '#/components/parameters/EventId'
       requestBody:
@@ -262,12 +424,49 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/events/{id}/tiers/{tierId}:
+    put:
+      tags: [ Ticket tiers ]
+      operationId: updateDraftTicketTier
+      summary: Modifier un tarif de brouillon
+      description: >
+        Accessible au propriétaire du brouillon ou à un ADMIN.
+        Le tarif doit être sans places engagées et le nouveau quota total
+        de l'événement doit respecter la capacité du lieu.
+      security:
+        - bearerAuth: [ ]
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+        - name: tierId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketTierRequest'
+      responses:
+        '200':
+          description: Tarif modifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketTierResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Événement inexistant ou inaccessible, ou tarif absent de cet événement
+        '409':
+          description: Événement hors brouillon, places engagées ou capacité du lieu insuffisante
 
   /api/v1/categories:
     get:
       tags: [Categories]
-      summary: "[Prévu] Lister les catégories"
-      x-implementation-status: planned
+      operationId: listEventCategories
+      summary: Lister les catégories
       security: []
       responses:
         '200':
@@ -280,8 +479,11 @@ paths:
                   $ref: '#/components/schemas/CategoryResponse'
     post:
       tags: [Categories]
-      summary: "[Prévu] Créer une catégorie"
-      x-implementation-status: planned
+      operationId: createEventCategory
+      summary: Créer une catégorie
+      description: Réservé aux utilisateurs ayant le rôle ADMIN.
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -291,6 +493,11 @@ paths:
       responses:
         '201':
           description: Catégorie créée
+          headers:
+            Location:
+              description: URI de la catégorie créée
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -299,16 +506,49 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+  /api/v1/categories/{id}:
+    put:
+      tags: [ Categories ]
+      operationId: updateEventCategory
+      summary: Modifier une catégorie
+      description: Réservé aux utilisateurs ayant le rôle ADMIN.
+      security:
+        - bearerAuth: [ ]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRequest'
+      responses:
+        '200':
+          description: Catégorie modifiée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /api/v1/venues:
     get:
       tags: [Venues]
-      summary: "[Prévu] Lister les lieux"
-      x-implementation-status: planned
+      operationId: listEventVenues
+      summary: Lister les lieux
       security: []
       responses:
         '200':
-          description: Liste des lieux
+          description: Lieux triés par nom
           content:
             application/json:
               schema:
@@ -317,8 +557,11 @@ paths:
                   $ref: '#/components/schemas/VenueResponse'
     post:
       tags: [Venues]
-      summary: "[Prévu] Créer un lieu"
-      x-implementation-status: planned
+      operationId: createEventVenue
+      summary: Créer un lieu
+      description: Réservé aux utilisateurs ayant le rôle ADMIN.
+      security:
+        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -328,6 +571,11 @@ paths:
       responses:
         '201':
           description: Lieu créé
+          headers:
+            Location:
+              description: URI du lieu créé
+              schema:
+                type: string
           content:
             application/json:
               schema:
@@ -335,6 +583,44 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/v1/venues/{id}:
+    put:
+      tags: [ Venues ]
+      operationId: updateEventVenue
+      summary: Modifier un lieu
+      description: >
+        Réservé au rôle ADMIN. Une capacité renseignée doit couvrir le quota
+        total de billets de chaque événement associé. Une capacité omise
+        devient non renseignée.
+      security:
+        - bearerAuth: [ ]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VenueRequest'
+      responses:
+        '200':
+          description: Lieu modifié
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VenueResponse'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Capacité insuffisante pour un événement associé
   /api/v1/internal/events/{eventId}/notification-snapshot:
     get:
       tags: [Internal]
@@ -388,7 +674,7 @@ paths:
                     format: uuid
                   status:
                     type: string
-                    enum: [DRAFT, PUBLISHED, CLOSED, CANCELLED]
+                    enum: [DRAFT, PUBLISHED, CLOSED, CANCELLATION_PENDING, CANCELLED]
                   startDate:
                     type: string
                     format: date-time
@@ -592,7 +878,7 @@ components:
   schemas:
     EventStatus:
       type: string
-      enum: [DRAFT, PUBLISHED, CLOSED, CANCELLED]
+      enum: [DRAFT, PUBLISHED, CLOSED, CANCELLATION_PENDING, CANCELLED]
 
     TicketTierRequest:
       type: object
@@ -624,6 +910,8 @@ components:
         startDate: { type: string, format: date-time }
         endDate: { type: string, format: date-time }
         imageUrl: { type: string }
+        organizerDisplayName: { type: string, nullable: true, maxLength: 255 }
+        attendanceInstructions: { type: string, nullable: true }
         tiers:
           type: array
           items: { $ref: '#/components/schemas/TicketTierRequest' }
@@ -638,6 +926,8 @@ components:
         startDate: { type: string, format: date-time }
         endDate: { type: string, format: date-time }
         imageUrl: { type: string }
+        organizerDisplayName: { type: string, nullable: true, maxLength: 255 }
+        attendanceInstructions: { type: string, nullable: true }
 
     EventResponse:
       type: object
@@ -651,7 +941,10 @@ components:
         endDate: { type: string, format: date-time }
         status: { $ref: '#/components/schemas/EventStatus' }
         imageUrl: { type: string }
-        tiers:
+        organizerDisplayName: { type: string, nullable: true, maxLength: 255 }
+        attendanceInstructions: { type: string, nullable: true }
+        archivedAt: { type: string, format: date-time, nullable: true }
+      tiers:
           type: array
           items: { $ref: '#/components/schemas/TicketTierResponse' }
 
@@ -682,15 +975,15 @@ components:
       type: object
       required: [name]
       properties:
-        name: { type: string, example: Musique }
-        description: { type: string }
+        name: { type: string, minLength: 1, maxLength: 255, example: Musique }
+        description: { type: string, nullable: true }
 
     CategoryResponse:
       type: object
       properties:
         id: { type: integer, format: int64 }
         name: { type: string }
-        description: { type: string }
+        description: { type: string, nullable: true }
 
     VenueRequest:
       type: object
@@ -708,7 +1001,7 @@ components:
         name: { type: string }
         address: { type: string }
         city: { type: string }
-        capacity: { type: integer }
+        capacity: { type: integer, nullable: true }
 
 
     CapacityLine:

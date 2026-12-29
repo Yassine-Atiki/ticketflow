@@ -66,7 +66,7 @@ public class CapacityService {
         if (event == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Événement introuvable.");
         }
-        if (!"PUBLISHED".equals(event.getStatus())) {
+        if (!"PUBLISHED".equals(event.getStatus()) || event.getArchivedAt() != null) {
             throw new ResponseStatusException(
                     HttpStatus.UNPROCESSABLE_CONTENT,
                     "EVENT_NOT_BOOKABLE"

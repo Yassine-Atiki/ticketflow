@@ -26,6 +26,10 @@ public class EventOutboxPublisher {
     private final String publishedTopic;
     private final String closedTopic;
     private final String updatedTopic;
+    @Value("${event.kafka.topics.cancellation-requested:event.cancellation.requested}")
+    private String cancellationRequestedTopic;
+    @Value("${event.kafka.topics.cancelled:event.cancelled}")
+    private String cancelledTopic;
 
     public EventOutboxPublisher(
             JdbcTemplate jdbc,
@@ -76,6 +80,8 @@ public class EventOutboxPublisher {
             case "EventPublished" -> publishedTopic;
             case "EventClosed" -> closedTopic;
             case "EventUpdated" -> updatedTopic;
+            case "EventCancellationRequested" -> cancellationRequestedTopic;
+            case "EventCancelled" -> cancelledTopic;
             default -> throw new IllegalStateException("Unknown event type: " + row.type());
         };
 

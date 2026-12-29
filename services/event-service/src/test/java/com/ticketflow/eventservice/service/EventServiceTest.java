@@ -566,4 +566,49 @@ class EventServiceTest {
                     .andExpect(jsonPath("$.path").value("/api/v1/events"));
         }
     }
+    @Test
+    void modificationTarifRespecteLaCapaciteEtConserveLeDernierEtatValide() {
+        Category category = new Category("Musique test", "Concerts");
+        Venue venue = new Venue("Salle test", "Adresse test", "Casablanca", 100);
+        entityManager.persist(category);
+        entityManager.persist(venue);
+        Instant start = Instant.now().plus(7, ChronoUnit.DAYS);
+        var eventId = eventService.createDraft("Concert", "Description", category.getId(), venue.getId(), start, start.plus(2, ChronoUnit.HOURS), null, "owner");
+        var standard = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("Standard", new java.math.BigDecimal("100"), "MAD", 80);
+        var vip = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("VIP", new java.math.BigDecimal("200"), "MAD", 20);
+        eventService.addDraftTier(eventId, standard, "owner", false);
+        var tier = eventService.addDraftTier(eventId, vip, "owner", false);
+        var valide = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("VIP", new java.math.BigDecimal("250"), "MAD", 20);
+        var changed = eventService.updateDraftTier(eventId, tier.id(), valide, "owner", false);
+        assertThat(changed.totalCapacity()).isEqualTo(20);
+        assertThat(changed.price()).isEqualByComparingTo("250");
+        var excessif = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("VIP", new java.math.BigDecimal("300"), "MAD", 21);
+        assertThatThrownBy(() -> eventService.updateDraftTier(eventId, tier.id(), excessif, "owner", false))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+        entityManager.flush();
+        entityManager.clear();
+        var saved = entityManager.find(com.ticketflow.eventservice.persistence.TicketTier.class, tier.id());
+        assertThat(saved.getTotalCapacity()).isEqualTo(20);
+        assertThat(saved.getPrice()).isEqualByComparingTo("250");
+    }
+    @Test
+    void unAutreOrganisateurNePeutPasModifierUnTarif() {
+        Category category = new Category("Musique test", "Concerts");
+        Venue venue = new Venue("Salle test", "Adresse test", "Casablanca", 100);
+        entityManager.persist(category);
+        entityManager.persist(venue);
+        Instant start = Instant.now().plus(7, ChronoUnit.DAYS);
+        var eventId = eventService.createDraft("Concert", "Description", category.getId(), venue.getId(), start, start.plus(2, ChronoUnit.HOURS), null, "owner");
+        var initial = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("VIP", new java.math.BigDecimal("200"), "MAD", 20);
+        var tier = eventService.addDraftTier(eventId, initial, "owner", false);
+        var modification = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("VIP", new java.math.BigDecimal("250"), "MAD", 20);
+        int auditCallbacks = org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations().size();
+        assertThatThrownBy(() -> eventService.updateDraftTier(eventId, tier.id(), modification, "autre", false))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(404));
+        assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations().size()).isEqualTo(auditCallbacks);
+        entityManager.flush();
+        entityManager.clear();
+        var saved = entityManager.find(com.ticketflow.eventservice.persistence.TicketTier.class, tier.id());
+        assertThat(saved.getPrice()).isEqualByComparingTo("200");
+    }
 }

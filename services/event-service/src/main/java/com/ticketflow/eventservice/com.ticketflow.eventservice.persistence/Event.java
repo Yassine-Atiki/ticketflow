@@ -24,6 +24,12 @@ public class Event {
     @Column(columnDefinition = "text")
     private String description;
 
+    @Column(name = "organizer_display_name", length = 255)
+    private String organizerDisplayName;
+
+    @Column(name = "attendance_instructions", columnDefinition = "text")
+    private String attendanceInstructions;
+
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "category_id", nullable = false)
     private Category category;
@@ -58,6 +64,9 @@ public class Event {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    @Column(name = "archived_at")
+    private Instant archivedAt;
 
     protected Event() {
         // Constructeur utilisé par JPA.
@@ -131,6 +140,33 @@ public class Event {
         markBusinessChange();
     }
 
+    public Instant getArchivedAt() {
+        return archivedAt;
+    }
+    public void archive() {
+        if (archivedAt != null) {
+            throw new IllegalStateException("Event already archived");
+        }
+        archivedAt = Instant.now();
+        markBusinessChange();
+    }
+
+    public void requestCancellation() {
+        if (!"PUBLISHED".equals(status)) {
+            throw new IllegalStateException("Only a published event can be cancelled.");
+        }
+        status = "CANCELLATION_PENDING";
+        markBusinessChange();
+    }
+
+    public void finalizeCancellation() {
+        if (!"CANCELLATION_PENDING".equals(status)) {
+            throw new IllegalStateException("Cancellation is not pending.");
+        }
+        status = "CANCELLED";
+        markBusinessChange();
+    }
+
     public void cancel() {
         if (!"PUBLISHED".equals(status)) {
             throw new IllegalStateException(
@@ -139,6 +175,35 @@ public class Event {
         }
 
         status = "CANCELLED";
+        markBusinessChange();
+    }
+    public void updateDraft(
+            String title, String description, String imageUrl,
+            Category category, Venue venue, Instant startDate, Instant endDate
+    ) {
+        if (!"DRAFT".equals(status)) {
+            throw new IllegalStateException("Seul un brouillon peut être modifié.");
+        }
+
+        this.title = title;
+        this.description = description;
+        this.imageUrl = imageUrl;
+        this.category = category;
+        this.venue = venue;
+        this.startDate = startDate;
+        this.endDate = endDate;
+        markBusinessChange();
+    }
+
+
+    public void updatePublishedContent(String title, String description, String imageUrl, String attendanceInstructions) {
+        if (!"PUBLISHED".equals(status)) {
+            throw new IllegalStateException("Event is not published.");
+        }
+        this.title = title;
+        this.description = description;
+        this.imageUrl = imageUrl;
+        this.attendanceInstructions = attendanceInstructions;
         markBusinessChange();
     }
 
@@ -182,4 +247,7 @@ public class Event {
     public String getImageUrl() {
         return imageUrl;
     }
+    public String getOrganizerDisplayName() { return organizerDisplayName; }
+    public String getAttendanceInstructions() { return attendanceInstructions; }
+    public void setPublicInfo(String organizerDisplayName, String attendanceInstructions) { this.organizerDisplayName = organizerDisplayName; this.attendanceInstructions = attendanceInstructions; }
 }

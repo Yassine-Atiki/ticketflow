@@ -10,4 +10,6 @@ public interface EventRepository
         extends JpaRepository<Event, UUID>, JpaSpecificationExecutor<Event> {
 
     Page<Event> findByStatus(String status, Pageable pageable);
+    Page<Event> findByCreatedBy(String createdBy, Pageable pageable);
+
 }

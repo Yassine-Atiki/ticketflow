@@ -24,6 +24,7 @@ public final class EventCatalogSpecification {
         return (event, query, criteria) -> {
             List<Predicate> filters = new ArrayList<>();
             filters.add(criteria.equal(event.get("status"), "PUBLISHED"));
+            filters.add(criteria.isNull(event.get("archivedAt")));
 
             if (q != null && !q.isBlank()) {
                 String keyword = q.strip().toLowerCase(Locale.ROOT)

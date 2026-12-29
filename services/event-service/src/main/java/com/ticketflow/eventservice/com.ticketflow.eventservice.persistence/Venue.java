@@ -36,6 +36,12 @@ public class Venue {
         this.city = city;
         this.capacity = capacity;
     }
+    public void updateDetails(String name, String address, String city, Integer capacity) {
+        this.name = name;
+        this.address = address;
+        this.city = city;
+        this.capacity = capacity;
+    }
 
     public Long getId() {
         return id;
