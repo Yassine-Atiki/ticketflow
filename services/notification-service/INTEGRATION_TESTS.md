@@ -840,4 +840,3 @@ Résultat de la suite complète :
 
 La validation de bout en bout avec Event et Booking reste prévue
 lors de l'intégration collective.
-

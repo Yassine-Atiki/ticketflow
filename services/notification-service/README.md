@@ -260,4 +260,3 @@ Un canal absent ou non reconnu declenche une erreur explicite.
 
 Sept tests de non-regression couvrent la validation du canal,
 sa transmission et le blocage des emails pour Telegram.
-
