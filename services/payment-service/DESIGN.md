@@ -255,14 +255,14 @@ Les codes 401 et 403 représentent les réponses prévues après intégration de
 
 ### Métier
 
-- Contrôleur : à développer.
-- Entité PaymentAttempt : à développer.
-- Entité Refund : à développer.
-- Repository : à développer.
-- Service métier : à développer.
-- Intégration OpenFeign : à développer.
-- Intégration Kafka : à développer.
-- Sécurité : à intégrer avec l'équipe.
-- OpenAPI : spécification initiale préparée, à valider.
+- API JSON `/api/payments` uniquement. Pas de formulaire HTML : le frontend est réalisé séparément.
+- Création `PENDING` : montant et devise lus depuis Booking Service via OpenFeign.
+- Simulation, annulation et remboursement, avec idempotence.
+- Un seul paiement `PENDING`, `SUCCEEDED` ou `PARTIALLY_REFUNDED` par réservation.
+- JWT Keycloak (audience `payment-service`, rôles `CUSTOMER` / `ADMIN`).
+- Outbox Kafka : `PaymentSucceeded`, `PaymentFailed`, `PaymentRefunded`.
+- Consommation de `PaymentRefundRequested` pour compenser une annulation ou un paiement tardif.
+- Aucun numéro de carte. `SUCCEEDED` + `simulated: true` ne signifie pas un encaissement.
+- Aucun prestataire externe (Stripe ou autre) n'est branché. Les webhooks restent une évolution ultérieure.
 
 Cette conception constitue une première proposition technique à valider collectivement.
