@@ -99,6 +99,7 @@ class PublishedContractAlignmentTest {
         assertThat(byBooking.getPath()).isEqualTo("/api/payments/booking/{bookingId}");
         assertThat(byBooking.isContractConfirmed()).isFalse();
         assertThat(properties("get_payments_by_booking")).containsKey("bookingId");
+        assertThat(services.getPayment().getBaseUrl()).isEqualTo("http://localhost:8086");
     }
 
     @Test

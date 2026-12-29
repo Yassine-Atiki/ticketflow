@@ -67,8 +67,10 @@ docker compose -f infra/docker-compose.yml up --build mcp-tool-server
 Tests, including WireMock scenarios that do not need the other services:
 
 ```bash
-./mvnw -pl services/mcp-tool-server test
+./mvnw -B -ntp -pl services/mcp-tool-server -am verify
 ```
+
+Live Keycloak checks in `LivePlatformIntegrationTest` run only when `MCP_LIVE_CUSTOMER_TOKEN` is set. Optional tokens: `MCP_LIVE_TECHNICAL_TOKEN`, `MCP_LIVE_OTHER_CUSTOMER_TOKEN`. Do not commit those values.
 
 ## Configuration
 
@@ -85,10 +87,10 @@ Service URLs and endpoint paths come from that remote file. Empty URLs are allow
 | `EVENT_SERVICE_URL` | Event Service base URL | `http://localhost:8082` |
 | `TICKET_SERVICE_URL` | Ticket Service base URL | `http://localhost:8084` |
 | `BOOKING_SERVICE_URL` | Booking Service base URL | `http://localhost:8083` |
-| `PAYMENT_SERVICE_URL` | Payment Service base URL | empty |
+| `PAYMENT_SERVICE_URL` | Payment Service base URL | `http://localhost:8086` |
 | `CUSTOMER_SERVICE_URL` | Customer Service base URL | `http://localhost:8081` |
 
-Local ports published by `ticketflow-config`: Customer 8081, Event 8082, Booking 8083, Ticket 8084, Payment 8082, MCP 8090. Event and Payment both use 8082, so they cannot run together on one machine until the owners agree on distinct ports. Ticket no longer shares 8083 with Booking.
+Local ports: Customer 8081, Event 8082, Booking 8083, Ticket 8084, Payment 8086, MCP 8090. Event keeps 8082. Payment Service listens on application port 8086 for IntelliJ (`localhost:8086`) and Docker (`payment-service:8086`, published `8086:8086`). MCP defaults `PAYMENT_SERVICE_URL` to `http://localhost:8086` for host processes. This Compose file does not declare `payment-service`, so the Compose default is `http://host.docker.internal:8086`, which reaches Payment published on the host. When MCP and Payment share a Docker network, set `PAYMENT_SERVICE_URL=http://payment-service:8086`. Override `PAYMENT_SERVICE_URL` whenever Payment listens elsewhere. Ticket no longer shares 8083 with Booking. Setting the Payment URL does not enable payment tools. Config Server label `main` still serves `payment-service.yml` with port 8082 and an empty MCP Payment URL until those config branches are reviewed.
 
 Timeouts, HTTP methods, paths, query names, body field names and the idempotency header are in `mcp-tool-server.yml` under `ticketflow.services.<service>`. Each operation has `contract-confirmed`. While that flag is `false`, the tool is still discoverable, and invoking it returns `CONTRACT_NOT_CONFIRMED` without an HTTP call. Write operations stay blocked even if that flag is set to `true`.
 
@@ -112,7 +114,10 @@ The shared realm now contains resource-server client `mcp-tool-server` and optio
 2. MCP accepts only tokens whose audience contains `mcp-tool-server`.
 3. MCP forwards the token to Customer, Ticket, Booking or Payment only when the audience also contains that service. Otherwise the call is refused.
 4. Public Event catalog reads do not carry the token.
-5. Ticket and Payment tools require realm role `CUSTOMER`. Payment tools also require audience `payment-service` before any downstream call.
+5. Ticket, Booking, Customer and personal Payment tools require realm role `CUSTOMER`. An ADMIN-only token is refused. A token that contains both `CUSTOMER` and `ADMIN` is treated as a customer token: ownership is still enforced and the extra ADMIN role does not bypass it. Payment reads also require audiences `payment-service` and `booking-service`. MCP confirms booking ownership with `GET /api/v1/bookings/{id}` because Payment Service skips owner checks for ADMIN and `PaymentResponse` has no `customerId`. Payment Service administrative APIs are unchanged. Booking reads require audience `booking-service`.
+6. A technical identity that holds audience `mcp-tool-server` and does not hold realm role `CUSTOMER` can call `search_events` and `get_event_details`. The same identity is refused on private tools, including Payment tools, before any downstream call. `GET /api/tools` still lists those private tools: authorization is enforced at invocation.
+7. The local realm does not yet contain an AI Assistant technical client. The Assistant team must create an identity with audience `mcp-tool-server` and without `CUSTOMER`/`ADMIN`.
+8. Telegram users must present a Keycloak user JWT to `/mcp`. MCP does not accept a Telegram id or bot secret as authorization. Token exchange stays disabled until the teams choose a delegated mechanism.
 
 A Keycloak instance that imported the realm before this change must add the same client and scope, or be recreated from `infra/keycloak/ticketflow-realm.json`. Existing service audiences and optional scopes are unchanged.
 
@@ -124,7 +129,9 @@ Tool descriptions start with `AVAILABLE.` or `DISABLED.` so the catalog distingu
 
 `create_booking`, `cancel_booking`, `initiate_payment` and `update_customer_preferences` stay disabled until a confirmation is bound to the authenticated user, the exact action and its parameters, with replay protection. A client-supplied `userConfirmed` flag is not accepted.
 
-`initiate_payment` would accept a booking id. It rejects card numbers, CVV, PAN and an amount. Payment Service decides the amount from the booking. An optional `provider` must match `[A-Za-z0-9_-]{1,40}`. Payment tools stay disabled because Payment Service on `develop` has no controllers.
+`initiate_payment` would accept a booking id. It rejects card numbers, CVV, PAN and an amount. Payment Service decides the amount from the booking. An optional `provider` must match `[A-Za-z0-9_-]{1,40}`. Payment tools stay disabled because Payment Service on `develop` has no controllers. The Payment implementation observed on `feature/payment-service` and port 8086 already exposes the read paths used by MCP.
+
+Write tools stay blocked even if `contract-confirmed` is set to `true`. Future activation needs a confirmation bound to the authenticated user, the exact action and its parameters, plus delegated user authorization for Assistant or Telegram channels.
 
 Booking `eventId`, `ticketTierId` and `bookingId`, payment `bookingId` and `paymentId`, and `get_event_details` `eventId` must be UUIDs. `search_events` `categoryId` is a positive 64-bit integer. A booking line quantity is 1..10. Each ticket tier may appear only once, and the order total is at most 10. `search_events` rejects `minPrice` greater than `maxPrice`.
 
@@ -134,15 +141,15 @@ Booking `eventId`, `ticketTierId` and `bookingId`, payment `bookingId` and `paym
 | `get_event_details` | AVAILABLE | `eventId` | | `GET /api/v1/events/{id}` |
 | `get_my_tickets` | AVAILABLE | bearer token | `page`, `size`, `status` | `GET /api/v1/me/tickets`. `status` is `ISSUED`, `CANCELLED` or `USED` |
 | `get_my_ticket` | AVAILABLE | `ticketId`, bearer token | | `GET /api/v1/me/tickets/{ticketId}` (`controlCode` redacted) |
-| `list_my_bookings` | DISABLED | bearer token | `status`, `page`, `size` | `GET /api/v1/me/bookings`. Booking controllers are not on `develop` yet |
-| `get_booking_status` | DISABLED | `bookingId`, bearer token | | `GET /api/v1/bookings/{id}`. Booking controllers are not on `develop` yet |
+| `list_my_bookings` | DISABLED | bearer token | `status`, `page`, `size` | `GET /api/v1/me/bookings`. Paths match the Booking implementation, including owner-only listing. Controllers are not on `develop` yet |
+| `get_booking_status` | DISABLED | `bookingId`, bearer token | | `GET /api/v1/bookings/{id}`. Owner-only lookup. Controllers are not on `develop` yet |
 | `get_customer_profile` | AVAILABLE | bearer token | | `GET /api/customers/me` |
 | `get_customer_preferences` | AVAILABLE | bearer token | | `GET /api/customers/me` then `GET /api/customers/{id}/preferences` |
 | `create_booking` | DISABLED | `eventId`, `lines`, `idempotencyKey`, bearer token | | `POST /api/v1/bookings` |
 | `cancel_booking` | DISABLED | `bookingId`, bearer token | `reason`, `idempotencyKey` | `POST /api/v1/bookings/{id}/cancel` |
 | `initiate_payment` | DISABLED | `bookingId`, `idempotencyKey`, bearer token | `provider` | `POST /api/payments` |
-| `get_payment_status` | DISABLED | `paymentId`, bearer token | | `GET /api/payments/{id}` |
-| `get_payments_by_booking` | DISABLED | `bookingId`, bearer token | | `GET /api/payments/booking/{bookingId}` |
+| `get_payment_status` | DISABLED | `paymentId`, bearer token | | `GET /api/payments/{id}`. Payment controllers are not on `develop` |
+| `get_payments_by_booking` | DISABLED | `bookingId`, bearer token | | `GET /api/payments/booking/{bookingId}`. Payment controllers are not on `develop` |
 | `update_customer_preferences` | DISABLED | `language`, `notificationChannel`, bearer token | | `PUT /api/customers/{id}/preferences` |
 
 Every input schema sets `additionalProperties` to `false`.
@@ -227,11 +234,11 @@ The assistant should:
 
 | When | MCP action |
 |---|---|
-| Booking controllers land on `develop` | Enable `list_my_bookings` and `get_booking_status` after the implemented paths match this contract |
-| Bound confirmation | Re-enable the four write tools |
-| Payment controllers land | Enable payment reads after the implemented body matches the MCP contract |
-| Distinct Event/Payment ports | Set `PAYMENT_SERVICE_URL` for local runs |
-| AI Assistant | Point its MCP client at `http://mcp-tool-server:8090/mcp` with a user token |
+| Booking controllers land on `develop` after PR #23 | Recheck live `GET /api/v1/me/bookings` and `GET /api/v1/bookings/{id}`, then enable `list_my_bookings` and `get_booking_status` with `contract-confirmed: true` |
+| Bound confirmation and delegated authorization | Re-enable the four write tools |
+| Payment controllers land on `develop` | Recheck live payment reads, audience `payment-service`, realm role `CUSTOMER`, and booking ownership, then enable `get_payment_status` and `get_payments_by_booking`. Booking status must also be confirmed, because personal Payment reads use it to enforce ownership |
+| AI Assistant technical identity | Create a Keycloak identity with audience `mcp-tool-server` and without `CUSTOMER`/`ADMIN` |
+| Telegram users | Present a Keycloak user JWT to `/mcp`. Do not invent a weaker authorization path |
 
 Still out of scope unless product asks: notification tools, payment simulate/webhooks, ticket verify, event admin CRUD.
 
@@ -245,6 +252,10 @@ Still out of scope unless product asks: notification tools, payment simulate/web
 
 `PublishedContractAlignmentTest` checks the configured paths against the implemented team contracts.
 
-`McpDownstreamIntegrationTest` drives Streamable HTTP against WireMock. It covers event search and details, price filters, customer `/me`, audience refusal, ticket `USED` and redaction, payment audience checks, and writes that stay blocked even when `contract-confirmed` is true.
+`McpDownstreamIntegrationTest` drives Streamable HTTP against WireMock. It covers event search and details, price filters, customer `/me`, audience refusal, ticket `USED` and redaction, payment audience checks, writes that stay blocked even when `contract-confirmed` is true, and a technical identity that can call the public Event tools without reaching personal tools.
 
-`LiveEventCatalogIntegrationTest` drives Streamable HTTP against a live Event Service on `http://127.0.0.1:8082` when that process is healthy. It covers catalog search, event details with `availableCapacity`, a downstream 404, and local argument rejection. MCP authentication in that test still uses the test JWT decoder. Ticket, Customer, Booking and Payment are not live-tested here.
+`McpPreparedReadsIntegrationTest` enables Booking and Payment reads only inside that test context. It checks token forwarding, owner arguments, CUSTOMER and CUSTOMER+ADMIN payment reads, ADMIN-only refusal, technical-identity refusal, missing audiences, missing or invalid authentication, and downstream 403/404 ownership handling.
+
+`LiveEventCatalogIntegrationTest` drives Streamable HTTP against a live Event Service on `http://127.0.0.1:8082` when that process is healthy. MCP authentication in that test still uses the test JWT decoder.
+
+`LivePlatformIntegrationTest` uses the real Keycloak decoder when `MCP_LIVE_CUSTOMER_TOKEN` is present. It can call live Event, Customer and Ticket tools, asserts that Booking and Payment reads stay disabled, and checks Booking owner isolation when a second customer token is provided.

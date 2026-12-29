@@ -52,7 +52,7 @@ public class BookingToolConfiguration {
                 "list_my_bookings",
                 "DISABLED. List bookings for the authenticated caller through GET /api/v1/me/bookings. "
                         + "The owner is the validated token subject. This tool does not accept a customer id. "
-                        + "Booking Service controllers are not on develop yet, so this call stays disabled.",
+                        + "The CUSTOMER role is required. Booking reads stay disabled until the Booking controllers land on develop.",
                 objectSchema(properties(
                         "status", enumProperty(
                                 "Optional booking status filter.",
@@ -69,7 +69,7 @@ public class BookingToolConfiguration {
                 "get_booking_status",
                 "DISABLED. Retrieve one booking with GET /api/v1/bookings/{id}. "
                         + "The booking must belong to the validated token subject. "
-                        + "Booking Service controllers are not on develop yet, so this call stays disabled.",
+                        + "The CUSTOMER role is required. Booking reads stay disabled until the Booking controllers land on develop.",
                 objectSchema(properties(
                         "bookingId", stringProperty("Booking identifier. The booking contract requires a UUID.", UUID_PATTERN)),
                         List.of("bookingId")),
