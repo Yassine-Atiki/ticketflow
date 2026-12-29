@@ -125,6 +125,16 @@ public class Ticket {
         this.status = TicketStatus.USED;
     }
 
+    public void cancel() {
+        if (status == TicketStatus.CANCELLED) {
+            return;
+        }
+        if (status != TicketStatus.ISSUED) {
+            throw new IllegalStateException("Seul un billet émis peut être annulé");
+        }
+        this.status = TicketStatus.CANCELLED;
+    }
+
     public Long getVersion() {
         return version;
     }
