@@ -840,3 +840,22 @@ Résultat de la suite complète :
 
 La validation de bout en bout avec Event et Booking reste prévue
 lors de l'intégration collective.
+
+## 18. Bilan des validations isolées des 27–29 décembre 2026
+
+Les chiffres antérieurs sont conservés comme historique. La suite standard du 29 décembre a recensé 331 tests (321 réussis, 10 ignorés, 0 échec, 0 erreur) sur `ed3cab8`. Les validations suivantes ont été menées séparément, avec des bases, topics et groupes de test dédiés.
+
+| Scénario | Preuve / résultat | Limite |
+|---|---|---|
+| Notification → Booking | 4 tests live HTTP/M2M réussis | La pagination distribuée aux seuils exacts 50/100/150 reste à valider |
+| Notification → Customer | 5 tests live réussis ; BUILD SUCCESS | Les tests live sont distincts des tests standard |
+| Notification → Event | Snapshot 200 avec JWT M2M, audience Event et rôle de service vérifiés | L'état du realm partagé reste à confirmer après intégration |
+| Replanification EventUpdated synthétique | Versions croissantes, rejeu sans doublon, offset Kafka 4/4 et LAG 0 | Les messages ont été injectés dans les bases isolées |
+| Dates puis fermeture (API Event) | Statut CLOSED, versions eventVersion/scheduleVersion 3/1, 2 notices UPDATED finales | EventClosed n'est pas directement consommé par Notification |
+| Dates puis lieu (API Event) | Statut PUBLISHED, versions 3/2, 2 notices UPDATED finales | Aucun envoi réel pour ces quatre notices |
+| Sécurité de livraison | 4 notices PENDING, attempt_count=0, aucun début de livraison observé | Ne prouve pas à elle seule la désactivation effective de tout worker |
+| Resend (preuve du 25 décembre) | Voir section 17 : SENT et une tentative après rejeu | Confirmation synthétique, pas de paiement ni de chaîne collective |
+
+La validation Event a constaté un écart initial de formatage de date dans le runner, corrigé par une lecture SQL qui confirme les dates persistées. Les six événements d'outbox Event ont été retrouvés dans les topics isolés. La fermeture est distincte de l'annulation ; aucun changement de contrat n'a été effectué. L'activation collective reste soumise à la disponibilité de Payment et à l'accord de l'équipe.
+
+Les tests live, les envois réels et la Saga ne doivent pas être activés automatiquement par les suites Maven standard.

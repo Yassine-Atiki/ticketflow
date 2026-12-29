@@ -15,9 +15,9 @@ Le document [DESIGN.md](DESIGN.md) présente l'architecture, les règles métier
 | Consommation Kafka de BookingConfirmed | Implémentée et testée |
 | Persistance et déduplication des notifications | Validées |
 | Gestion des reprises et des erreurs | Validée |
-| Adaptateur d'envoi Resend | Implémenté et testé |
+| Adaptateur d'envoi Resend | Acceptation réelle par le fournisseur vérifiée en test isolé |
 | Intégration Booking avec OAuth2 M2M | Validée en intégration réelle |
-| Intégration Event avec OAuth2 M2M | Implémentée et testée |
+| Intégration Event avec OAuth2 M2M | Validée en environnement isolé |
 | Planification automatique des rappels | Implémentée et testée |
 | Revalidation des rappels avant envoi | Implémentée et testée unitairement |
 | Intégration Customer complète | Validée en intégration réelle |
@@ -26,7 +26,7 @@ Le document [DESIGN.md](DESIGN.md) présente l'architecture, les règles métier
 | Consommateur EventCancelled | Implémenté et testé, désactivé par défaut |
 | Neutralisation des rappels à l'annulation | Implémentée et testée |
 | Livraison des notifications CANCELLED | Implémentée et testée unitairement |
-| Validation de bout en bout | À finaliser (publieur EventCancelled manquant côté Event Service) |
+| Validation de bout en bout | Changements Event validés en environnement isolé ; Saga collective et contrat de fermeture à finaliser |
 
 Les traitements dont les dépendances interservices ne sont pas encore validées restent désactivés par défaut.
 
@@ -40,13 +40,13 @@ Démarrer Eureka sur le port 8761 et Config Server sur le port 8888. La configur
 
 `CONFIG_SERVER_URL` permet de changer l'adresse de Config Server, qui utilise `http://localhost:8888` par défaut.
 
-Les modifications de configuration relatives à la planification automatique des rappels sont disponibles localement sur la branche `fix/notification-config` du dépôt `ticketflow-config`.
+Les modifications de configuration relatives à la planification automatique des rappels sont publiées sur la branche `fix/notification-config` du dépôt `ticketflow-config` (PR #14). Leur fusion dans main reste distincte.
 
 Avant le lancement, vérifier que la branche de configuration utilisée est publiée et accessible depuis Config Server. La variable `SPRING_CLOUD_CONFIG_LABEL` permet de sélectionner le label correspondant.
 
 Pour la persistance, configurer `spring.datasource.url`, `spring.datasource.username` et le mot de passe de la base `notification_db` dans l'environnement. Flyway initialise la table des demandes au démarrage.
 
-Le consommateur `booking.confirmed` reste désactivé par défaut. Pour l'activer, définir `notification.booking-listener.enabled=true` et renseigner `spring.kafka.bootstrap-servers`. Il enregistre une demande d'e-mail distincte par événement. En cas d'échec de persistance, le consommateur s'arrête afin que le message puisse être repris au redémarrage.
+Le consommateur `booking.confirmed` reste désactivé par défaut. Pour l'activer, définir `notification.booking-listener.enabled=true` et renseigner `spring.kafka.bootstrap-servers`. Il enregistre une demande d'e-mail distincte par événement. Les erreurs sont traitées par une reprise bornée et un transfert vers le DLT, conformément aux scénarios documentés dans [INTEGRATION_TESTS.md](INTEGRATION_TESTS.md).
 
 Le traitement planifié des demandes est désactivé par défaut. `notification.delivery.enabled=true` requiert les adaptateurs `RecipientLookup` et `EmailSender` (ce dernier doit dédupliquer les envois par `eventId`). Le traitement interroge les demandes `PENDING` toutes les 5 secondes par défaut (`notification.delivery.poll-delay-ms`), limite les reprises à trois tentatives au total et attend 30 secondes après un échec. Une demande épuisée passe à `FAILED`. Les adaptateurs simulés sont réservés aux tests ; ne pas activer le traitement avant leur intégration réelle.
 
@@ -66,7 +66,7 @@ L'annulation collective d'un événement suit trois étapes : consommation de l'
 
 ### Consommateur EventCancelled
 
-Le consommateur écoute `${notification.kafka.topics.event-cancelled:event.cancelled}` et est activé par `notification.event-cancelled.enabled=true` (variable `NOTIFICATION_EVENT_CANCELLED_ENABLED`). Il reste désactivé par défaut : Event Service ne publie pas encore ce message, et le contrat suppose une extension du schéma (`payload.cancellationId`) à valider avec l'équipe Event.
+Le consommateur écoute `${notification.kafka.topics.event-cancelled:event.cancelled}` et est activé par `notification.event-cancelled.enabled=true` (variable `NOTIFICATION_EVENT_CANCELLED_ENABLED`). Il reste désactivé par défaut : la publication et le traitement collectifs de ce message, notamment le champ `payload.cancellationId`, doivent être validés avec l'équipe Event.
 
 Le traitement est transactionnel : neutralisation des rappels puis enfilement des notices, avec reprises bornées (trois tentatives espacées de trois secondes) et transfert en DLT (`event.cancelled.DLT`) pour les messages invalides ou épuisés. L'offset Kafka n'est confirmé qu'après persistance réussie ou publication confirmée dans le DLT (`AckMode.RECORD`).
 
@@ -125,7 +125,7 @@ Avant la livraison, le service vérifie de nouveau :
 - Les préférences de rappel du client.
 - La présence de l'adresse email du destinataire.
 
-Une modification de la date empêche l'envoi de l'ancien rappel. Le consommateur EventUpdated replanifie les rappels existants non envoyés. La validation de bout en bout avec Event Service reste à réaliser.
+Une modification de la date empêche l'envoi de l'ancien rappel. Le consommateur EventUpdated replanifie les rappels existants non envoyés. La réception des changements publiés par Event Service et les notices finales ont été vérifiées en environnement isolé ; le traitement direct d'EventClosed et la validation complète de la livraison des rappels restent distincts.
 
 ### Configuration
 
@@ -174,7 +174,7 @@ Sans `NOTIFICATION_RESEND_LIVE=true`, le test reste désactivé et aucun email n
 
 ## Résultats des tests automatisés
 
-Dernière validation : 24 décembre 2026.
+Validation historique : 24 décembre 2026.
 
 Commande exécutée depuis la racine du dépôt :
 
@@ -217,7 +217,7 @@ Les cinq tests ignorés correspondent à des tests nécessitant un environnement
 Les quatre tests réels Booking ont été validés séparément avec Booking Service et Keycloak.
 
 La suite Maven standard ne déclenche aucun envoi réel d'email.
-## Derniere validation technique
+## Validation technique historique du 25 décembre 2026
 
 Date : 25 decembre 2026.
 
@@ -260,3 +260,16 @@ Un canal absent ou non reconnu declenche une erreur explicite.
 
 Sept tests de non-regression couvrent la validation du canal,
 sa transmission et le blocage des emails pour Telegram.
+
+## Dernière validation — 29 décembre 2026
+
+Suite standard sur le commit `ed3cab8` : **331 tests recensés, 321 réussis, 10 ignorés, 0 échec, 0 erreur (BUILD SUCCESS)**. Le commit suivant `5f993da` ne corrige que des espaces de fin de ligne. Les migrations Flyway vont jusqu'à V12. Les tests live sont désactivés par défaut.
+
+- Booking–Notification : quatre tests live HTTP/M2M réussis séparément.
+- Notification–Customer : cinq tests live HTTP/M2M réussis, mapping du destinataire et des préférences vérifié.
+- Resend : acceptation réelle par le fournisseur, statut `SENT`, une seule tentative et absence de doublon après rejeu d'une confirmation Kafka synthétique (preuve du 25 décembre, section 17 d'INTEGRATION_TESTS.md). La réception dans la boîte reste une vérification distincte.
+- Event–Notification : appels réels Event via OAuth2, deux parcours HTTP de planning Event (dates puis fermeture ; dates puis lieu), quatre notices UPDATED finales en base, sans tentative de livraison. Les versions finales Event/planning observées sont 3/1 et 3/2.
+- La fermeture `CLOSED` est distincte de l'annulation `CANCELLED`. Event publie `EventClosed`, mais Notification n'a pas de listener direct de fermeture dans le périmètre testé. Le contrat doit être confirmé avec Event.
+- Le canal TELEGRAM empêche l'email de substitution ; cela ne garantit pas une livraison Telegram.
+
+Voir [INTEGRATION_TESTS.md](INTEGRATION_TESTS.md) pour les validations détaillées. La Saga collective, la livraison complète des rappels et les notifications d'annulation en environnement collectif restent à valider avant activation des traitements concernés.
