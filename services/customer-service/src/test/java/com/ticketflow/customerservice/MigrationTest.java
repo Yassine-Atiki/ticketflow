@@ -41,6 +41,7 @@ class MigrationTest {
         identities.save(new CustomerIdentity(subject, customer));
         preferences.put(customer.getId(), new PreferencesRequest("fr", NotificationChannel.EMAIL));
         assertThat(closures.request(subject)).isNotNull();
+        closures.cancel(subject);
         customers.delete(customer.getId());
 
         assertThat(identities.findCustomerIdBySubject(subject)).isEmpty();

@@ -19,7 +19,7 @@ Le lien préférences -> client est une relation JPA `@OneToOne` côté `Custome
 - Email normalisé (trim, minuscules) et unique : 409 sinon.
 - Préférences absentes : valeurs par défaut `fr`, `EMAIL`, confirmation activée, rappels et changements désactivés (non persistées).
 - Langue limitée à fr, en, ar. Client inconnu : 404.
-- Suppression d'un client : réservée à ADMIN ; ses préférences et son identité Keycloak sont supprimées par cascade.
+- Suppression d'un client : réservée à ADMIN ; ses préférences et son identité Keycloak sont supprimées par cascade. Elle est refusée (409) tant qu'une demande de fermeture est en attente.
 - Création concurrente des préférences : verrou pessimiste sur la ligne du client (SELECT ... FOR UPDATE) afin d'éviter les doublons. Vérifié sur PostgreSQL 17.
 
 ## 4. Interactions avec les autres services

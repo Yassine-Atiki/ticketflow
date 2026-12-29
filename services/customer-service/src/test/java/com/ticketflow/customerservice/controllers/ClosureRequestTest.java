@@ -106,15 +106,24 @@ class ClosureRequestTest {
     }
 
     @Test
-    void adminSeesTheRequestAndClosesTheAccount() throws Exception {
+    void adminCannotDeleteWhileARequestIsPending() throws Exception {
+        String count = "select count(*) from closure_requests where customer_id = ?";
+        String customers = "select count(*) from customers where id = ?";
         mvc.perform(put(MINE).with(me())).andExpect(status().isOk());
         mvc.perform(get(ALL).with(user("admin", "ADMIN")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.customerId == " + customer.getId() + ")].email")
                         .value(customer.getEmail()));
-        customers.delete(customer.getId());
-        assertThat(jdbc.queryForObject("select count(*) from closure_requests where customer_id = ?",
-                Integer.class, customer.getId())).isZero();
+
+        mvc.perform(delete("/api/customers/{id}", customer.getId()).with(user("admin", "ADMIN")))
+                .andExpect(status().isConflict());
+        assertThat(jdbc.queryForObject(customers, Integer.class, customer.getId())).isOne();
+        assertThat(jdbc.queryForObject(count, Integer.class, customer.getId())).isOne();
+
+        mvc.perform(delete(MINE).with(me())).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/customers/{id}", customer.getId()).with(user("admin", "ADMIN")))
+                .andExpect(status().isNoContent());
+        assertThat(jdbc.queryForObject(customers, Integer.class, customer.getId())).isZero();
     }
 
     @Test

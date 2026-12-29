@@ -158,6 +158,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '204': { description: Supprimé }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: 'Demande de fermeture en attente. Rien n''est supprimé.' }
   /api/customers/{id}/preferences:
     parameters:
       - $ref: '#/components/parameters/Id'

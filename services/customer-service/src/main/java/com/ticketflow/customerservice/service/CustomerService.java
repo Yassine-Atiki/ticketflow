@@ -4,6 +4,7 @@ import com.ticketflow.customerservice.dto.CustomerRequest;
 import com.ticketflow.customerservice.entities.Customer;
 import com.ticketflow.customerservice.exceptions.CustomerNotFoundException;
 import com.ticketflow.customerservice.exceptions.DuplicateEmailException;
+import com.ticketflow.customerservice.repos.ClosureRequestRepo;
 import com.ticketflow.customerservice.repos.CustomerIdentityRepo;
 import com.ticketflow.customerservice.repos.CustomerRepo;
 import java.util.List;
@@ -19,9 +20,11 @@ public class CustomerService {
     private final CustomerRepo repo;
     private final CustomerIdentityRepo identities;
     private final DeletedAccounts deletedAccounts;
+    private final ClosureRequestRepo closureRequests;
 
     public CustomerService(CustomerRepo repo, CustomerIdentityRepo identities,
-                           DeletedAccounts deletedAccounts) {
+                           DeletedAccounts deletedAccounts, ClosureRequestRepo closureRequests) {
+        this.closureRequests = closureRequests;
         this.repo = repo;
         this.identities = identities;
         this.deletedAccounts = deletedAccounts;
@@ -69,6 +72,11 @@ public class CustomerService {
         // Same row lock as the linking: the subject read below cannot change before commit.
         Customer customer = repo.findByIdForUpdate(id)
                 .orElseThrow(() -> new CustomerNotFoundException(id));
+        // Checked under the lock that a new closure request also takes.
+        if (closureRequests.existsByCustomerId(id)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "A closure request is pending: the account cannot be deleted");
+        }
         deletedAccounts.remember(customer.getEmail(), identities.findSubjectByCustomerId(id));
         repo.delete(customer);
     }
