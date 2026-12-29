@@ -13,12 +13,25 @@ services:
     container_name: booking-service
     ports:
       - "127.0.0.1:8083:8083"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       CONFIG_SERVER_URL: http://host.docker.internal:8888
+      # Config Server publishes 127.0.0.1:5433, which is the container itself.
+      # Keep the Compose datasource URL above the remote value.
+      SPRING_CLOUD_CONFIG_OVERRIDE_SYSTEM_PROPERTIES: "false"
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/booking_db
       SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://host.docker.internal:8761/eureka/"}}}}'
-      BOOKING_DB_USER: booking_user
-      BOOKING_DB_PASSWORD: booking_dev
+      BOOKING_DB_USER: ${BOOKING_DB_USER:-booking_user}
+      BOOKING_DB_PASSWORD: ${BOOKING_DB_PASSWORD:-booking_dev}
+      BOOKING_JWT_ISSUER_URI: ${BOOKING_JWT_ISSUER_URI:-http://localhost:8180/realms/ticketflow}
+      BOOKING_JWT_JWK_SET_URI: ${BOOKING_JWT_JWK_SET_URI:-http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/certs}
+      BOOKING_SECURITY_JWK_SET_URI: ${BOOKING_JWT_JWK_SET_URI:-http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/certs}
+      BOOKING_JWT_AUDIENCE: ${BOOKING_JWT_AUDIENCE:-booking-service}
+      # Issuer stays localhost because tokens carry that claim. The token call itself
+      # must reach Keycloak from inside this container.
+      BOOKING_M2M_TOKEN_URI: ${BOOKING_M2M_TOKEN_URI:-http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/token}
+      BOOKING_M2M_CLIENT_SECRET: ${BOOKING_M2M_CLIENT_SECRET:-}
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
     depends_on:
       postgres:
@@ -32,10 +45,52 @@ services:
       dockerfile: services/notification-service/Dockerfile
     ports:
       - "127.0.0.1:8088:8088"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
       CONFIG_SERVER_URL: http://host.docker.internal:8888
       SPRING_CLOUD_CONFIG_LABEL: ${SPRING_CLOUD_CONFIG_LABEL:-main}
       SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://host.docker.internal:8761/eureka/"}}}}'
+      NOTIFICATION_M2M_TOKEN_URI: ${NOTIFICATION_M2M_TOKEN_URI:-http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/token}
+
+  payment-service:
+    build:
+      context: ..
+      dockerfile: services/payment-service/Dockerfile
+    container_name: payment-service
+    ports:
+      # Event Service already publishes host port 8082. Payment keeps container port 8082.
+      - "127.0.0.1:8086:8082"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      CONFIG_SERVER_URL: http://host.docker.internal:8888
+      SPRING_CLOUD_CONFIG_OVERRIDE_NONE: "true"
+      SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://host.docker.internal:8761/eureka/"}}}}'
+      PAYMENT_DB_URL: jdbc:postgresql://postgres:5432/payment_db
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment_db
+      SPRING_DATASOURCE_USERNAME: ${PAYMENT_DB_USERNAME:-payment_user}
+      SPRING_DATASOURCE_PASSWORD: ${PAYMENT_DB_PASSWORD:-payment_dev}
+      PAYMENT_DB_USERNAME: ${PAYMENT_DB_USERNAME:-payment_user}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:-payment_dev}
+      PAYMENT_FLYWAY_ENABLED: "true"
+      PAYMENT_FLYWAY_BASELINE_ON_MIGRATE: "false"
+      PAYMENT_DDL_AUTO: validate
+      PAYMENT_SIMULATION_ENABLED: "true"
+      BOOKING_SERVICE_URL: http://booking-service:8083
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      PAYMENT_JWT_ISSUER_URI: http://localhost:8180/realms/ticketflow
+      PAYMENT_JWT_JWK_SET_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/certs
+      PAYMENT_M2M_CLIENT_SECRET: ${PAYMENT_M2M_CLIENT_SECRET:-}
+      PAYMENT_M2M_TOKEN_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/token
+      PAYMENT_BOOKING_M2M_ENABLED: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      booking-service:
+        condition: service_started
 
   mcp-tool-server:
     build:
@@ -51,15 +106,13 @@ services:
       # Config Server runs on the host (IntelliJ, port 8888). localhost inside the
       # container is the container itself, so the import uses the host gateway.
       CONFIG_SERVER_URL: http://host.docker.internal:8888
-      # Ports are the ones published by each service contract. Inside Compose, two
-      # services may both listen on 8082 because each container has its own port space.
-      # event-service, payment-service and ticket-service are not
-      # defined in this file yet; these URLs are ready for when those services are added.
+      # Event and Ticket are not in this Compose file. They run on the host, so a
+      # container reaches them through the host gateway. Ticket listens on 8084.
       CUSTOMER_SERVICE_URL: http://customer-service:8081
-      EVENT_SERVICE_URL: http://event-service:8082
+      EVENT_SERVICE_URL: http://host.docker.internal:8082
       PAYMENT_SERVICE_URL: http://payment-service:8082
       BOOKING_SERVICE_URL: http://booking-service:8083
-      TICKET_SERVICE_URL: http://ticket-service:8083
+      TICKET_SERVICE_URL: http://host.docker.internal:8084
 
   postgres:
     image: postgres:17

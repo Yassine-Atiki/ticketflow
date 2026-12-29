@@ -1,4 +1,3 @@
-
 spring:
   application:
     name: event-service
@@ -7,3 +6,10 @@ spring:
   cloud:
     config:
       label: main
+      # Environment variables must be able to replace the Config Server IP preference.
+      override-system-properties: false
+
+eureka:
+  instance:
+    prefer-ip-address: ${EUREKA_INSTANCE_PREFER_IP_ADDRESS:false}
+    hostname: ${EUREKA_INSTANCE_HOSTNAME:localhost}
