@@ -17,8 +17,13 @@ import org.springframework.context.annotation.Configuration;
 @Configuration
 public class PaymentToolConfiguration {
 
-    private static final String DISABLED =
-            " DISABLED. Payment Service on develop has no payment controllers, and a write also needs a confirmation bound to the authenticated user, the action and its parameters.";
+    private static final String WRITE_DISABLED =
+            " DISABLED. This write stays blocked until a confirmation is bound to the authenticated user, "
+                    + "the exact action and its parameters, with replay protection. "
+                    + "A client-supplied userConfirmed flag is not accepted.";
+    private static final String READ_DISABLED =
+            " DISABLED. Payment reads stay disabled until Payment controllers land on develop. "
+                    + "The observed Payment API requires audience payment-service, role CUSTOMER or ADMIN, and owner checks.";
 
     @Bean
     McpTool initiatePaymentTool(PaymentIntegrationService payments) {
@@ -30,7 +35,7 @@ public class PaymentToolConfiguration {
                         + "The caller must be an authenticated CUSTOMER whose token audience includes payment-service. "
                         + "Card numbers, CVV and other payment credentials are rejected. "
                         + "A successful tool result would mean Payment Service accepted the request, not that money was captured."
-                        + DISABLED,
+                        + WRITE_DISABLED,
                 objectSchema(properties(
                         "bookingId", stringProperty("Booking identifier. The payment contract requires a UUID.", UUID_PATTERN),
                         "provider", stringProperty(
@@ -49,9 +54,9 @@ public class PaymentToolConfiguration {
         return tool(payments::status, ToolDefinitions.define(
                 "get_payment_status",
                 "DISABLED. Retrieve one payment with GET /api/payments/{id}. "
-                        + "The caller must be an authenticated CUSTOMER whose token audience includes payment-service. "
+                        + "The caller must be an authenticated CUSTOMER or ADMIN whose token audience includes payment-service. "
                         + "The returned status is not interpreted as capture."
-                        + DISABLED,
+                        + READ_DISABLED,
                 objectSchema(properties(
                         "paymentId", stringProperty("Payment identifier. The payment contract requires a UUID.", UUID_PATTERN)),
                         List.of("paymentId")),
@@ -63,9 +68,9 @@ public class PaymentToolConfiguration {
         return tool(payments::byBooking, ToolDefinitions.define(
                 "get_payments_by_booking",
                 "DISABLED. List payments for a booking with GET /api/payments/booking/{bookingId}. "
-                        + "The caller must be an authenticated CUSTOMER whose token audience includes payment-service. "
+                        + "The caller must be an authenticated CUSTOMER or ADMIN whose token audience includes payment-service. "
                         + "The returned statuses are not interpreted as capture."
-                        + DISABLED,
+                        + READ_DISABLED,
                 objectSchema(properties(
                         "bookingId", stringProperty(
                                 "Booking identifier. The payment contract requires a UUID.",

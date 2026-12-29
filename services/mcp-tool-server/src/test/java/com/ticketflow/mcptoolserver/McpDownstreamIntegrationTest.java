@@ -87,6 +87,67 @@ class McpDownstreamIntegrationTest {
     }
 
     @Test
+    void technicalIdentityCanUsePublicEventToolsAndCannotReachPrivateTools() {
+        WIREMOCK.stubFor(get(urlPathEqualTo("/api/v1/events"))
+                .willReturn(aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"content\":[{\"id\":\"e4f5a6b7-c8d9-4e0f-a1b2-c3d4e5f6a7b8\",\"title\":\"Jazz Night\"}]}")));
+        WIREMOCK.stubFor(get(urlEqualTo("/api/v1/events/e4f5a6b7-c8d9-4e0f-a1b2-c3d4e5f6a7b8"))
+                .willReturn(aResponse()
+                        .withHeader("Content-Type", "application/json")
+                        .withBody("{\"id\":\"e4f5a6b7-c8d9-4e0f-a1b2-c3d4e5f6a7b8\",\"title\":\"Jazz Night\"}")));
+
+        try (McpSyncClient technical = McpTestClient.connect(
+                port, "Bearer " + TestJwtDecoderConfiguration.TECHNICAL_TOKEN)) {
+            var search = technical.callTool(McpTestClient.call("search_events", Map.of("q", "jazz")));
+            var details = technical.callTool(McpTestClient.call(
+                    "get_event_details", Map.of("eventId", "e4f5a6b7-c8d9-4e0f-a1b2-c3d4e5f6a7b8")));
+            var profile = technical.callTool(McpTestClient.call("get_customer_profile", Map.of()));
+            var preferences = technical.callTool(McpTestClient.call("get_customer_preferences", Map.of()));
+            var tickets = technical.callTool(McpTestClient.call("get_my_tickets", Map.of()));
+            var ticket = technical.callTool(McpTestClient.call(
+                    "get_my_ticket", Map.of("ticketId", "7d09ea60-5ba3-4a39-a13b-d5b15055f39c")));
+            var bookings = technical.callTool(McpTestClient.call("list_my_bookings", Map.of()));
+            var booking = technical.callTool(McpTestClient.call(
+                    "get_booking_status", Map.of("bookingId", "b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b")));
+            var payment = technical.callTool(McpTestClient.call(
+                    "get_payment_status", Map.of("paymentId", "c4f2a0b1-2d3e-4f50-9a1b-2c3d4e5f6a7b")));
+            var payments = technical.callTool(McpTestClient.call(
+                    "get_payments_by_booking", Map.of("bookingId", "b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b")));
+
+            assertThat(search.isError()).isFalse();
+            assertThat(McpTestClient.body(search)).containsEntry("status", "OK");
+            assertThat(details.isError()).isFalse();
+            assertThat(McpTestClient.body(details)).containsEntry("status", "OK");
+            assertThat(profile.isError()).isTrue();
+            assertThat(McpTestClient.body(profile)).containsEntry("code", "AUTHENTICATION_FAILED");
+            assertThat(preferences.isError()).isTrue();
+            assertThat(McpTestClient.body(preferences)).containsEntry("code", "AUTHENTICATION_FAILED");
+            assertThat(tickets.isError()).isTrue();
+            assertThat(McpTestClient.body(tickets)).containsEntry("code", "AUTHENTICATION_FAILED");
+            assertThat(ticket.isError()).isTrue();
+            assertThat(McpTestClient.body(ticket)).containsEntry("code", "AUTHENTICATION_FAILED");
+            assertThat(bookings.isError()).isTrue();
+            assertThat(McpTestClient.body(bookings)).containsEntry("code", "AUTHENTICATION_FAILED");
+            assertThat(booking.isError()).isTrue();
+            assertThat(McpTestClient.body(booking)).containsEntry("code", "AUTHENTICATION_FAILED");
+            assertThat(payment.isError()).isTrue();
+            assertThat(McpTestClient.body(payment)).containsEntry("code", "AUTHENTICATION_FAILED");
+            assertThat(payments.isError()).isTrue();
+            assertThat(McpTestClient.body(payments)).containsEntry("code", "AUTHENTICATION_FAILED");
+        }
+        WIREMOCK.verify(getRequestedFor(urlPathEqualTo("/api/v1/events"))
+                .withHeader("Authorization", absent()));
+        WIREMOCK.verify(getRequestedFor(urlEqualTo("/api/v1/events/e4f5a6b7-c8d9-4e0f-a1b2-c3d4e5f6a7b8"))
+                .withHeader("Authorization", absent()));
+        WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/customers/me")));
+        WIREMOCK.verify(0, getRequestedFor(urlPathEqualTo("/api/v1/me/tickets")));
+        WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/v1/me/bookings")));
+        WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/v1/bookings/b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b")));
+        WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/payments/c4f2a0b1-2d3e-4f50-9a1b-2c3d4e5f6a7b")));
+    }
+
+    @Test
     void searchEventsForwardsPublishedPriceFilters() {
         WIREMOCK.stubFor(get(urlPathEqualTo("/api/v1/events"))
                 .willReturn(aResponse()
@@ -288,6 +349,7 @@ class McpDownstreamIntegrationTest {
                     "get_payments_by_booking", Map.of("bookingId", "b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b")));
             var refused = mcpOnly.callTool(McpTestClient.call(
                     "get_payment_status", Map.of("paymentId", "c4f2a0b1-2d3e-4f50-9a1b-2c3d4e5f6a7b")));
+            var bookingAudience = mcpOnly.callTool(McpTestClient.call("list_my_bookings", Map.of()));
 
             assertThat(status.isError()).isTrue();
             assertThat(McpTestClient.body(status)).containsEntry("code", "CONTRACT_NOT_CONFIRMED");
@@ -295,6 +357,8 @@ class McpDownstreamIntegrationTest {
             assertThat(McpTestClient.body(byBooking)).containsEntry("code", "CONTRACT_NOT_CONFIRMED");
             assertThat(refused.isError()).isTrue();
             assertThat(McpTestClient.body(refused)).containsEntry("code", "AUTHENTICATION_FAILED");
+            assertThat(bookingAudience.isError()).isTrue();
+            assertThat(McpTestClient.body(bookingAudience)).containsEntry("code", "AUTHENTICATION_FAILED");
         }
         WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/payments/c4f2a0b1-2d3e-4f50-9a1b-2c3d4e5f6a7b")));
         WIREMOCK.verify(0, getRequestedFor(urlEqualTo("/api/payments/booking/b3e1f9a0-1c2d-4e5f-8a9b-0c1d2e3f4a5b")));

@@ -42,7 +42,10 @@ public class PaymentIntegrationService {
     }
 
     private static void requirePaymentCaller(CallerContext caller, String operation) {
-        caller.requireCustomer("Payment Service", operation);
+        caller.requireAuthenticated("Payment Service", operation);
+        if (!caller.hasRole("CUSTOMER") && !caller.hasRole("ADMIN")) {
+            caller.requireCustomer("Payment Service", operation);
+        }
         caller.requireAudience("Payment Service", operation, "payment-service");
     }
 }

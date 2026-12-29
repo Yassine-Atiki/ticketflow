@@ -48,6 +48,19 @@ class ConsequentialOperationTest {
     }
 
     @Test
+    void cancelBookingDoesNotCallTheService() {
+        RecordingInvoker invoker = new RecordingInvoker();
+        BookingIntegrationService bookings = new BookingIntegrationService(new BookingServiceClient(invoker));
+
+        assertThatThrownBy(() -> bookings.cancel(
+                new ToolArguments(Map.of("bookingId", BOOKING_ID, "reason", "changed plans")), CALLER))
+                .isInstanceOf(ToolFailureException.class)
+                .extracting(ex -> ((ToolFailureException) ex).failure().code())
+                .isEqualTo("CONFIRMATION_UNAVAILABLE");
+        assertThat(invoker.calls).isEmpty();
+    }
+
+    @Test
     void paymentReadsRequireACustomerTokenForPaymentService() {
         RecordingInvoker invoker = new RecordingInvoker();
         PaymentIntegrationService payments = new PaymentIntegrationService(new PaymentServiceClient(invoker));
@@ -62,6 +75,22 @@ class ConsequentialOperationTest {
                 .extracting(ex -> ((ToolFailureException) ex).failure().code())
                 .isEqualTo("AUTHENTICATION_FAILED");
         assertThat(invoker.calls).isEmpty();
+    }
+
+    @Test
+    void paymentReadsAllowAnAdminTokenForPaymentService() {
+        RecordingInvoker invoker = new RecordingInvoker();
+        PaymentIntegrationService payments = new PaymentIntegrationService(new PaymentServiceClient(invoker));
+        CallerContext admin = new CallerContext(
+                "Bearer admin-token",
+                "admin-subject",
+                List.of("mcp-tool-server", "payment-service"),
+                java.util.Set.of("ADMIN"),
+                true);
+
+        payments.status(new ToolArguments(Map.of("paymentId", BOOKING_ID)), admin);
+
+        assertThat(invoker.calls).extracting(RecordingInvoker.Call::operation).containsExactly("status");
     }
 
     @Test

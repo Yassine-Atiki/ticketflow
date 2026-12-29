@@ -30,8 +30,10 @@ public class McpServerConfiguration {
             AVAILABLE tools: search_events, get_event_details, get_my_tickets, get_my_ticket, get_customer_profile, get_customer_preferences.
             DISABLED tools: list_my_bookings, get_booking_status, create_booking, cancel_booking, initiate_payment, update_customer_preferences, get_payment_status, get_payments_by_booking.
             search_events and get_event_details call the public Event catalog and do not forward the caller token.
+            A technical identity with audience mcp-tool-server and without realm role CUSTOMER may call those public tools.
             Personal tools take the owner from the validated token. They do not accept a customerId.
-            A token is forwarded to Customer, Ticket or Booking only when its audience includes that service.
+            Personal Customer, Ticket and Booking tools require realm role CUSTOMER. Payment reads require CUSTOMER or ADMIN.
+            A token is forwarded to Customer, Ticket, Booking or Payment only when its audience includes that service.
             create_booking, cancel_booking, initiate_payment and update_customer_preferences stay disabled until confirmation is bound to the authenticated user, the action and its parameters.
             A payment tool result never means the payment was captured.
             Ticket controlCode values are redacted before they reach the assistant.

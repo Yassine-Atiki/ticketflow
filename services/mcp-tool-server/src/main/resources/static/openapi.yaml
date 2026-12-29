@@ -5,11 +5,14 @@ info:
   description: >
     HTTP surface of the MCP tool server. Tool calls use the MCP Streamable HTTP
     endpoint, which requires a Keycloak JWT for audience mcp-tool-server.
-    GET /api/tools lists the registered tools and does not execute them.
+    GET /api/tools lists the 14 registered tools and does not execute them.
     Available tools are search_events, get_event_details, ticket reads,
     get_customer_profile and get_customer_preferences.
     Booking reads stay disabled until Booking controllers land on develop.
-    Write tools and payment tools stay disabled.
+    Payment reads stay disabled until Payment controllers land on develop.
+    Write tools stay disabled even if contract-confirmed is set to true.
+    A technical identity without realm role CUSTOMER may call the public Event tools only.
+    Private tools remain listed and are refused at invocation.
 servers:
   - url: http://localhost:8090
     description: Local MCP tool server
@@ -22,6 +25,7 @@ paths:
         Returns each tool name, description, JSON Schema input and hint flags.
         Descriptions start with AVAILABLE or DISABLED.
         Invoke a tool through MCP at /mcp. This endpoint does not call downstream services.
+        Listing a private tool does not grant access to it.
       responses:
         '200':
           description: Registered tools
@@ -61,7 +65,7 @@ paths:
         '202':
           description: Accepted MCP notification
         '401':
-          description: Missing or invalid JWT
+          description: Missing, invalid, or wrong-audience JWT
         '421':
           description: Host or Origin was rejected
 components:

@@ -129,7 +129,7 @@ ticketflow:
             page: page
             size: size
     payment:
-      base-url: ${PAYMENT_SERVICE_URL:}
+      base-url: ${PAYMENT_SERVICE_URL:http://localhost:8086}
       connect-timeout: 2s
       response-timeout: 5s
       idempotency-header: Idempotency-Key
