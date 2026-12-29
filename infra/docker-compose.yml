@@ -37,6 +37,36 @@ services:
       SPRING_CLOUD_CONFIG_LABEL: ${SPRING_CLOUD_CONFIG_LABEL:-main}
       SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://host.docker.internal:8761/eureka/"}}}}'
 
+  mcp-tool-server:
+    build:
+      context: ..
+      dockerfile: services/mcp-tool-server/Dockerfile
+    container_name: mcp-tool-server
+    ports:
+      - "127.0.0.1:8090:8090"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      SERVER_PORT: "8090"
+      # Config Server runs on the host (IntelliJ, port 8888). localhost inside the
+      # container is the container itself, so the import uses the host gateway.
+      CONFIG_SERVER_URL: http://host.docker.internal:8888
+      # Customer and Booking are declared in this file. Event, Ticket and Payment
+      # are started on the host until those containers exist.
+      CUSTOMER_SERVICE_URL: http://customer-service:8081
+      BOOKING_SERVICE_URL: http://booking-service:8083
+      # Event, Ticket and Payment are not declared as Compose services here.
+      # Point them at processes started on the host (IntelliJ). Ticket now
+      # publishes 8084. Payment stays empty until Event/Payment stop sharing 8082.
+      EVENT_SERVICE_URL: http://host.docker.internal:8082
+      TICKET_SERVICE_URL: http://host.docker.internal:8084
+      PAYMENT_SERVICE_URL: ""
+      # Local tokens carry iss=http://localhost:8180/realms/ticketflow.
+      # The container cannot fetch JWKS from localhost, so keys use the host gateway.
+      MCP_JWT_ISSUER_URI: http://localhost:8180/realms/ticketflow
+      MCP_JWT_JWK_SET_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/certs
+      MCP_JWT_AUDIENCE: mcp-tool-server
+
   postgres:
     image: postgres:17
     container_name: ticketflow-postgres

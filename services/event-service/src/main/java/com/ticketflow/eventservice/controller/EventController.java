@@ -2,28 +2,27 @@ package com.ticketflow.eventservice.controller;
 
 import com.ticketflow.eventservice.dto.CreateEventRequest;
 import com.ticketflow.eventservice.dto.EventResponse;
+import com.ticketflow.eventservice.dto.PageEventSummary;
+import com.ticketflow.eventservice.dto.UpdateEventScheduleRequest;
 import com.ticketflow.eventservice.service.EventService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.web.bind.annotation.PatchMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import com.ticketflow.eventservice.dto.PageEventSummary;
-import org.springframework.format.annotation.DateTimeFormat;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-
 import java.util.UUID;
-
 
 @RestController
 @RequestMapping("/api/v1/events")
@@ -54,6 +53,30 @@ public class EventController {
 
         return eventService.createDraftResponse(request, principal.getName());
     }
+
+    @PatchMapping("/{id}/schedule")
+    public EventResponse updateSchedule(
+            @PathVariable("id") UUID id,
+            @Valid @RequestBody UpdateEventScheduleRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        var principal = httpRequest.getUserPrincipal();
+
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+
+        boolean admin = httpRequest.isUserInRole("ADMIN");
+        if (!admin && !httpRequest.isUserInRole("ORGANIZER")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+
+        return eventService.updateSchedule(
+                id, request, principal.getName(), admin,
+                httpRequest.getHeader("X-Correlation-Id")
+        );
+    }
+
     @PatchMapping("/{id}/publish")
     public EventResponse publish(
             @PathVariable("id") UUID id,
@@ -70,8 +93,11 @@ public class EventController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
 
-        return eventService.publish(id, principal.getName(), admin, httpRequest.getHeader("X-Correlation-Id"));
+        return eventService.publish(
+                id, principal.getName(), admin, httpRequest.getHeader("X-Correlation-Id")
+        );
     }
+
     @PatchMapping("/{id}/close")
     public EventResponse close(
             @PathVariable("id") UUID id,
@@ -88,8 +114,11 @@ public class EventController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
         }
 
-        return eventService.close(id, principal.getName(), admin, httpRequest.getHeader("X-Correlation-Id"));
+        return eventService.close(
+                id, principal.getName(), admin, httpRequest.getHeader("X-Correlation-Id")
+        );
     }
+
     @PatchMapping("/{id}/cancel")
     public EventResponse cancel(
             @PathVariable("id") UUID id,
@@ -108,6 +137,7 @@ public class EventController {
 
         return eventService.cancel(id, principal.getName(), admin);
     }
+
     @GetMapping
     public PageEventSummary searchPublished(
             @RequestParam(name = "q", required = false) String q,
