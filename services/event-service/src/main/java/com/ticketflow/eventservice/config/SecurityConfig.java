@@ -33,38 +33,71 @@ class SecurityConfig {
             @Value("${event.security.organizer-role:ORGANIZER}") String organizerRole,
             @Value("${event.security.admin-role:ADMIN}") String adminRole,
             @Value("${event.security.booking-client-id:}") String bookingClientId,
-            @Value("${event.security.booking-subject:}") String bookingSubject
+            @Value("${event.security.booking-subject:}") String bookingSubject,
+            @Value("${event.security.notification-client-id:}") String notificationClientId,
+            @Value("${event.security.notification-subject:}") String notificationSubject
     ) throws Exception {
         http.csrf(csrf -> csrf.disable())
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .sessionManagement(session ->
+                        session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/v1/events", "/api/v1/events/{id}",
-                                "/actuator/health", "/swagger-ui.html", "/swagger-ui/**",
-                                "/openapi.yml", "/v3/api-docs/**").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/v1/events").hasAnyRole("ORGANIZER", "ADMIN")
-                        .requestMatchers(HttpMethod.PATCH, "/api/v1/events/{id}/publish",
-                                "/api/v1/events/{id}/close", "/api/v1/events/{id}/cancel")
-                                .hasAnyRole("ORGANIZER", "ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/internal/events/{id}/capacity/reservations")
-                                .hasAuthority("BOOKING_CAPACITY")
-                        .requestMatchers(HttpMethod.DELETE, "/api/v1/internal/events/{id}/capacity/reservations/{bookingId}")
-                                .hasAuthority("BOOKING_CAPACITY")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/events",
+                                "/api/v1/events/{id}",
+                                "/actuator/health",
+                                "/swagger-ui.html",
+                                "/swagger-ui/**",
+                                "/openapi.yml",
+                                "/v3/api-docs/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/events")
+                        .hasAnyRole("ORGANIZER", "ADMIN")
+                        .requestMatchers(HttpMethod.PATCH,
+                                "/api/v1/events/{id}/publish",
+                                "/api/v1/events/{id}/close",
+                                "/api/v1/events/{id}/cancel",
+                                "/api/v1/events/{id}/schedule")
+                        .hasAnyRole("ORGANIZER", "ADMIN")
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/internal/events/{id}/capacity/reservations")
+                        .hasAuthority("BOOKING_CAPACITY")
+                        .requestMatchers(HttpMethod.DELETE,
+                                "/api/v1/internal/events/{id}/capacity/reservations/{bookingId}")
+                        .hasAuthority("BOOKING_CAPACITY")
+                        .requestMatchers(HttpMethod.GET,
+                                "/api/v1/internal/events/{eventId}/notification-snapshot")
+                        .hasAuthority("EVENT_NOTIFICATION_READ")
                         .anyRequest().denyAll());
 
         if (issuer.isBlank() != audience.isBlank()) {
-            throw new IllegalStateException("Configurez ensemble l'issuer JWT et l'audience Event.");
+            throw new IllegalStateException(
+                    "Configurez ensemble l'issuer JWT et l'audience Event."
+            );
         }
         if (bookingClientId.isBlank() != bookingSubject.isBlank()) {
-            throw new IllegalStateException("Configurez ensemble le client et le sujet du compte de service Booking.");
+            throw new IllegalStateException(
+                    "Configurez ensemble le client et le sujet du compte de service Booking."
+            );
         }
+        if (notificationClientId.isBlank() != notificationSubject.isBlank()) {
+            throw new IllegalStateException(
+                    "Configurez ensemble le client et le sujet du compte de service Notification."
+            );
+        }
+
         if (!issuer.isBlank()) {
             var converter = new JwtAuthenticationConverter();
             converter.setPrincipalClaimName(JwtClaimNames.SUB);
             converter.setJwtGrantedAuthoritiesConverter(new KeycloakRealmRolesConverter(
-                    organizerRole, adminRole, bookingClientId, bookingSubject));
+                    organizerRole,
+                    adminRole,
+                    bookingClientId,
+                    bookingSubject,
+                    notificationClientId,
+                    notificationSubject
+            ));
 
             var decoder = new SupplierJwtDecoder(() -> {
                 var validator = new DelegatingOAuth2TokenValidator<>(
@@ -78,6 +111,7 @@ class SecurityConfig {
                 jwtDecoder.setJwtValidator(validator);
                 return jwtDecoder;
             });
+
             http.oauth2ResourceServer(server -> server.jwt(jwt ->
                     jwt.decoder(decoder).jwtAuthenticationConverter(converter)));
         }

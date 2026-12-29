@@ -27,10 +27,21 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
 
     List<Ticket> findByBookingId(UUID bookingId);
 
+    @Modifying
+    @Query(value = """
+            UPDATE public.tickets SET status = 'CANCELLED', version = COALESCE(version, 0) + 1
+            WHERE booking_id = :bookingId AND status = 'ISSUED'
+            """, nativeQuery = true)
+    void cancelIssuedByBookingId(@Param("bookingId") UUID bookingId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Ticket> findByIdAndOwnerSubject(UUID id, String ownerSubject);
 
     Optional<Ticket> findByControlCodeFingerprint(String fingerprint);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from Ticket t where t.controlCodeFingerprint = :fingerprint")
+    Optional<Ticket> findForCheckIn(@Param("fingerprint") String fingerprint);
 
     boolean existsByBookingIdAndBookingLineIdAndUnitIndex(
             UUID bookingId,
