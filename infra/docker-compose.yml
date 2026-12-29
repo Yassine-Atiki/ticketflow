@@ -76,11 +76,13 @@ services:
       CUSTOMER_SERVICE_URL: http://customer-service:8081
       BOOKING_SERVICE_URL: http://booking-service:8083
       # Event, Ticket and Payment are not declared as Compose services here.
-      # Point them at processes started on the host (IntelliJ). Ticket now
-      # publishes 8084. Payment stays empty until Event/Payment stop sharing 8082.
-      EVENT_SERVICE_URL: http://host.docker.internal:8082
-      TICKET_SERVICE_URL: http://host.docker.internal:8084
-      PAYMENT_SERVICE_URL: ""
+      # Point them at processes published on the host. Event keeps 8082.
+      # Ticket publishes 8084. Payment listens on application port 8086.
+      EVENT_SERVICE_URL: ${EVENT_SERVICE_URL:-http://host.docker.internal:8082}
+      TICKET_SERVICE_URL: ${TICKET_SERVICE_URL:-http://host.docker.internal:8084}
+      # Host-published Payment default. Override when Payment shares this Compose
+      # network: PAYMENT_SERVICE_URL=http://payment-service:8086
+      PAYMENT_SERVICE_URL: ${PAYMENT_SERVICE_URL:-http://host.docker.internal:8086}
       # Local tokens carry iss=http://localhost:8180/realms/ticketflow.
       # The container cannot fetch JWKS from localhost, so keys use the host gateway.
       MCP_JWT_ISSUER_URI: http://localhost:8180/realms/ticketflow

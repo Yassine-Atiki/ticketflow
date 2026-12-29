@@ -29,6 +29,7 @@ public class BookingIntegrationService {
     public Object status(ToolArguments arguments, CallerContext caller) {
         String bookingId = arguments.requiredUuid("bookingId");
         caller.requireCustomer("Booking Service", "status");
+        caller.requireAudience("Booking Service", "status", "booking-service");
         return bookings.status(bookingId, caller);
     }
 
@@ -60,6 +61,7 @@ public class BookingIntegrationService {
             filters.put("size", size);
         }
         caller.requireCustomer("Booking Service", "mine");
+        caller.requireAudience("Booking Service", "mine", "booking-service");
         return bookings.mine(filters, caller);
     }
 }

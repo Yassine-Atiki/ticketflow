@@ -96,9 +96,13 @@ class McpServerStartupTest {
         HttpResponse<String> missing = client.send(mcpRequest("localhost:" + port, initialize, null), HttpResponse.BodyHandlers.ofString());
         HttpResponse<String> invalid = client.send(
                 mcpRequest("localhost:" + port, initialize, "Bearer not-a-token"), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> wrongAudience = client.send(
+                mcpRequest("localhost:" + port, initialize, "Bearer " + TestJwtDecoderConfiguration.WRONG_AUDIENCE_TOKEN),
+                HttpResponse.BodyHandlers.ofString());
 
         assertThat(missing.statusCode()).isEqualTo(401);
         assertThat(invalid.statusCode()).isEqualTo(401);
+        assertThat(wrongAudience.statusCode()).isEqualTo(401);
     }
 
     @Test
@@ -252,6 +256,23 @@ class McpServerStartupTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> eventId = (Map<String, Object>) properties.get("eventId");
         assertThat(eventId).containsEntry("pattern", com.ticketflow.mcptoolserver.tools.ToolDefinitions.UUID_PATTERN);
+
+        var list = McpTestClient.toolNamed(tools, "list_my_bookings").definition().inputSchema();
+        var status = McpTestClient.toolNamed(tools, "get_booking_status").definition().inputSchema();
+        var payment = McpTestClient.toolNamed(tools, "get_payment_status").definition().inputSchema();
+        var byBooking = McpTestClient.toolNamed(tools, "get_payments_by_booking").definition().inputSchema();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> listProperties = (Map<String, Object>) list.get("properties");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> statusProperties = (Map<String, Object>) status.get("properties");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> paymentProperties = (Map<String, Object>) payment.get("properties");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> byBookingProperties = (Map<String, Object>) byBooking.get("properties");
+        assertThat(listProperties).doesNotContainKey("customerId");
+        assertThat(statusProperties).containsKey("bookingId").doesNotContainKey("customerId");
+        assertThat(paymentProperties).containsKey("paymentId").doesNotContainKey("customerId");
+        assertThat(byBookingProperties).containsKey("bookingId").doesNotContainKey("customerId");
     }
 
     @Test
