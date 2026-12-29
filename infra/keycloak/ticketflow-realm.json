@@ -21,6 +21,7 @@
   ],
   "id": "2517d6b8-0c5c-4034-b62a-62fa6da5adf6",
   "realm": "ticketflow",
+  "loginTheme" : "ticketflow",
   "displayName": "",
   "displayNameHtml": "",
   "notBefore": 0,
