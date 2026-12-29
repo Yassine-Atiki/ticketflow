@@ -57,9 +57,10 @@ class ClosureProcessingTest {
     }
 
     @Test
-    void adminProcessesAPendingRequest() throws Exception {
-        mvc.perform(post(url()).with(user("ADMIN"))).andExpect(status().isNoContent());
-        assertThat(customerRepo.existsById(customer.getId())).isFalse();
+    void processingIsDisabledAndNothingIsDeleted() throws Exception {
+        mvc.perform(post(url()).with(user("ADMIN"))).andExpect(status().isConflict());
+        assertThat(customerRepo.existsById(customer.getId())).isTrue();
+        assertThat(requests.findByCustomerId(customer.getId())).isPresent();
     }
 
     @Test

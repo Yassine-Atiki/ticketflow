@@ -20,11 +20,9 @@ public class ClosureRequestService {
     private final ClosureRequestRepo requests;
     private final CustomerIdentityRepo identities;
     private final CustomerRepo customers;
-    private final CustomerService customerService;
 
     public ClosureRequestService(ClosureRequestRepo requests, CustomerIdentityRepo identities,
-                                 CustomerRepo customers, CustomerService customerService) {
-        this.customerService = customerService;
+                                 CustomerRepo customers) {
         this.requests = requests;
         this.identities = identities;
         this.customers = customers;
@@ -58,21 +56,20 @@ public class ClosureRequestService {
                 ;
     }
 
-    /** ADMIN closes the account, only if this exact request is still pending. */
-    public Long process(Long requestId) {
-        Long customerId = requests.findCustomerIdByRequestId(requestId)
-                .orElseThrow(ClosureRequestService::noLongerPending);
-        // Same lock as cancel(): the check below sees a cancellation committed before.
-        customers.findByIdForUpdate(customerId).orElseThrow(ClosureRequestService::noLongerPending);
+    /**
+     * Destructive processing is disabled until retention and booking rules are validated:
+     * nothing is deleted and the request is kept.
+     */
+    @Transactional(readOnly = true)
+    public void process(Long requestId) {
         if (!requests.existsById(requestId)) {
-            throw noLongerPending();
+            throw conflict("Closure request is no longer pending");
         }
-        customerService.delete(customerId);
-        return customerId;
+        throw conflict("Closure processing is disabled until retention rules are validated");
     }
 
-    private static ResponseStatusException noLongerPending() {
-        return new ResponseStatusException(HttpStatus.CONFLICT, "Closure request is no longer pending");
+    private static ResponseStatusException conflict(String reason) {
+        return new ResponseStatusException(HttpStatus.CONFLICT, reason);
     }
 
     // Same row lock as the deletion and the profile update.

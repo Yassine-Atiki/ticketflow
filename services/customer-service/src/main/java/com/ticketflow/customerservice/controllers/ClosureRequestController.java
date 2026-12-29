@@ -47,11 +47,10 @@ public class ClosureRequestController {
         return ResponseEntity.noContent().build();
     }
 
+    // ADMIN only: always 409 for now, see ClosureRequestService.process
     @PostMapping("/api/customers/closure-requests/{requestId}/process")
-    ResponseEntity<Void> process(@PathVariable Long requestId) {
-        Long customerId = service.process(requestId);
-        audit.admin("CLOSURE_REQUEST_PROCESS", customerId);
-        return ResponseEntity.noContent().build();
+    void process(@PathVariable Long requestId) {
+        service.process(requestId);
     }
 
     // ADMIN only (SecurityConfig)
