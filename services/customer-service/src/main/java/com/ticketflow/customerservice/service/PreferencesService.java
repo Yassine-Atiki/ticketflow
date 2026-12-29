@@ -41,6 +41,8 @@ public class PreferencesService {
                 .orElseGet(() -> new CustomerPreferences(customer, request.language(),
                         request.notificationChannel()));
         prefs.update(request.language(), request.notificationChannel());
+        prefs.updateEmailOptions(request.bookingConfirmationEnabled(),
+                request.remindersEnabled(), request.eventChangesEnabled());
         return PreferencesResponse.from(repo.save(prefs));
     }
 }

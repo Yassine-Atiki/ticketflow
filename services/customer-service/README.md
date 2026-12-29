@@ -77,7 +77,7 @@ Java 21, Spring Boot 4, Spring Data JPA, Spring Cloud Config, Eureka, springdoc-
 | Config Server | fournit la configuration (`customer-service.yml`, dépôt `ticketflow-config`) |
 | Discovery Server | enregistrement Eureka |
 | Booking Service | Contrat d'intégration à convenir avec Booking (voir la section « Contrat avec Booking ») |
-| Notification Service | appellera `GET /api/customers/{id}/preferences` : jeton de service à définir (voir DESIGN §7) |
+| Notification Service | appelle `GET /api/v1/internal/customers/{sub}/notification-recipient` (client `notification-service-m2m`) |
 | AI Assistant | liaison Telegram (prévue) |
 
 ## Base de données et configuration
@@ -97,8 +97,14 @@ Java 21, Spring Boot 4, Spring Data JPA, Spring Cloud Config, Eureka, springdoc-
 
 Les tests (`.\mvnw.cmd -pl services/customer-service -am verify`) utilisent H2 et ne nécessitent ni Config Server ni Eureka.
 
-## Contrat avec Booking (à convenir)
-`GET /api/customers/{id}` est documenté avec un identifiant numérique (`Long`). Le design de Booking prévoit un endpoint d'éligibilité avec un UUID. Le contrat n'est pas encore aligné : à décider en réunion entre les deux services (type de l'identifiant, endpoint d'éligibilité côté Customer, statut éventuel). Rien n'est implémenté côté Customer pour l'instant.
+## Contrat avec Booking
+`GET /api/v1/internal/customers/{customerId}/eligibility` (`customerId` = `sub` Keycloak) répond `{"customerId": "...", "eligible": true}`, ou 404 si aucun profil n'est lié à ce `sub` (le client doit d'abord appeler `PUT /api/customers/me`). Accès réservé au rôle realm `customer:eligibility:read` avec l'audience `customer-service` et au client `booking-service-m2m` (claim `azp`), sinon 403. Le rôle et le client `booking-service-m2m` sont à valider puis à ajouter au realm commun.
+
+## Contrat avec Notification
+`GET /api/v1/internal/customers/{customerId}/notification-recipient` (`customerId` = `sub` Keycloak) répond `{"email", "notificationChannel", "bookingConfirmationEnabled", "remindersEnabled", "eventChangesEnabled"}`, ou 404 si aucun profil n'est lié à ce `sub`. Accès réservé au rôle realm `customer:notification:read`, à l'audience `customer-service` et au client `notification-service-m2m` (claim `azp`). Sans choix du client : confirmation activée, rappels et changements désactivés. `PUT /preferences` accepte ces trois champs ; un champ absent garde la valeur actuelle. Notification doit respecter `notificationChannel` (`EMAIL` ou `TELEGRAM`) et ne pas envoyer d'email à un client qui a choisi `TELEGRAM`.
+
+## Fermeture de compte
+Le client (rôle `CUSTOMER`) demande la fermeture avec `PUT /api/customers/me/closure-request`, la consulte avec `GET` et l'annule avec `DELETE`. L'ADMIN liste les demandes avec `GET /api/customers/closure-requests`. Le traitement définitif (`POST /api/customers/closure-requests/{requestId}/process`) est **désactivé** (`409`) tant que les règles de conservation et de traitement des réservations et remboursements ne sont pas validées : la demande est conservée. `DELETE /api/customers/{id}` (suppression administrative) est refusé (`409`) tant qu'une demande de fermeture est en attente. Tant qu'une demande est en attente, l'éligibilité répond `eligible: false`. Rien n'est supprimé automatiquement.
 
 ## Sécurité (Keycloak)
 
@@ -149,3 +155,25 @@ Le lien est stocké dans `customer_identities` (`subject` = claim `sub`, unique 
 La suite de tests couvre la conversion des rôles Keycloak, les accès ADMIN, les contrôles de propriété, les accès aux préférences et les opérations CRUD. Exécution :
 
     .\mvnw.cmd -pl services/customer-service -am verify
+
+## Migrer une base PostgreSQL existante
+
+Une base créée avant Flyway doit être marquée **une seule fois**, après sauvegarde, sans supprimer le volume Docker :
+
+1. Sauvegarde : `docker exec ticketflow-postgres pg_dump -U postgres -f /tmp/customer_db.sql customer_db`.
+2. Premier démarrage avec le baseline : `CUSTOMER_FLYWAY_BASELINE=true` (Docker Compose) ou `SPRING_FLYWAY_BASELINEONMIGRATE=true` (IntelliJ).
+3. Flyway applique V2 et V3 ; les données sont conservées.
+4. Retirer la variable pour les démarrages suivants.
+
+Une base vide ne demande aucune variable.
+
+## Prérequis Docker Compose
+
+- `CUSTOMER_DB_PASSWORD` doit être défini dans le fichier `.env` à la racine (non commité), lu avec `docker compose --env-file .env -f infra/docker-compose.yml ...` : aucun mot de passe par défaut.
+- Config Server (8888), Eureka (8761) et Keycloak (8180) doivent être démarrés.
+- Customer s'enregistre dans Eureka avec `localhost`, joignable par la Gateway ou Booking lancés sur la machine (IntelliJ).
+- Si tous les appelants sont dans Docker : `CUSTOMER_EUREKA_PREFER_IP=true` et `CUSTOMER_EUREKA_HOSTNAME=customer-service`.
+
+## Liaison Telegram (partielle)
+
+Un client peut générer et révoquer un code de liaison. La consommation du code (expiration, usage unique, lien enregistré, révocation du lien) et le contrat avec AI Assistant ne sont pas livrés : la fonctionnalité n'est pas opérationnelle.
