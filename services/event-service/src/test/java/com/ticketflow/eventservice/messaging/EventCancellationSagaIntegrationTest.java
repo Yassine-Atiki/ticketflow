@@ -130,9 +130,9 @@ class EventCancellationSagaIntegrationTest {
     void bookingReplyCompletesSagaAndOutboxReplayKeepsMessageIdentity() throws Exception {
         assertThat(jdbc.queryForList("""
                 SELECT version FROM flyway_schema_history
-                WHERE version IN ('6', '7', '8', '9')
+                WHERE version IN ('6', '7', '8', '9', '10')
                 ORDER BY installed_rank
-                """, String.class)).containsExactly("6", "7", "8", "9");
+                """, String.class)).containsExactly("6", "7", "8", "9", "10");
 
         var publisher = new EventOutboxPublisher(
                 jdbc, kafka, PUBLISHED_TOPIC, "event-it-closed-" + SUFFIX, "event-it-updated-" + SUFFIX
@@ -338,6 +338,52 @@ class EventCancellationSagaIntegrationTest {
             assertThat(mapper.writeValueAsString(publicEvent)).doesNotContain("\"sub\"");
 
             var executor = Executors.newFixedThreadPool(2);
+            List<Long> publishRaceReference = new TransactionTemplate(transactionManager)
+                    .execute(status -> {
+                        var venue = new Venue("Publish race " + SUFFIX, "Old address", "City", 30);
+                        entityManager.persist(venue);
+                        entityManager.flush();
+                        return List.of(venue.getId());
+                    });
+            Instant publishRaceStart = Instant.now().plus(7, ChronoUnit.DAYS);
+            var publishRaceDraft = eventService.createDraftResponse(new CreateEventRequest(
+                    "Publish race event", "Description",
+                    publicReferences.get(0), publishRaceReference.getFirst(),
+                    publishRaceStart, publishRaceStart.plus(2, ChronoUnit.HOURS), null,
+                    List.of(new CreateEventRequest.TicketTierRequest(
+                            "Standard", new BigDecimal("10"), "MAD", 10
+                    ))
+            ), "organizer");
+            var publishReady = new CountDownLatch(2);
+            var publishGate = new CountDownLatch(1);
+            try {
+                var publish = executor.submit(() -> attemptConcurrent(
+                        publishReady, publishGate,
+                        () -> eventService.publish(publishRaceDraft.id(), "organizer", false)
+                ));
+                var updateVenue = executor.submit(() -> attemptConcurrent(
+                        publishReady, publishGate,
+                        () -> eventReferenceController.updateVenue(
+                                publishRaceReference.getFirst(),
+                                new CreateVenueRequest(
+                                        "Publish race updated " + SUFFIX,
+                                        "New address", "New city", 30
+                                ),
+                                adminRequest()
+                        )
+                ));
+                assertThat(publishReady.await(10, TimeUnit.SECONDS)).isTrue();
+                publishGate.countDown();
+                assertThat(publish.get(20, TimeUnit.SECONDS)).isTrue();
+                boolean venueUpdated = updateVenue.get(20, TimeUnit.SECONDS);
+                var publishedAfterRace = eventService.getPublishedEvent(publishRaceDraft.id());
+                assertThat(publishedAfterRace.venue().name()).isEqualTo(
+                        venueUpdated ? "Publish race updated " + SUFFIX : "Publish race " + SUFFIX
+                );
+            } finally {
+                publishGate.countDown();
+            }
+
             var ready = new CountDownLatch(2);
             var startGate = new CountDownLatch(1);
             try {
@@ -355,7 +401,8 @@ class EventCancellationSagaIntegrationTest {
                         ready, startGate,
                         () -> eventReferenceController.updateVenue(
                                 publicReferences.get(1),
-                                new CreateVenueRequest("Public hall updated", "Address", "City", 80)
+                                new CreateVenueRequest("Public hall updated", "Address", "City", 80),
+                                adminRequest()
                         )
                 ));
                 assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
@@ -364,6 +411,49 @@ class EventCancellationSagaIntegrationTest {
                         .isNotEqualTo(venueUpdate.get(20, TimeUnit.SECONDS));
             } finally {
                 startGate.countDown();
+            }
+
+            List<Long> moveTarget = new TransactionTemplate(transactionManager).execute(status -> {
+                var venue = new Venue("Move target " + SUFFIX, "Original address", "City", 100);
+                entityManager.persist(venue);
+                entityManager.flush();
+                return List.of(venue.getId());
+            });
+            var moveReady = new CountDownLatch(2);
+            var moveGate = new CountDownLatch(1);
+            try {
+                var moveEvent = executor.submit(() -> attemptConcurrent(
+                        moveReady, moveGate,
+                        () -> eventService.updateSchedule(
+                                publicDraft.id(),
+                                new com.ticketflow.eventservice.dto.UpdateEventScheduleRequest(
+                                        publicStart, publicStart.plus(2, ChronoUnit.HOURS),
+                                        moveTarget.getFirst()
+                                ),
+                                "organizer", false, UUID.randomUUID().toString()
+                        )
+                ));
+                var updateTarget = executor.submit(() -> attemptConcurrent(
+                        moveReady, moveGate,
+                        () -> eventReferenceController.updateVenue(
+                                moveTarget.getFirst(),
+                                new CreateVenueRequest(
+                                        "Move target updated " + SUFFIX,
+                                        "Updated address", "Updated city", 100
+                                ),
+                                adminRequest()
+                        )
+                ));
+                assertThat(moveReady.await(10, TimeUnit.SECONDS)).isTrue();
+                moveGate.countDown();
+                assertThat(moveEvent.get(20, TimeUnit.SECONDS)).isTrue();
+                boolean targetUpdated = updateTarget.get(20, TimeUnit.SECONDS);
+                assertThat(eventService.getPublishedEvent(publicDraft.id()).venue().name())
+                        .isEqualTo(targetUpdated
+                                ? "Move target updated " + SUFFIX
+                                : "Move target " + SUFFIX);
+            } finally {
+                moveGate.countDown();
                 executor.shutdownNow();
             }
             Integer venueCapacity = jdbc.queryForObject(
@@ -388,6 +478,7 @@ class EventCancellationSagaIntegrationTest {
         if (!startGate.await(10, TimeUnit.SECONDS)) {
             throw new AssertionError("Concurrent operation was not released.");
         }
+
         try {
             action.run();
             return true;
@@ -397,6 +488,12 @@ class EventCancellationSagaIntegrationTest {
             }
             throw error;
         }
+    }
+
+    private jakarta.servlet.http.HttpServletRequest adminRequest() {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.setUserPrincipal(() -> "event-it-admin");
+        return request;
     }
 
     private void assertEnvelope(ConsumerRecord<String, String> record, String type, UUID eventId)

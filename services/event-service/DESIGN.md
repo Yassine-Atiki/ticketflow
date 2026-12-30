@@ -18,8 +18,9 @@ Relations : Event N—1 Category, Event N—1 Venue, Event 1—N TicketTier.
 ## Statuts et transitions
 - DRAFT → PUBLISHED (publication)
 - PUBLISHED → CLOSED (fermeture)
-- PUBLISHED → CANCELLATION_PENDING → CANCELLED (annulation Saga activée)
+- PUBLISHED ou CLOSED avant le début → CANCELLATION_PENDING → CANCELLED (annulation Saga activée)
 - PUBLISHED → CANCELLED (annulation directe lorsque la Saga est désactivée)
+- CLOSED avant le début → CANCELLED (annulation directe lorsque la Saga est désactivée)
 - DRAFT → supprimé (seul cas de suppression)
 
 Toute autre transition est refusée (409).
@@ -30,6 +31,10 @@ Toute autre transition est refusée (409).
 - Prix ≥ 0, capacité > 0, availableCapacity jamais négative ni supérieure à totalCapacity.
 - Un événement non PUBLISHED ou archivé n'est plus réservable.
 - Seuls les événements PUBLISHED et non archivés apparaissent dans le catalogue public.
+- Le nom, l'adresse et la ville d'un lieu ne peuvent pas être modifiés lorsqu'un
+  événement PUBLISHED ou CLOSED non terminé l'utilise. Publication et déplacement
+  d'événement prennent le même verrou de lieu; la capacité reste soumise à ses
+  contrôles de quota.
 - La fiche publique expose `organizerDisplayName` et `attendanceInstructions`, jamais le `sub` Keycloak.
 - Création/modification réservées aux rôles ORGANIZER et ADMIN ; l'identité vient du JWT.
 - L'archivage conserve le statut; il est permis après la fin d'un événement CLOSED ou après finalisation de la Saga d'un événement CANCELLED.
@@ -133,7 +138,8 @@ essai); les messages invalides ou épuisés sont dirigés vers le DLT configuré
 ## API publiques via Gateway et échanges internes
 
 - Frontend : Gateway 8080, route centrale `event-service` vers `lb://event-service`,
-  uniquement `/api/v1/events/**`, `/api/v1/categories/**`, `/api/v1/venues/**`.
+  `/api/v1/events/**`, `/api/v1/organizer/events/**`,
+  `/api/v1/categories/**`, `/api/v1/venues/**`.
   Les routes existantes sont conservées et le filtre ajoute X-Served-By: api-gateway.
 - Booking : accès direct via OpenFeign et Eureka à Event Service ; les chemins
   `/api/v1/internal/events/**` ne sont pas routés par cette route publique.
@@ -154,8 +160,13 @@ essai (délai par défaut 3000 ms) et le DLT configuré.
 
 ## Audit, données publiques et archivage
 
-`EventAudit` (V6) enregistre acteur, action, ressource, horodatage, correlationId
-et valeurs avant/après dans la même transaction métier; un rollback annule aussi
-l'audit et aucun JWT n'est stocké. V7 ajoute `organizerDisplayName` et
+`EventAudit` (V6, étendu en V10) enregistre acteur, action, ressource, horodatage,
+correlationId et valeurs avant/après dans la même transaction métier; un rollback
+annule aussi l'audit et aucun JWT n'est stocké. V10 convertit les UUID existants
+en texte afin de conserver les traces tout en acceptant aussi les identifiants
+numériques de catégories et de lieux. V7 ajoute `organizerDisplayName` et
 `attendanceInstructions`; le `sub` sert uniquement au contrôle de propriété. V9
 ajoute `archivedAt` sans remplacer le statut métier. V8 persiste la Saga Event.
+Les événements CLOSED peuvent être annulés avant le début. Un CANCELLED historique
+sans Saga terminée ni trace d'audit complète de sa transition n'a pas de preuve
+durable de finalisation et reste non archivable.

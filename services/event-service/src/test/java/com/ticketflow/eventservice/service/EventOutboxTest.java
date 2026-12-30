@@ -274,6 +274,20 @@ class EventOutboxTest {
             ReflectionTestUtils.setField(service, "cancellationSagaEnabled", previousFlag);
         }
     }
+
+    @Test
+    void cancelsClosedEventBeforeStartWithoutEnablingSagaByDefault() {
+        UUID id = draft();
+        service.publish(id, "org", false);
+        service.close(id, "org", false);
+
+        assertThat(service.cancel(id, "org", false).status()).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_cancellation_saga WHERE event_id = ?",
+                Integer.class, id
+        )).isZero();
+    }
+
     @Test
     void cancellationCompletionChecksIdentityAndPublishesOnlyOneFinalMessage() {
         UUID id = draft();
@@ -379,6 +393,43 @@ class EventOutboxTest {
                     SELECT COUNT(*) FROM event_outbox
                     WHERE aggregate_id = ? AND event_type = 'EventCancelled'
                     """, Integer.class, id)).isEqualTo(1);
+        } finally {
+            ReflectionTestUtils.setField(service, "cancellationSagaEnabled", previousFlag);
+        }
+    }
+
+    @Test
+    void closedEventCancellationSagaWaitsForExistingHoldRelease() {
+        UUID id = draft();
+        var published = service.publish(id, "org", false, "corr-p");
+        UUID tierId = published.tiers().getFirst().id();
+        UUID bookingId = UUID.randomUUID();
+        capacityService.reserve(id, new CapacityRequest(
+                bookingId, List.of(new CapacityRequest.CapacityLine(tierId, 1))
+        ));
+        service.close(id, "org", false, "corr-c");
+
+        Object previousFlag = ReflectionTestUtils.getField(service, "cancellationSagaEnabled");
+        ReflectionTestUtils.setField(service, "cancellationSagaEnabled", true);
+        try {
+            assertThat(service.cancel(id, "org", false).status())
+                    .isEqualTo("CANCELLATION_PENDING");
+            var saga = jdbc.queryForMap("""
+                    SELECT cancellation_id, correlation_id
+                    FROM event_cancellation_saga
+                    WHERE event_id = ?
+                    """, id);
+            UUID cancellationId = UUID.fromString(saga.get("cancellation_id").toString());
+            String correlationId = (String) saga.get("correlation_id");
+
+            assertThatThrownBy(() ->
+                    service.completeCancellation(id, cancellationId, correlationId))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("retenues");
+
+            capacityService.release(id, bookingId);
+            service.completeCancellation(id, cancellationId, correlationId);
+            assertThat(service.getNotificationSnapshot(id).status()).isEqualTo("CANCELLED");
         } finally {
             ReflectionTestUtils.setField(service, "cancellationSagaEnabled", previousFlag);
         }
@@ -564,7 +615,7 @@ class EventOutboxTest {
         assertThat(service.getManagedEvent(id, "org", false).archivedAt()).isEqualTo(archived.archivedAt());
         assertThat(service.getNotificationSnapshot(id)).isNotNull();
         assertThatThrownBy(() -> service.getPublishedEvent(id)).isInstanceOf(ResponseStatusException.class);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM event_audit_log WHERE resource_id = ? AND action = 'EVENT_ARCHIVE'", Integer.class, id)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM event_audit_log WHERE resource_id = ? AND action = 'EVENT_ARCHIVE'", Integer.class, id.toString())).isEqualTo(1);
 
     }
     @Test
@@ -579,6 +630,22 @@ class EventOutboxTest {
         assertThatThrownBy(() -> service.archive(id, "org", false, null)).isInstanceOfSatisfying(ResponseStatusException.class, error -> assertThat(error.getStatusCode().value()).isEqualTo(409));
 
     }
+
+    @Test
+    void archivesDirectlyCancelledEventWithDurableCancellationAudit() {
+        UUID id = draft();
+        service.publish(id, "org", false);
+        service.cancel(id, "org", false);
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_cancellation_saga WHERE event_id = ?",
+                Integer.class, id
+        )).isZero();
+        var archived = service.archive(id, "org", false, null);
+        assertThat(archived.status()).isEqualTo("CANCELLED");
+        assertThat(archived.archivedAt()).isNotNull();
+    }
+
     @Test
     void archivesCancelledOnlyAfterSagaCompletion() {
         UUID id = draft();

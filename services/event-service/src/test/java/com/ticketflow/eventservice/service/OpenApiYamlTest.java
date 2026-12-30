@@ -20,6 +20,11 @@ class OpenApiYamlTest {
             Map<?, ?> root = new Yaml(new SafeConstructor(options)).load(in);
             assertThat(root.get("paths")).isInstanceOf(Map.class);
             Map<?, ?> paths = (Map<?, ?>) root.get("paths");
+            assertThat(paths.get("/api/v1/organizer/events")).isInstanceOf(Map.class);
+            assertThat(paths.get("/api/v1/organizer/events/{id}")).isInstanceOf(Map.class);
+            Map<?, ?> organizerDetail = (Map<?, ?>) paths.get("/api/v1/organizer/events/{id}");
+            assertThat(organizerDetail.containsKey("get")).isTrue();
+            assertThat(organizerDetail.containsKey("put")).isTrue();
             assertThat(paths.get("/api/v1/categories")).isInstanceOf(Map.class);
             Map<?, ?> categories = (Map<?, ?>) paths.get("/api/v1/categories");
             assertThat(categories.containsKey("get")).isTrue();

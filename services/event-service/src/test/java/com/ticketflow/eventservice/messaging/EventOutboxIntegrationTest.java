@@ -7,6 +7,7 @@ import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationVersion;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -41,7 +42,21 @@ class EventOutboxIntegrationTest {
              var consumer = new KafkaConsumer<String, String>(Map.of("bootstrap.servers", broker, "group.id", "event-it-" + suffix, "key.deserializer", "org.apache.kafka.common.serialization.StringDeserializer", "value.deserializer", "org.apache.kafka.common.serialization.StringDeserializer", "auto.offset.reset", "earliest", "enable.auto.commit", false))) {
             try {
                 admin.createTopics(List.of(new NewTopic(pub, 1, (short) 1), new NewTopic(close, 1, (short) 1))).all().get(20, TimeUnit.SECONDS);
-                Flyway.configure().dataSource(db).locations("classpath:db/migration").load().migrate();
+                Flyway.configure().dataSource(db).locations("classpath:db/migration")
+                        .target(MigrationVersion.fromVersion("9")).load().migrate();
+                UUID historicalResource = UUID.randomUUID();
+                jdbc.update("""
+                        INSERT INTO event_audit_log
+                            (id, actor, action, resource_id, occurred_at, correlation_id)
+                        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
+                        """, UUID.randomUUID(), "legacy-actor", "EVENT_CREATE",
+                        historicalResource, "legacy-correlation");
+                Flyway.configure().dataSource(db).locations("classpath:db/migration")
+                        .load().migrate();
+                assertThat(jdbc.queryForObject(
+                        "SELECT resource_id FROM event_audit_log WHERE resource_id = ?",
+                        String.class, historicalResource.toString()
+                )).isEqualTo(historicalResource.toString());
                 var tx = new TransactionTemplate(new DataSourceTransactionManager(db));
                 var writer = new EventOutboxWriter(jdbc, JsonMapper.builder().build());
                 UUID aggregate = UUID.randomUUID();

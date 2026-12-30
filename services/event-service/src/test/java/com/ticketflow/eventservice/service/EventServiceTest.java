@@ -229,6 +229,68 @@ class EventServiceTest {
                         }))
                 .andExpect(status().isConflict());
     }
+
+    @Test
+    void archiveRequiresOwnerOrAdminAndAuthenticatedRequest() throws Exception {
+        UUID ownerEventId = createEndedClosedEvent("organisateur-test");
+        UUID adminEventId = createEndedClosedEvent("autre-proprietaire");
+        var mvc = MockMvcBuilders
+                .standaloneSetup(new EventController(eventService))
+                .setControllerAdvice(new com.ticketflow.eventservice.controller.EventErrors())
+                .build();
+        String route = "/api/v1/events/{id}/archive";
+
+        mvc.perform(patch(route, ownerEventId))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(patch(route, ownerEventId)
+                        .principal(() -> "autre-organisateur")
+                        .with(request -> {
+                            request.addUserRole("ORGANIZER");
+                            return request;
+                        }))
+                .andExpect(status().isForbidden());
+        mvc.perform(patch(route, ownerEventId)
+                        .principal(() -> "organisateur-test")
+                        .with(request -> {
+                            request.addUserRole("ORGANIZER");
+                            return request;
+                        }))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.archivedAt").isNotEmpty());
+        mvc.perform(patch(route, adminEventId)
+                        .principal(() -> "admin-sub")
+                        .with(request -> {
+                            request.addUserRole("ADMIN");
+                            return request;
+                        }))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.archivedAt").isNotEmpty());
+    }
+
+    private UUID createEndedClosedEvent(String owner) {
+        Category category = new Category("Archive " + UUID.randomUUID(), "test");
+        Venue venue = new Venue("Archive Hall", "address", "city", 100);
+        entityManager.persist(category);
+        entityManager.persist(venue);
+        Instant start = Instant.now().plus(7, ChronoUnit.DAYS);
+        UUID id = eventService.createDraft(
+                "Archive test", null, category.getId(), venue.getId(), start,
+                start.plus(2, ChronoUnit.HOURS), null, owner
+        );
+        ajouterTarif(id, "80");
+        eventService.publish(id, owner, false);
+        eventService.close(id, owner, false);
+        entityManager.flush();
+        entityManager.createNativeQuery("""
+                UPDATE event SET start_date = :startDate, end_date = :endDate WHERE id = :id
+                """)
+                .setParameter("startDate", java.sql.Timestamp.from(Instant.now().minus(2, ChronoUnit.DAYS)))
+                .setParameter("endDate", java.sql.Timestamp.from(Instant.now().minus(1, ChronoUnit.DAYS)))
+                .setParameter("id", id)
+                .executeUpdate();
+        entityManager.clear();
+        return id;
+    }
     @Test
     void enregistreLeStatutClosedEnBase() throws Exception {
         Category category = new Category("Musique", "Concerts");

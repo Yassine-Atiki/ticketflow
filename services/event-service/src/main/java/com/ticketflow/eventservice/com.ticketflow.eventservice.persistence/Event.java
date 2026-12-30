@@ -152,8 +152,8 @@ public class Event {
     }
 
     public void requestCancellation() {
-        if (!"PUBLISHED".equals(status)) {
-            throw new IllegalStateException("Only a published event can be cancelled.");
+        if (!isCancellable()) {
+            throw new IllegalStateException("Only a published event or a not-yet-started closed event can be cancelled.");
         }
         status = "CANCELLATION_PENDING";
         markBusinessChange();
@@ -168,14 +168,19 @@ public class Event {
     }
 
     public void cancel() {
-        if (!"PUBLISHED".equals(status)) {
+        if (!isCancellable()) {
             throw new IllegalStateException(
-                    "Seul un événement publié peut être annulé."
+                    "Seul un événement publié ou un événement fermé avant son début peut être annulé."
             );
         }
 
         status = "CANCELLED";
         markBusinessChange();
+    }
+
+    private boolean isCancellable() {
+        return "PUBLISHED".equals(status)
+                || ("CLOSED".equals(status) && startDate.isAfter(Instant.now()));
     }
     public void updateDraft(
             String title, String description, String imageUrl,

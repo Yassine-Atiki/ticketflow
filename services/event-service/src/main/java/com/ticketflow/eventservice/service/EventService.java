@@ -72,14 +72,15 @@ public class EventService {
             String createdBy
     ) {
         return saveDraft(title, description, categoryId, venueId, startDate, endDate,
-                            imageUrl, createdBy, 0L, null, null).getId();
+                            imageUrl, createdBy, 0L, null, null, null).getId();
     }
 
 
     private Event saveDraft(
             String title, String description, Long categoryId, Long venueId,
             Instant startDate, Instant endDate, String imageUrl, String createdBy,
-            long totalTicketCapacity, String organizerDisplayName, String attendanceInstructions
+            long totalTicketCapacity, String organizerDisplayName,
+            String attendanceInstructions, String correlationId
     ) {
         if (title == null || title.isBlank() || title.length() > 255) {
             throw new IllegalArgumentException("Le titre doit contenir entre 1 et 255 caractères.");
@@ -127,7 +128,7 @@ public class EventService {
         event.setPublicInfo(organizerDisplayName, attendanceInstructions);
 
         Event saved = eventRepository.save(event);
-        audit.success("EVENT_CREATE", saved.getId(), createdBy, null, null, EventAudit.eventState(saved));
+        audit.success("EVENT_CREATE", saved.getId(), createdBy, correlationId, null, EventAudit.eventState(saved));
         return saved;
     }
 
@@ -138,6 +139,7 @@ public class EventService {
 
     @Transactional
     public EventResponse createDraftResponse(CreateEventRequest request, String createdBy) {
+        String correlationId = EventAudit.correlationId(null);
         long totalTicketCapacity = request.tiers() == null
                 ? 0L
                 : request.tiers().stream()
@@ -147,7 +149,8 @@ public class EventService {
         Event event = saveDraft(
                 request.title(), request.description(), request.categoryId(), request.venueId(),
                 request.startDate(), request.endDate(), request.imageUrl(), createdBy,
-                totalTicketCapacity, request.organizerDisplayName(), request.attendanceInstructions()
+                totalTicketCapacity, request.organizerDisplayName(), request.attendanceInstructions(),
+                correlationId
         );
 
         List<EventResponse.TicketTierResponse> tiers = new ArrayList<>();
@@ -157,6 +160,10 @@ public class EventService {
                         event, input.name(), input.price(), input.currency(), input.totalCapacity()
                 );
                 entityManager.persist(tier);
+                audit.success(
+                        "TIER_CREATE", tier.getId(), createdBy, correlationId,
+                        null, EventAudit.tierState(tier)
+                );
                 tiers.add(new EventResponse.TicketTierResponse(
                         tier.getId(), tier.getName(), tier.getPrice(), tier.getCurrency(),
                         tier.getTotalCapacity(), tier.getAvailableCapacity()
@@ -196,6 +203,7 @@ public class EventService {
     @Transactional
     public EventResponse publish(UUID eventId, String username, boolean admin, String correlationId) {
         return changeStatus(eventId, username, admin, event -> {
+            lockVenue(event.getVenue().getId());
             if ("DRAFT".equals(event.getStatus()) && findTierResponses(eventId).isEmpty()) {
                 throw new ResponseStatusException(
                         HttpStatus.UNPROCESSABLE_CONTENT,
@@ -367,7 +375,9 @@ public class EventService {
         boolean sagaCompleted = "CANCELLED".equals(event.getStatus()) &&
                 ((Number) entityManager.createNativeQuery("SELECT COUNT(*) FROM event_cancellation_saga WHERE event_id = :id AND completed_at IS NOT NULL")
                         .setParameter("id", eventId).getSingleResult()).longValue() == 1;
-        if (event.getArchivedAt() != null || (!closedAndEnded && !sagaCompleted)) {
+        boolean cancellationAudited = "CANCELLED".equals(event.getStatus())
+                && !sagaCompleted && audit.hasCancellationCompletionEvidence(eventId);
+        if (event.getArchivedAt() != null || (!closedAndEnded && !sagaCompleted && !cancellationAudited)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Event cannot be archived");
         }
         Map<String, Object> before = EventAudit.eventState(event);
@@ -446,15 +456,8 @@ public class EventService {
             }
 
             var oldVenue = event.getVenue();
-                   var venue = entityManager.find(
-                    Venue.class, request.venueId(), LockModeType.PESSIMISTIC_WRITE
-            );
-            if (venue == null) {
-                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Lieu introuvable.");
-            }
-
-
-            entityManager.refresh(venue, LockModeType.PESSIMISTIC_WRITE);
+            var lockedVenues = lockVenues(oldVenue.getId(), request.venueId());
+            var venue = lockedVenues.get(request.venueId());
             Map<String, Object> changes = new LinkedHashMap<>();
 
             if (!event.getStartDate().equals(request.startDate())) {
@@ -654,12 +657,8 @@ public class EventService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Catégorie introuvable.");
         }
 
-        Venue venue = entityManager.find(
-                Venue.class, request.venueId(), LockModeType.PESSIMISTIC_WRITE
-        );
-        if (venue == null) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Lieu introuvable.");
-        }
+        Venue venue = lockVenues(event.getVenue().getId(), request.venueId())
+                .get(request.venueId());
 
         var tiers = findTierResponses(eventId);
         long totalTicketCapacity = tiers.stream()
@@ -683,6 +682,30 @@ event.setPublicInfo(request.organizerDisplayName(), request.attendanceInstructio
 
         audit.success("EVENT_UPDATE", eventId, actorId, null, before, EventAudit.eventState(event));
         return toResponse(event, tiers);
+    }
+
+    private Venue lockVenue(Long venueId) {
+        return lockVenues(venueId).get(venueId);
+    }
+
+    private Map<Long, Venue> lockVenues(Long... venueIds) {
+        Map<Long, Venue> locked = new HashMap<>();
+        java.util.Arrays.stream(venueIds)
+                .distinct()
+                .sorted()
+                .forEach(id -> {
+                    Venue venue = entityManager.find(
+                            Venue.class, id, LockModeType.PESSIMISTIC_WRITE
+                    );
+                    if (venue == null) {
+                        throw new ResponseStatusException(
+                                HttpStatus.NOT_FOUND, "Lieu introuvable."
+                        );
+                    }
+                    entityManager.refresh(venue, LockModeType.PESSIMISTIC_WRITE);
+                    locked.put(id, venue);
+                });
+        return locked;
     }
     @Transactional
     public EventResponse.TicketTierResponse addDraftTier(

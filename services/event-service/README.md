@@ -80,10 +80,19 @@ des billets restent asynchrones. Le test d'intégration Event envoie un message
 Booking simulé conforme; il ne valide pas le parcours collectif avec les vrais
 services Booking, Payment, Ticket et Notification.
 
-`EventAudit` (migration V6) est écrit dans la transaction métier; un rollback
-annule également la trace et aucun JWT n'est stocké. La migration V7 ajoute
+`EventAudit` (migration V6, étendue par V10) est écrit dans la transaction métier;
+un rollback annule également la trace et aucun JWT n'est stocké. Les identifiants
+de ressource comprennent les UUID et les identifiants numériques des catégories
+et des lieux. La migration V7 ajoute
 `organizerDisplayName` et `attendanceInstructions` à la fiche publique sans
 exposer le `sub` Keycloak. L'archivage (V9) conserve le statut; un événement
 archivé sort du catalogue public et ne peut plus recevoir de nouvelles réservations.
+Un événement CLOSED peut être annulé avant son début; l'archivage des événements
+CANCELLED exige une Saga terminée ou une trace d'audit durable de la transition.
+Un événement historique CANCELLED sans preuve durable reste protégé contre
+l'archivage.
+Le nom, l'adresse et la ville d'un lieu ne peuvent pas changer lorsqu'il est
+utilisé par un événement PUBLISHED ou un événement CLOSED non terminé; la capacité
+reste modifiable selon ses validations métier.
 Les tests d'intégration PostgreSQL/Kafka sont opt-in avec `EVENT_OUTBOX_IT=true`,
 `EVENT_IT_JDBC`, `EVENT_IT_USER`, `EVENT_IT_PASSWORD` et `EVENT_IT_BROKER`.

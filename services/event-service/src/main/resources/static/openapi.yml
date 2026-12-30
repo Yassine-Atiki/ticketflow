@@ -32,7 +32,7 @@ security:
 paths:
   /api/v1/events/{id}/schedule:
     patch:
-      summary: Modifier les dates et le lieu d'un événement publié
+      summary: Modifier les dates et le lieu d'un événement publié ou fermé avant son début
       operationId: updateEventSchedule
       security:
         - bearerAuth: [ ]
@@ -81,7 +81,7 @@ paths:
         '404':
           description: Événement ou lieu introuvable
         '409':
-          description: Événement non publié ou capacité du nouveau lieu insuffisante
+          description: État incompatible, planning déjà commencé ou capacité insuffisante
   /api/v1/events:
     post:
       tags: [Events]
@@ -175,7 +175,7 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-    /api/v1/organizer/events/{id}:
+  /api/v1/organizer/events/{id}:
       get:
         tags: [ Events ]
         operationId: getManagedEvent
@@ -205,11 +205,17 @@ paths:
       put:
         tags: [ Events ]
         operationId: updateManagedDraft
-        summary: Modifier un brouillon
+        summary: Modifier un événement administrable
         description: >
-          Le propriétaire ou un ADMIN peut modifier un événement au statut DRAFT.
-          Les tarifs existants sont conservés. Une description ou une image
-          omise est effacée.
+          Le propriétaire ou un ADMIN peut modifier un brouillon. Après publication,
+          la catégorie et le nom public de l'organisateur ne peuvent plus changer;
+          la requête doit conserver la catégorie et le nom public existants; les
+          dates, le lieu, le titre, la description, l'image et les consignes
+          peuvent être mis à jour tant que l'événement est publié. Pour un événement
+          fermé, cette opération est refusée; utilisez PATCH /schedule pour modifier
+          les dates et le lieu avant le début.
+          Les tarifs existants sont conservés. Une description ou une image omise
+          est effacée.
         security:
           - bearerAuth: [ ]
         parameters:
@@ -232,9 +238,11 @@ paths:
                   venueId: { type: integer, format: int64, minimum: 1 }
                   startDate: { type: string, format: date-time }
                   endDate: { type: string, format: date-time }
+                  organizerDisplayName: { type: string, nullable: true, maxLength: 255 }
+                  attendanceInstructions: { type: string, nullable: true }
         responses:
           '200':
-            description: Brouillon modifié
+            description: Brouillon ou événement publié modifié
             content:
               application/json:
                 schema:
@@ -245,7 +253,7 @@ paths:
           '404':
             description: Événement inexistant ou inaccessible, catégorie ou lieu introuvable
           '409':
-            description: Événement hors brouillon ou capacité du lieu insuffisante
+            description: État incompatible, catégorie ou nom public modifié après publication, date ou capacité invalide
           '422':
             description: Date de début passée ou date de fin non postérieure au début
   /api/v1/events/{id}:
@@ -341,10 +349,12 @@ paths:
       summary: Demander l'annulation d'un événement
       description: |
         La Saga est désactivée par défaut (`event.cancellation.enabled=false`).
-        Dans ce mode, l'événement passe de PUBLISHED à CANCELLED si aucune retenue
-        n'est active; une retenue active entraîne HTTP 409.
+        Dans ce mode, un événement PUBLISHED passe à CANCELLED; un événement
+        CLOSED peut aussi être annulé avant son début. Aucune retenue ne doit
+        rester active, sinon HTTP 409.
 
-        Lorsque la Saga est activée, l'événement passe à CANCELLATION_PENDING,
+        Lorsque la Saga est activée, un événement PUBLISHED ou CLOSED avant son
+        début passe à CANCELLATION_PENDING,
         refuse les nouvelles retenues et publie `EventCancellationRequested` via
         l'outbox. Event le passe à CANCELLED après réception d'un
         `BookingEventCancellationCompleted` v1 dont les identifiants correspondent
@@ -374,7 +384,10 @@ paths:
       summary: Archiver un événement
       description: >
         Réservé au propriétaire ou à un ADMIN. L'archivage est permis pour un
-        événement CLOSED après sa fin ou CANCELLED après finalisation de la Saga.
+        événement CLOSED après sa fin ou CANCELLED dont la finalisation est
+        attestée par une Saga terminée ou par une trace d'audit complète de la
+        transition vers CANCELLED. Un historique sans preuve durable reste non
+        archivable.
         Le statut métier est conservé; l'événement disparaît du catalogue public
         et les nouvelles réservations sont refusées. Les accès historiques
         autorisés restent disponibles.
@@ -385,6 +398,8 @@ paths:
           required: false
           schema:
             type: string
+      security:
+        - bearerAuth: [ ]
       responses:
         '200':
           description: Evenement archive
@@ -592,7 +607,10 @@ paths:
       description: >
         Réservé au rôle ADMIN. Une capacité renseignée doit couvrir le quota
         total de billets de chaque événement associé. Une capacité omise
-        devient non renseignée.
+        devient non renseignée. Le nom, l'adresse ou la ville ne peuvent pas
+        changer si le lieu est utilisé par un événement PUBLISHED ou un
+        événement CLOSED non terminé; modifier uniquement la capacité reste
+        permis si le quota de billets est respecté.
       security:
         - bearerAuth: [ ]
       parameters:
@@ -620,7 +638,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: Capacité insuffisante pour un événement associé
+          description: Lieu utilisé par un événement actif ou capacité inférieure au quota d'un événement
   /api/v1/internal/events/{eventId}/notification-snapshot:
     get:
       tags: [Internal]

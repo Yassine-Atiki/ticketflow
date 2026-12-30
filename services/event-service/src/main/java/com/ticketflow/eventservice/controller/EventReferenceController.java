@@ -20,11 +20,16 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import com.ticketflow.eventservice.dto.CreateVenueRequest;
 import com.ticketflow.eventservice.persistence.VenueRepository;
+import com.ticketflow.eventservice.service.EventAudit;
 import java.net.URI;
 import jakarta.persistence.LockModeType;
 import org.springframework.transaction.annotation.Transactional;
 
+import jakarta.servlet.http.HttpServletRequest;
+import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1")
@@ -33,15 +38,18 @@ public class EventReferenceController {
     private final EntityManager entityManager;
     private final CategoryRepository categoryRepository;
     private final VenueRepository venueRepository;
+    private final EventAudit audit;
 
     public EventReferenceController(
             EntityManager entityManager,
             CategoryRepository categoryRepository,
-            VenueRepository VenueRepository
+            VenueRepository venueRepository,
+            EventAudit audit
     ) {
         this.entityManager = entityManager;
         this.categoryRepository = categoryRepository;
-        this.venueRepository = VenueRepository;
+        this.venueRepository = venueRepository;
+        this.audit = audit;
     }
 
     @GetMapping("/categories")
@@ -59,10 +67,13 @@ public class EventReferenceController {
                 ))
                 .toList();
     }
+    @Transactional
     @PostMapping("/categories")
     public ResponseEntity<CategorySummary> createCategory(
-            @Valid @RequestBody CreateCategoryRequest request
+            @Valid @RequestBody CreateCategoryRequest request,
+            HttpServletRequest httpRequest
     ) {
+        String actor = requireActor(httpRequest);
         String name = request.name().strip();
         Category category;
 
@@ -82,15 +93,30 @@ public class EventReferenceController {
         var response = new CategorySummary(
                 category.getId(), category.getName(), category.getDescription()
         );
+        audit.success(
+                "CATEGORY_CREATE", category.getId().toString(), actor,
+                httpRequest.getHeader("X-Correlation-Id"), null,
+                state("name", category.getName(), "description", category.getDescription())
+        );
         return ResponseEntity.created(URI.create("/api/v1/categories/" + category.getId()))
                 .body(response);
     }
+    @Transactional
     @PutMapping("/categories/{id}")
     public CategorySummary updateCategory(
             @PathVariable Long id,
-            @Valid @RequestBody CreateCategoryRequest request
+            @Valid @RequestBody CreateCategoryRequest request,
+            HttpServletRequest httpRequest
     ) {
+        String actor = requireActor(httpRequest);
         String name = request.name().strip();
+        Category current = categoryRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Catégorie introuvable."
+                ));
+        Map<String, Object> before = state(
+                "name", current.getName(), "description", current.getDescription()
+        );
         int updatedRows;
 
         try {
@@ -110,6 +136,11 @@ public class EventReferenceController {
             );
         }
 
+        audit.success(
+                "CATEGORY_UPDATE", id.toString(), actor,
+                httpRequest.getHeader("X-Correlation-Id"), before,
+                state("name", name, "description", request.description())
+        );
         return new CategorySummary(id, name, request.description());
     }
 
@@ -130,10 +161,13 @@ public class EventReferenceController {
                 ))
                 .toList();
     }
+    @Transactional
     @PostMapping("/venues")
     public ResponseEntity<VenueSummary> createVenue(
-            @Valid @RequestBody CreateVenueRequest request
+            @Valid @RequestBody CreateVenueRequest request,
+            HttpServletRequest httpRequest
     ) {
+        String actor = requireActor(httpRequest);
         Venue venue = venueRepository.save(new Venue(
                 request.name().strip(),
                 request.address().strip(),
@@ -148,6 +182,11 @@ public class EventReferenceController {
                 venue.getCity(),
                 venue.getCapacity()
         );
+        audit.success(
+                "VENUE_CREATE", venue.getId().toString(), actor,
+                httpRequest.getHeader("X-Correlation-Id"), null,
+                venueState(venue)
+        );
 
         return ResponseEntity.created(URI.create("/api/v1/venues/" + venue.getId()))
                 .body(response);
@@ -156,11 +195,39 @@ public class EventReferenceController {
     @PutMapping("/venues/{id}")
     public VenueSummary updateVenue(
             @PathVariable Long id,
-            @Valid @RequestBody CreateVenueRequest request
+            @Valid @RequestBody CreateVenueRequest request,
+            HttpServletRequest httpRequest
     ) {
+        String actor = requireActor(httpRequest);
         Venue venue = entityManager.find(Venue.class, id, LockModeType.PESSIMISTIC_WRITE);
         if (venue == null) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Lieu introuvable.");
+        }
+
+        Map<String, Object> before = venueState(venue);
+        String name = request.name().strip();
+        String address = request.address().strip();
+        String city = request.city().strip();
+        boolean locationChanged = !venue.getName().equals(name)
+                || !venue.getAddress().equals(address)
+                || !venue.getCity().equals(city);
+        if (locationChanged) {
+            long activeEvents = entityManager.createQuery("""
+                    select count(event.id)
+                    from Event event
+                    where event.venue.id = :venueId
+                      and (event.status = 'PUBLISHED'
+                           or (event.status = 'CLOSED' and event.endDate > :now))
+                    """, Long.class)
+                    .setParameter("venueId", id)
+                    .setParameter("now", Instant.now())
+                    .getSingleResult();
+            if (activeEvents > 0) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Le nom, l’adresse ou la ville d’un lieu utilisé par un événement actif ne peut pas être modifié."
+                );
+            }
         }
 
         Integer capacity = request.capacity();
@@ -187,12 +254,16 @@ public class EventReferenceController {
         }
 
         venue.updateDetails(
-                request.name().strip(),
-                request.address().strip(),
-                request.city().strip(),
+                name,
+                address,
+                city,
                 capacity
         );
 
+        audit.success(
+                "VENUE_UPDATE", id.toString(), actor,
+                httpRequest.getHeader("X-Correlation-Id"), before, venueState(venue)
+        );
         return new VenueSummary(
                 venue.getId(),
                 venue.getName(),
@@ -208,4 +279,29 @@ public class EventReferenceController {
     public record VenueSummary(
             Long id, String name, String address, String city, Integer capacity
     ) {}
+
+    private static String requireActor(HttpServletRequest request) {
+        var principal = request.getUserPrincipal();
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+        return principal.getName();
+    }
+
+    private static Map<String, Object> venueState(Venue venue) {
+        return state(
+                "name", venue.getName(),
+                "address", venue.getAddress(),
+                "city", venue.getCity(),
+                "capacity", venue.getCapacity()
+        );
+    }
+
+    private static Map<String, Object> state(Object... fields) {
+        Map<String, Object> values = new LinkedHashMap<>();
+        for (int i = 0; i < fields.length; i += 2) {
+            values.put((String) fields[i], fields[i + 1]);
+        }
+        return values;
+    }
 }
