@@ -257,13 +257,8 @@ class PaymentRefundCompensationTest {
         PaymentRefundRequest completed = requestRepo.findById(requestId).orElseThrow();
         assertThat(completed.getStatus()).isEqualTo(RefundRequestStatus.COMPLETED);
         assertThat(completed.getPaymentId()).isNull();
-        JsonNode result = results("PaymentRefunded").getFirst();
-        assertThat(result.path("payload").path("requestId").asText()).isEqualTo(requestId.toString());
-        assertThat(result.path("payload").path("bookingId").asText()).isEqualTo(bookingId.toString());
-        assertThat(result.path("payload").path("cancellationId").asText())
-                .isEqualTo(cancellationId.toString());
-        assertThat(result.path("payload").path("paymentId").isMissingNode()
-                || result.path("payload").path("paymentId").isNull()).isTrue();
+        assertThat(results("PaymentRefunded")).isEmpty();
+        assertThat(results("PaymentRefundFailed")).isEmpty();
     }
 
     @Test
@@ -279,6 +274,23 @@ class PaymentRefundCompensationTest {
 
         assertThat(requestRepo.findById(requestId).orElseThrow().getStatus())
                 .isEqualTo(RefundRequestStatus.COMPLETED);
+        assertThat(results("PaymentRefunded")).isEmpty();
+    }
+
+    @Test
+    void reusedRequestIdWithDifferentParametersIsRejected() {
+        Payment payment = succeededPayment();
+        UUID requestId = UUID.randomUUID();
+        UUID cancellationId = UUID.randomUUID();
+        String correlation = UUID.randomUUID().toString();
+
+        compensation.handle(command(requestId, payment, cancellationId, correlation, null));
+
+        assertThatThrownBy(() -> compensation.handle(command(
+                requestId, payment, UUID.randomUUID(), correlation, null)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(paymentRepo.findById(payment.getId()).orElseThrow().getRefundedAmount())
+                .isEqualByComparingTo("150.00");
         assertThat(results("PaymentRefunded")).hasSize(1);
     }
 

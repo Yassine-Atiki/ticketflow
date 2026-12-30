@@ -3,7 +3,6 @@ package com.ticketflow.paymentservice.service;
 import com.ticketflow.paymentservice.entities.Payment;
 import com.ticketflow.paymentservice.entities.PaymentStatus;
 import com.ticketflow.paymentservice.repos.PaymentRepo;
-import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -79,9 +78,6 @@ public class BookingLifecycleListener {
             throw new IllegalArgumentException("Invalid " + expectedType + " message.");
         }
         UUID eventId = UUID.fromString(event.get("eventId").asText());
-        if (processedEvents.alreadyProcessed(eventId)) {
-            return;
-        }
         UUID bookingId = uuid(event.path("payload"), "bookingId");
         if (bookingId == null && event.hasNonNull("aggregateId")) {
             bookingId = UUID.fromString(event.get("aggregateId").asText());
@@ -89,28 +85,18 @@ public class BookingLifecycleListener {
         if (bookingId == null) {
             throw new IllegalArgumentException("Invalid " + expectedType + " message.");
         }
-        List<Payment> locked = payments.findByBookingIdForUpdate(bookingId);
-        if (processedEvents.alreadyProcessed(eventId)) {
+        if (!processedEvents.claim(eventId, expectedType)) {
             return;
         }
+        List<Payment> locked = payments.findByBookingIdForUpdate(bookingId);
         for (Payment payment : locked) {
             if (payment.getStatus() == PaymentStatus.PENDING) {
                 payment.cancel();
                 outbox.enqueue(payment, "PaymentFailed");
                 compensation.onPaymentClosedWithoutCapture(payment);
-            } else if (payment.getStatus() == PaymentStatus.SUCCEEDED
-                    || payment.getStatus() == PaymentStatus.PARTIALLY_REFUNDED) {
-                compensation.handle(new PaymentRefundCompensationService.RefundCommand(
-                        eventId,
-                        bookingId,
-                        payment.getId(),
-                        eventId,
-                        payment.getCorrelationId(),
-                        expectedType));
             }
         }
         compensation.onBookingClosed(bookingId);
-        processedEvents.markProcessed(eventId, expectedType);
     }
 
     private static String text(JsonNode node, String field) {

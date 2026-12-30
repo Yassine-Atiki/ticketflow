@@ -178,9 +178,9 @@ paths:
       tags: [Payments]
       summary: Refund a succeeded payment
       description: >
-        Partial or full refund. The same Idempotency-Key replays the original
-        refund. A reused key with a different amount returns 409. A successful
-        refund publishes PaymentRefunded.
+        Manual refund is temporarily disabled until the Booking compensation
+        contract is validated. Compensating refunds are driven by
+        PaymentRefundRequested.
       operationId: refundPayment
       parameters:
         - name: id
@@ -197,16 +197,10 @@ paths:
             schema:
               $ref: '#/components/schemas/RefundRequest'
       responses:
-        '200':
-          description: Refund recorded, or the same request was replayed
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PaymentResponse'
+        '403':
+          description: Manual refund is disabled
         '400':
           description: Missing Idempotency-Key or invalid amount
-        '409':
-          description: Payment cannot be refunded, or idempotency conflict
 
 components:
   securitySchemes:

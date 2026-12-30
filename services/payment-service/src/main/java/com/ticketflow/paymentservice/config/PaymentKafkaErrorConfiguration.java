@@ -14,7 +14,7 @@ import org.springframework.util.backoff.FixedBackOff;
 public class PaymentKafkaErrorConfiguration {
 
     @Bean
-    @ConditionalOnProperty(name = "payment.refund-listener.enabled", havingValue = "true", matchIfMissing = true)
+    @ConditionalOnProperty(name = "payment.kafka.error-handler.enabled", havingValue = "true", matchIfMissing = true)
     DefaultErrorHandler paymentKafkaErrorHandler(
             KafkaTemplate<Object, Object> kafkaTemplate,
             @Value("${payment.kafka.refund-retry.backoff-ms:1000}") long backoffMillis,

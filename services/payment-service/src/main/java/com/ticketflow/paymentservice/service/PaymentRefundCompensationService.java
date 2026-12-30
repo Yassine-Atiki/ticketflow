@@ -12,9 +12,8 @@ import com.ticketflow.paymentservice.repos.PaymentRefundRequestRepo;
 import com.ticketflow.paymentservice.repos.PaymentRepo;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.UnexpectedRollbackException;
@@ -27,12 +26,11 @@ public class PaymentRefundCompensationService {
     static final String PAYMENT_NOT_REFUNDABLE = "PAYMENT_NOT_REFUNDABLE";
     static final String REFUND_FAILED = "REFUND_FAILED";
 
-    private static final Logger log = LoggerFactory.getLogger(PaymentRefundCompensationService.class);
-
     private final PaymentRepo payments;
     private final PaymentRefundRequestRepo requests;
     private final PaymentBookingCompensationRepo compensations;
     private final PaymentCompensationStore store;
+    private final PaymentRefundRequestStore requestStore;
     private final PaymentOutboxService outbox;
     private final BookingLookupService bookings;
 
@@ -41,12 +39,14 @@ public class PaymentRefundCompensationService {
             PaymentRefundRequestRepo requests,
             PaymentBookingCompensationRepo compensations,
             PaymentCompensationStore store,
+            PaymentRefundRequestStore requestStore,
             PaymentOutboxService outbox,
             BookingLookupService bookings) {
         this.payments = payments;
         this.requests = requests;
         this.compensations = compensations;
         this.store = store;
+        this.requestStore = requestStore;
         this.outbox = outbox;
         this.bookings = bookings;
     }
@@ -55,6 +55,7 @@ public class PaymentRefundCompensationService {
     public void handle(RefundCommand command) {
         PaymentRefundRequest existing = requests.findById(command.requestId()).orElse(null);
         if (existing != null) {
+            requireSameCommand(existing, command);
             if (existing.getStatus() != RefundRequestStatus.WAITING) {
                 republish(existing);
             } else {
@@ -64,14 +65,27 @@ public class PaymentRefundCompensationService {
         }
 
         rememberCompensation(command);
-        PaymentRefundRequest request = requests.save(new PaymentRefundRequest(
-                command.requestId(),
-                command.bookingId(),
-                command.paymentId(),
-                command.cancellationId(),
-                command.correlationId(),
-                command.reason()));
-        complete(request);
+        PaymentRefundRequest request;
+        try {
+            request = requestStore.insert(new PaymentRefundRequest(
+                    command.requestId(),
+                    command.bookingId(),
+                    command.paymentId(),
+                    command.cancellationId(),
+                    command.correlationId(),
+                    command.reason()));
+        } catch (DataIntegrityViolationException ex) {
+            PaymentRefundRequest raced = requestStore.find(command.requestId())
+                    .orElseThrow(() -> ex);
+            requireSameCommand(raced, command);
+            if (raced.getStatus() != RefundRequestStatus.WAITING) {
+                republish(raced);
+            } else {
+                complete(raced);
+            }
+            return;
+        }
+        complete(requests.findById(request.getRequestId()).orElse(request));
     }
 
     @Transactional
@@ -143,23 +157,18 @@ public class PaymentRefundCompensationService {
             return;
         }
         request.attachPayment(payment.getId());
-        try {
-            switch (payment.getStatus()) {
-                case SUCCEEDED, PARTIALLY_REFUNDED -> {
-                    refundIfNeeded(payment);
-                    succeed(request);
-                }
-                case REFUNDED, CANCELLED -> succeed(request);
-                case PENDING -> {
-                    payment.cancel();
-                    outbox.enqueue(payment, "PaymentFailed");
-                    succeed(request);
-                }
-                case FAILED -> fail(request, PAYMENT_NOT_REFUNDABLE);
+        switch (payment.getStatus()) {
+            case SUCCEEDED, PARTIALLY_REFUNDED -> {
+                refundIfNeeded(payment);
+                succeed(request);
             }
-        } catch (RuntimeException ex) {
-            log.warn("Refund compensation failed for request {}", request.getRequestId(), ex);
-            fail(request, REFUND_FAILED);
+            case REFUNDED, CANCELLED -> succeed(request);
+            case PENDING -> {
+                payment.cancel();
+                outbox.enqueue(payment, "PaymentFailed");
+                succeed(request);
+            }
+            case FAILED -> fail(request, PAYMENT_NOT_REFUNDABLE);
         }
         requests.save(request);
     }
@@ -201,8 +210,22 @@ public class PaymentRefundCompensationService {
     }
 
     private void succeed(PaymentRefundRequest request) {
+        if (request.getPaymentId() == null) {
+            request.complete(null);
+            return;
+        }
         UUID eventId = outbox.enqueueRefundResult(request, "PaymentRefunded", null);
         request.complete(eventId);
+    }
+
+    private static void requireSameCommand(PaymentRefundRequest existing, RefundCommand command) {
+        if (!existing.getBookingId().equals(command.bookingId())
+                || !Objects.equals(existing.getRequestedPaymentId(), command.paymentId())
+                || !Objects.equals(existing.getCancellationId(), command.cancellationId())
+                || !existing.getCorrelationId().equals(command.correlationId())
+                || !Objects.equals(existing.getReason(), command.reason())) {
+            throw new IllegalArgumentException("Refund requestId was reused with different parameters.");
+        }
     }
 
     private void fail(PaymentRefundRequest request, String failureCode) {
@@ -214,6 +237,9 @@ public class PaymentRefundCompensationService {
     }
 
     private void republish(PaymentRefundRequest request) {
+        if (request.getPaymentId() == null || request.getResultEventId() == null) {
+            return;
+        }
         String eventType = request.getStatus() == RefundRequestStatus.FAILED
                 ? "PaymentRefundFailed"
                 : "PaymentRefunded";

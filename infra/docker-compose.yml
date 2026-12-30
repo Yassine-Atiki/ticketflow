@@ -82,26 +82,17 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       CONFIG_SERVER_URL: http://host.docker.internal:8888
-      SERVER_PORT: "8086"
-      SPRING_CLOUD_CONFIG_OVERRIDE_NONE: "true"
       SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://host.docker.internal:8761/eureka/"}}}}'
       PAYMENT_DB_URL: jdbc:postgresql://postgres:5432/payment_db
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment_db
-      SPRING_DATASOURCE_USERNAME: ${PAYMENT_DB_USERNAME:-payment_user}
-      SPRING_DATASOURCE_PASSWORD: ${PAYMENT_DB_PASSWORD:-payment_dev}
       PAYMENT_DB_USERNAME: ${PAYMENT_DB_USERNAME:-payment_user}
       PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:-payment_dev}
-      PAYMENT_FLYWAY_ENABLED: "true"
-      PAYMENT_FLYWAY_BASELINE_ON_MIGRATE: "false"
-      PAYMENT_DDL_AUTO: validate
       PAYMENT_SIMULATION_ENABLED: "true"
       BOOKING_SERVICE_URL: http://booking-service:8083
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-      PAYMENT_JWT_ISSUER_URI: http://localhost:8180/realms/ticketflow
+      PAYMENT_JWT_ISSUER_URI: http://host.docker.internal:8180/realms/ticketflow
       PAYMENT_JWT_JWK_SET_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/certs
       PAYMENT_M2M_CLIENT_SECRET: ${PAYMENT_M2M_CLIENT_SECRET:-}
       PAYMENT_M2M_TOKEN_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/token
-      PAYMENT_BOOKING_M2M_ENABLED: "true"
     depends_on:
       postgres:
         condition: service_healthy

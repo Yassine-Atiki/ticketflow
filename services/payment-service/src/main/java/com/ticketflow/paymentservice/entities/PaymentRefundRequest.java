@@ -21,6 +21,8 @@ public class PaymentRefundRequest {
 
     private UUID paymentId;
 
+    private UUID requestedPaymentId;
+
     private UUID cancellationId;
 
     @Column(nullable = false, length = 100)
@@ -56,6 +58,7 @@ public class PaymentRefundRequest {
         this.requestId = requestId;
         this.bookingId = bookingId;
         this.paymentId = paymentId;
+        this.requestedPaymentId = paymentId;
         this.cancellationId = cancellationId;
         this.correlationId = correlationId;
         this.reason = reason;
@@ -84,6 +87,7 @@ public class PaymentRefundRequest {
     public UUID getRequestId() { return requestId; }
     public UUID getBookingId() { return bookingId; }
     public UUID getPaymentId() { return paymentId; }
+    public UUID getRequestedPaymentId() { return requestedPaymentId; }
     public UUID getCancellationId() { return cancellationId; }
     public String getCorrelationId() { return correlationId; }
     public String getReason() { return reason; }

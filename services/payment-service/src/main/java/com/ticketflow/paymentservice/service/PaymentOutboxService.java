@@ -5,7 +5,6 @@ import com.ticketflow.paymentservice.entities.Payment;
 import com.ticketflow.paymentservice.entities.PaymentOutbox;
 import com.ticketflow.paymentservice.entities.PaymentRefundRequest;
 import com.ticketflow.paymentservice.repos.PaymentOutboxRepo;
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -84,28 +83,6 @@ public class PaymentOutboxService {
         return eventId;
     }
 
-    public void enqueueCustomerRefund(Payment payment, BigDecimal refundAmount) {
-        UUID eventId = UUID.randomUUID();
-        var payload = new CustomerRefundEvent(
-                eventId,
-                "PaymentRefunded",
-                1,
-                Instant.now(),
-                payment.getBookingId(),
-                payment.getCorrelationId(),
-                new CustomerRefundPayload(
-                        payment.getId(),
-                        payment.getBookingId(),
-                        refundAmount,
-                        payment.getRefundedAmount(),
-                        payment.getStatus().name()));
-        outbox.save(new PaymentOutbox(
-                eventId,
-                payment.getId(),
-                payment.getBookingId(),
-                "PaymentRefunded",
-                mapper.writeValueAsString(payload)));
-    }
 
     public record PaymentEvent(
             UUID eventId,
@@ -136,21 +113,4 @@ public class PaymentOutboxService {
             String failureCode) {
     }
 
-    public record CustomerRefundEvent(
-            UUID eventId,
-            String eventType,
-            int schemaVersion,
-            Instant occurredAt,
-            UUID aggregateId,
-            String correlationId,
-            CustomerRefundPayload payload) {
-    }
-
-    public record CustomerRefundPayload(
-            UUID paymentId,
-            UUID bookingId,
-            BigDecimal refundAmount,
-            BigDecimal refundedAmount,
-            String status) {
-    }
 }

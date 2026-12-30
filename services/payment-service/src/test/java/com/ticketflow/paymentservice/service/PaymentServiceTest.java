@@ -9,13 +9,12 @@ import static org.mockito.Mockito.when;
 
 import com.ticketflow.paymentservice.client.BookingSnapshot;
 import com.ticketflow.paymentservice.entities.Payment;
-import com.ticketflow.paymentservice.entities.PaymentRefundOperation;
 import com.ticketflow.paymentservice.entities.PaymentStatus;
 import com.ticketflow.paymentservice.exceptions.BookingNotPayableException;
 import com.ticketflow.paymentservice.exceptions.IdempotencyConflictException;
 import com.ticketflow.paymentservice.exceptions.InvalidPaymentException;
+import com.ticketflow.paymentservice.exceptions.ManualRefundDisabledException;
 import com.ticketflow.paymentservice.exceptions.PaymentNotFoundException;
-import com.ticketflow.paymentservice.repos.PaymentRefundOperationRepo;
 import com.ticketflow.paymentservice.repos.PaymentRepo;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -34,9 +33,6 @@ class PaymentServiceTest {
     PaymentRepo repo;
 
     @Mock
-    PaymentRefundOperationRepo refunds;
-
-    @Mock
     BookingLookupService bookings;
 
     @Mock
@@ -45,6 +41,9 @@ class PaymentServiceTest {
     @Mock
     PaymentRefundCompensationService compensation;
 
+    @Mock
+    PaymentIdempotentWriter writer;
+
     PaymentService service;
 
     private final UUID bookingId = UUID.fromString("3fa85f64-5717-4562-b3fc-2c963f66afa6");
@@ -52,7 +51,7 @@ class PaymentServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new PaymentService(repo, refunds, bookings, outbox, compensation, true);
+        service = new PaymentService(repo, bookings, outbox, compensation, writer, true);
     }
 
     @Test
@@ -61,7 +60,7 @@ class PaymentServiceTest {
         when(bookings.requireOwnedBooking(bookingId, customerId, false)).thenReturn(payableBooking());
         when(repo.existsByBookingIdAndStatusIn(any(), any())).thenReturn(false);
         when(repo.findByActiveBookingId(bookingId)).thenReturn(Optional.empty());
-        when(repo.saveAndFlush(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(writer.insert(any(Payment.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Payment saved = service.initiate(customerId, bookingId, null, "key-2", "sara");
 
@@ -84,7 +83,7 @@ class PaymentServiceTest {
 
         assertThatThrownBy(() -> service.initiate(customerId, bookingId, null, "key-3", "sara"))
                 .isInstanceOf(BookingNotPayableException.class);
-        verify(repo, never()).saveAndFlush(any());
+        verify(writer, never()).insert(any());
     }
 
     @Test
@@ -95,7 +94,7 @@ class PaymentServiceTest {
 
         assertThatThrownBy(() -> service.initiate(customerId, bookingId, null, "key-4", "sara"))
                 .isInstanceOf(BookingNotPayableException.class);
-        verify(repo, never()).saveAndFlush(any());
+        verify(writer, never()).insert(any());
     }
 
     @Test
@@ -125,46 +124,13 @@ class PaymentServiceTest {
     }
 
     @Test
-    void refundReplaysTheSameIdempotencyKey() {
+    void refundIsDisabledUntilTheBookingContractIsValidated() {
         Payment payment = succeededPayment();
-        when(refunds.findByIdempotencyKey("refund-1")).thenReturn(Optional.of(
-                new PaymentRefundOperation(payment.getId(), "refund-1", new BigDecimal("50.00"),
-                        new BigDecimal("50.00"))));
-        when(repo.findById(payment.getId())).thenReturn(Optional.of(payment));
-
-        Payment replayed = service.refund(
-                payment.getId(), customerId, false, new BigDecimal("50.00"), "refund-1");
-
-        assertThat(replayed).isSameAs(payment);
-        verify(repo, never()).findByIdForUpdate(any());
-        verify(outbox, never()).enqueueCustomerRefund(any(), any());
-    }
-
-    @Test
-    void refundRejectsAReusedKeyWithADifferentAmount() {
-        Payment payment = succeededPayment();
-        when(refunds.findByIdempotencyKey("refund-1")).thenReturn(Optional.of(
-                new PaymentRefundOperation(payment.getId(), "refund-1", new BigDecimal("50.00"),
-                        new BigDecimal("50.00"))));
 
         assertThatThrownBy(() -> service.refund(
-                payment.getId(), customerId, false, new BigDecimal("20.00"), "refund-1"))
-                .isInstanceOf(IdempotencyConflictException.class);
-    }
-
-    @Test
-    void refundPublishesPaymentRefunded() {
-        Payment payment = succeededPayment();
-        when(refunds.findByIdempotencyKey("refund-2")).thenReturn(Optional.empty());
-        when(repo.findByIdForUpdate(payment.getId())).thenReturn(Optional.of(payment));
-        when(refunds.saveAndFlush(any(PaymentRefundOperation.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        Payment refunded = service.refund(
-                payment.getId(), customerId, false, new BigDecimal("50.00"), "refund-2");
-
-        assertThat(refunded.getStatus()).isEqualTo(PaymentStatus.PARTIALLY_REFUNDED);
-        assertThat(refunded.getRefundedAmount()).isEqualByComparingTo("50.00");
-        verify(outbox).enqueueCustomerRefund(payment, new BigDecimal("50.00"));
+                payment.getId(), customerId, false, new BigDecimal("50.00"), "refund-1"))
+                .isInstanceOf(ManualRefundDisabledException.class);
+        verify(outbox, never()).enqueue(any(), any());
     }
 
     @Test
@@ -175,7 +141,7 @@ class PaymentServiceTest {
         assertThatThrownBy(() -> service.initiate(
                 customerId, UUID.randomUUID(), null, "key-2", "sara"))
                 .isInstanceOf(IdempotencyConflictException.class);
-        verify(repo, never()).saveAndFlush(any());
+        verify(writer, never()).insert(any());
     }
 
     @Test
@@ -188,7 +154,7 @@ class PaymentServiceTest {
         assertThatThrownBy(() -> service.initiate(
                 customerId, bookingId, null, "key-5", "4242 4242 4242 4242"))
                 .isInstanceOf(InvalidPaymentException.class);
-        verify(repo, never()).saveAndFlush(any());
+        verify(writer, never()).insert(any());
     }
 
     @Test

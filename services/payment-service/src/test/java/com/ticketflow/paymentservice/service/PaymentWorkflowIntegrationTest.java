@@ -106,7 +106,7 @@ class PaymentWorkflowIntegrationTest {
     }
 
     @Test
-    void bookingExpirationRefundsALateSucceededPayment() {
+    void bookingExpirationDoesNotInventARefundRequest() {
         UUID bookingId = UUID.randomUUID();
         Payment payment = paymentRepo.save(new Payment(
                 customerId, bookingId, "sara", new BigDecimal("30.00"), "MAD",
@@ -131,7 +131,7 @@ class PaymentWorkflowIntegrationTest {
         bookingListener.onBookingExpired(json);
 
         assertThat(paymentRepo.findById(payment.getId()).orElseThrow().getStatus())
-                .isEqualTo(PaymentStatus.REFUNDED);
+                .isEqualTo(PaymentStatus.SUCCEEDED);
     }
 
     private BookingSnapshot payable(UUID bookingId) {

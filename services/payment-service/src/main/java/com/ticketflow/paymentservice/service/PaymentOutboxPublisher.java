@@ -39,8 +39,7 @@ public class PaymentOutboxPublisher {
     @Scheduled(fixedDelayString = "${payment.outbox-publisher.delay:PT5S}")
     @Transactional
     public void publishNext() {
-        PaymentOutbox message = outbox.findFirstByPublishedAtIsNullOrderByCreatedAtAscEventIdAsc()
-                .orElse(null);
+        PaymentOutbox message = outbox.lockNextUnpublished().orElse(null);
         if (message == null) {
             return;
         }

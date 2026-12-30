@@ -2,15 +2,14 @@ package com.ticketflow.paymentservice.service;
 
 import com.ticketflow.paymentservice.client.BookingSnapshot;
 import com.ticketflow.paymentservice.entities.Payment;
-import com.ticketflow.paymentservice.entities.PaymentRefundOperation;
 import com.ticketflow.paymentservice.entities.PaymentStatus;
 import com.ticketflow.paymentservice.exceptions.BookingNotPayableException;
 import com.ticketflow.paymentservice.exceptions.IdempotencyConflictException;
 import com.ticketflow.paymentservice.exceptions.InvalidPaymentException;
 import com.ticketflow.paymentservice.exceptions.InvalidPaymentStateException;
+import com.ticketflow.paymentservice.exceptions.ManualRefundDisabledException;
 import com.ticketflow.paymentservice.exceptions.PaymentNotFoundException;
 import com.ticketflow.paymentservice.exceptions.SimulationDisabledException;
-import com.ticketflow.paymentservice.repos.PaymentRefundOperationRepo;
 import com.ticketflow.paymentservice.repos.PaymentRepo;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -40,24 +39,24 @@ public class PaymentService {
             EnumSet.of(PaymentStatus.PENDING, PaymentStatus.SUCCEEDED, PaymentStatus.PARTIALLY_REFUNDED);
 
     private final PaymentRepo repo;
-    private final PaymentRefundOperationRepo refunds;
     private final BookingLookupService bookings;
     private final PaymentOutboxService outbox;
     private final PaymentRefundCompensationService compensation;
+    private final PaymentIdempotentWriter writer;
     private final boolean simulationEnabled;
 
     public PaymentService(
             PaymentRepo repo,
-            PaymentRefundOperationRepo refunds,
             BookingLookupService bookings,
             PaymentOutboxService outbox,
             PaymentRefundCompensationService compensation,
+            PaymentIdempotentWriter writer,
             @Value("${payment.simulation.enabled:false}") boolean simulationEnabled) {
         this.repo = repo;
-        this.refunds = refunds;
         this.bookings = bookings;
         this.outbox = outbox;
         this.compensation = compensation;
+        this.writer = writer;
         this.simulationEnabled = simulationEnabled;
     }
 
@@ -85,21 +84,22 @@ public class PaymentService {
         }
 
         String name = payerName == null || payerName.isBlank() ? "Customer" : normalizeName(payerName);
+        Payment pending = new Payment(
+                customerId,
+                bookingId,
+                name,
+                booking.totalAmount().setScale(2, RoundingMode.UNNECESSARY),
+                booking.currency().toUpperCase(Locale.ROOT),
+                normalizedProvider,
+                key,
+                UUID.randomUUID().toString(),
+                PaymentStatus.PENDING);
         try {
-            Payment payment = repo.saveAndFlush(new Payment(
-                    customerId,
-                    bookingId,
-                    name,
-                    booking.totalAmount().setScale(2, RoundingMode.UNNECESSARY),
-                    booking.currency().toUpperCase(Locale.ROOT),
-                    normalizedProvider,
-                    key,
-                    UUID.randomUUID().toString(),
-                    PaymentStatus.PENDING));
+            Payment payment = writer.insert(pending);
             log.info("Initiated payment {} for booking {}", payment.getId(), bookingId);
             return payment;
         } catch (DataIntegrityViolationException ex) {
-            return repo.findByIdempotencyKey(key)
+            return writer.findByIdempotencyKey(key)
                     .map(saved -> replayInitiate(saved, customerId, bookingId, normalizedProvider))
                     .orElseThrow(() -> new BookingNotPayableException(
                             "Booking already has an open or succeeded payment"));
@@ -151,27 +151,7 @@ public class PaymentService {
 
     public Payment refund(UUID paymentId, UUID customerId, boolean admin, BigDecimal amount,
                           String idempotencyKey) {
-        String key = normalizeKey(idempotencyKey);
-        BigDecimal requestedAmount = amount == null ? null : normalizeAmount(amount);
-
-        var existing = refunds.findByIdempotencyKey(key);
-        if (existing.isPresent()) {
-            return replayRefund(existing.get(), paymentId, requestedAmount, customerId, admin);
-        }
-
-        Payment payment = ownedForUpdate(paymentId, customerId, admin);
-        BigDecimal refundAmount = requestedAmount == null ? payment.remainingRefundable() : requestedAmount;
-        if (refundAmount.signum() <= 0) {
-            throw new InvalidPaymentStateException("Payment cannot be refunded");
-        }
-        try {
-            payment.refund(refundAmount);
-        } catch (IllegalStateException ex) {
-            throw new InvalidPaymentStateException(ex.getMessage());
-        }
-        refunds.saveAndFlush(new PaymentRefundOperation(payment.getId(), key, requestedAmount, refundAmount));
-        outbox.enqueueCustomerRefund(payment, refundAmount);
-        return payment;
+        throw new ManualRefundDisabledException();
     }
 
     @Transactional(readOnly = true)
@@ -220,21 +200,6 @@ public class PaymentService {
             throw new PaymentNotFoundException(id);
         }
         return payment;
-    }
-
-    private Payment replayRefund(PaymentRefundOperation operation, UUID paymentId, BigDecimal requestedAmount,
-                                 UUID customerId, boolean admin) {
-        if (!operation.getPaymentId().equals(paymentId) || !sameRequestedAmount(operation, requestedAmount)) {
-            throw new IdempotencyConflictException();
-        }
-        return owned(paymentId, customerId, admin);
-    }
-
-    private static boolean sameRequestedAmount(PaymentRefundOperation operation, BigDecimal requestedAmount) {
-        if (operation.getRequestedAmount() == null || requestedAmount == null) {
-            return operation.getRequestedAmount() == null && requestedAmount == null;
-        }
-        return operation.getRequestedAmount().compareTo(requestedAmount) == 0;
     }
 
     private void requirePayable(BookingSnapshot booking) {

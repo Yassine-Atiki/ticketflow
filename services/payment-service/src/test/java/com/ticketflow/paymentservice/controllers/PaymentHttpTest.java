@@ -183,7 +183,7 @@ class PaymentHttpTest {
     }
 
     @Test
-    void apiRefundsOnceForTheSameIdempotencyKey() throws Exception {
+    void apiRejectsManualRefundUntilTheBookingContractIsValidated() throws Exception {
         UUID bookingId = UUID.randomUUID();
         when(bookingClient.getBooking(bookingId)).thenReturn(payable(bookingId, "100.00", "MAD"));
         String paymentId = createPayment(bookingId, "refund-pay-" + bookingId);
@@ -199,28 +199,10 @@ class PaymentHttpTest {
                         .header("Idempotency-Key", "refund-" + paymentId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"amount\":40.00}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("PARTIALLY_REFUNDED"))
-                .andExpect(jsonPath("$.refundedAmount").value(40.00));
-
-        mockMvc.perform(post("/api/payments/" + paymentId + "/refund")
-                        .with(customer())
-                        .header("Idempotency-Key", "refund-" + paymentId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"amount\":40.00}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.refundedAmount").value(40.00));
-
-        mockMvc.perform(post("/api/payments/" + paymentId + "/refund")
-                        .with(customer())
-                        .header("Idempotency-Key", "refund-" + paymentId)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"amount\":10.00}"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isForbidden());
 
         org.assertj.core.api.Assertions.assertThat(outboxRepo.findAll())
-                .anyMatch(message -> "PaymentRefunded".equals(message.getEventType())
-                        && paymentId.equals(message.getPaymentId().toString()));
+                .noneMatch(message -> "PaymentRefunded".equals(message.getEventType()));
     }
 
     @Test

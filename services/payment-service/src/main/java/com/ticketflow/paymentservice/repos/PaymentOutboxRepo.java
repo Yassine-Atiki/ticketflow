@@ -8,12 +8,13 @@ import org.springframework.data.jpa.repository.Query;
 
 public interface PaymentOutboxRepo extends JpaRepository<PaymentOutbox, UUID> {
 
-    @Query("""
-            select o from PaymentOutbox o
-            where o.publishedAt is null
-            order by o.createdAt, o.eventId
-            """)
-    java.util.List<PaymentOutbox> findUnpublished();
-
-    Optional<PaymentOutbox> findFirstByPublishedAtIsNullOrderByCreatedAtAscEventIdAsc();
+    @Query(value = """
+            SELECT *
+            FROM payment_outbox
+            WHERE published_at IS NULL
+            ORDER BY created_at, event_id
+            LIMIT 1
+            FOR UPDATE SKIP LOCKED
+            """, nativeQuery = true)
+    Optional<PaymentOutbox> lockNextUnpublished();
 }

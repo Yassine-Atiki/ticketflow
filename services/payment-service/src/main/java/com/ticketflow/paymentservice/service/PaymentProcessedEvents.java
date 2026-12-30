@@ -2,8 +2,10 @@ package com.ticketflow.paymentservice.service;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.UUID;
-import org.springframework.dao.DataIntegrityViolationException;
+import javax.sql.DataSource;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -11,27 +13,40 @@ import org.springframework.stereotype.Service;
 public class PaymentProcessedEvents {
 
     private final JdbcTemplate jdbc;
+    private final boolean postgres;
 
-    public PaymentProcessedEvents(JdbcTemplate jdbc) {
+    public PaymentProcessedEvents(JdbcTemplate jdbc, DataSource dataSource) {
         this.jdbc = jdbc;
+        this.postgres = isPostgres(dataSource);
     }
 
-    public boolean alreadyProcessed(UUID eventId) {
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM payment_processed_event WHERE event_id = ?",
-                Integer.class,
-                eventId);
-        return count != null && count > 0;
-    }
-
-    public void markProcessed(UUID eventId, String eventType) {
+    public boolean claim(UUID eventId, String eventType) {
+        Timestamp processedAt = Timestamp.from(Instant.now());
+        if (postgres) {
+            int inserted = jdbc.update("""
+                    INSERT INTO payment_processed_event (event_id, event_type, processed_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT (event_id) DO NOTHING
+                    """, eventId, eventType, processedAt);
+            return inserted == 1;
+        }
         try {
             jdbc.update("""
                     INSERT INTO payment_processed_event (event_id, event_type, processed_at)
                     VALUES (?, ?, ?)
-                    """, eventId, eventType, Timestamp.from(Instant.now()));
-        } catch (DataIntegrityViolationException ignored) {
-            // Another delivery already recorded this event.
+                    """, eventId, eventType, processedAt);
+            return true;
+        } catch (DuplicateKeyException duplicate) {
+            return false;
+        }
+    }
+
+    private static boolean isPostgres(DataSource dataSource) {
+        try (var connection = dataSource.getConnection()) {
+            String product = connection.getMetaData().getDatabaseProductName();
+            return product != null && product.toLowerCase(Locale.ROOT).contains("postgresql");
+        } catch (Exception ex) {
+            return true;
         }
     }
 }

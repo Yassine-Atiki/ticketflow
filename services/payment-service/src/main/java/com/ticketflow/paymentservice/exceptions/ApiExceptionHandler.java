@@ -43,8 +43,8 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, ex.getMessage());
     }
 
-    @ExceptionHandler(SimulationDisabledException.class)
-    ProblemDetail handleSimulationDisabled(SimulationDisabledException ex) {
+    @ExceptionHandler({SimulationDisabledException.class, ManualRefundDisabledException.class})
+    ProblemDetail handleDisabled(RuntimeException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, ex.getMessage());
     }
 
