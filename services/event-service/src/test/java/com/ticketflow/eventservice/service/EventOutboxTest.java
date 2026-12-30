@@ -632,7 +632,7 @@ class EventOutboxTest {
     }
 
     @Test
-    void archivesDirectlyCancelledEventWithDurableCancellationAudit() {
+    void refusesArchiveForLocallyCancelledEventEvenWithCancellationAudit() {
         UUID id = draft();
         service.publish(id, "org", false);
         service.cancel(id, "org", false);
@@ -641,9 +641,13 @@ class EventOutboxTest {
                 "SELECT COUNT(*) FROM event_cancellation_saga WHERE event_id = ?",
                 Integer.class, id
         )).isZero();
-        var archived = service.archive(id, "org", false, null);
-        assertThat(archived.status()).isEqualTo("CANCELLED");
-        assertThat(archived.archivedAt()).isNotNull();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_audit_log WHERE resource_id = ? AND action = 'EVENT_CANCELLED'",
+                Integer.class, id.toString()
+        )).isEqualTo(1);
+        assertThatThrownBy(() -> service.archive(id, "org", false, null))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        error -> assertThat(error.getStatusCode().value()).isEqualTo(409));
     }
 
     @Test

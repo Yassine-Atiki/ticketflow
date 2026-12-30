@@ -37,7 +37,13 @@ Toute autre transition est refusée (409).
   contrôles de quota.
 - La fiche publique expose `organizerDisplayName` et `attendanceInstructions`, jamais le `sub` Keycloak.
 - Création/modification réservées aux rôles ORGANIZER et ADMIN ; l'identité vient du JWT.
-- L'archivage conserve le statut; il est permis après la fin d'un événement CLOSED ou après finalisation de la Saga d'un événement CANCELLED.
+- L'archivage conserve le statut; il est permis après la fin d'un événement
+  CLOSED ou après finalisation de la Saga d'un événement CANCELLED. Une trace
+  `EVENT_CANCELLED` seule ne permet pas l'archivage; les anciens CANCELLED sans
+  Saga terminée restent protégés. Toute prise en charge future exigera une preuve
+  durable de Booking liée à `eventId`, confirmant la vérification des réservations
+  et des tentatives, la libération des retenues et l'absence de compensation
+  restante.
 
 ## Interactions avec les autres services
 **Appelé par OpenFeign (Booking Service)** :
@@ -168,5 +174,7 @@ numériques de catégories et de lieux. V7 ajoute `organizerDisplayName` et
 `attendanceInstructions`; le `sub` sert uniquement au contrôle de propriété. V9
 ajoute `archivedAt` sans remplacer le statut métier. V8 persiste la Saga Event.
 Les événements CLOSED peuvent être annulés avant le début. Un CANCELLED historique
-sans Saga terminée ni trace d'audit complète de sa transition n'a pas de preuve
-durable de finalisation et reste non archivable.
+sans Saga terminée reste non archivable, même s'il possède une trace
+`EVENT_CANCELLED`. Toute prise en charge future nécessitera une preuve durable de
+Booking liée à `eventId`, confirmant la vérification des réservations et des
+tentatives, la libération des retenues et l'absence de compensation restante.

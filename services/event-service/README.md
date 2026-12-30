@@ -88,9 +88,11 @@ et des lieux. La migration V7 ajoute
 exposer le `sub` Keycloak. L'archivage (V9) conserve le statut; un événement
 archivé sort du catalogue public et ne peut plus recevoir de nouvelles réservations.
 Un événement CLOSED peut être annulé avant son début; l'archivage des événements
-CANCELLED exige une Saga terminée ou une trace d'audit durable de la transition.
-Un événement historique CANCELLED sans preuve durable reste protégé contre
-l'archivage.
+CANCELLED exige une Saga terminée; une trace `EVENT_CANCELLED` seule ne suffit
+pas. Les anciens événements CANCELLED sans Saga terminée restent protégés contre
+l'archivage. Toute prise en charge future nécessitera une preuve durable de
+Booking liée à `eventId`, confirmant la vérification des réservations et des
+tentatives, la libération des retenues et l'absence de compensation restante.
 Le nom, l'adresse et la ville d'un lieu ne peuvent pas changer lorsqu'il est
 utilisé par un événement PUBLISHED ou un événement CLOSED non terminé; la capacité
 reste modifiable selon ses validations métier.

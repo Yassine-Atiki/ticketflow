@@ -384,10 +384,12 @@ paths:
       summary: Archiver un événement
       description: >
         Réservé au propriétaire ou à un ADMIN. L'archivage est permis pour un
-        événement CLOSED après sa fin ou CANCELLED dont la finalisation est
-        attestée par une Saga terminée ou par une trace d'audit complète de la
-        transition vers CANCELLED. Un historique sans preuve durable reste non
-        archivable.
+        événement CLOSED après sa fin ou CANCELLED dont la Saga est finalisée.
+        Une trace EVENT_CANCELLED ne suffit pas sans Saga finalisée. Les anciens
+        événements CANCELLED sans Saga finalisée restent non archivables. Toute
+        prise en charge future nécessitera une preuve durable de Booking liée à
+        eventId, confirmant la vérification des réservations et tentatives, la
+        libération des retenues et l'absence de compensation restante.
         Le statut métier est conservé; l'événement disparaît du catalogue public
         et les nouvelles réservations sont refusées. Les accès historiques
         autorisés restent disponibles.

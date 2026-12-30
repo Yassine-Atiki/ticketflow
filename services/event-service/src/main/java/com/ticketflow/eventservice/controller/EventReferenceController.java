@@ -11,6 +11,7 @@ import com.ticketflow.eventservice.dto.CreateCategoryRequest;
 import com.ticketflow.eventservice.persistence.CategoryRepository;
 import jakarta.validation.Valid;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -34,6 +35,7 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/v1")
 public class EventReferenceController {
+    private static final String CATEGORY_NAME_UNIQUE_CONSTRAINT = "category_name_key";
 
     private final EntityManager entityManager;
     private final CategoryRepository categoryRepository;
@@ -75,6 +77,9 @@ public class EventReferenceController {
     ) {
         String actor = requireActor(httpRequest);
         String name = request.name().strip();
+        if (categoryRepository.existsByName(name)) {
+            throw categoryNameConflict(null);
+        }
         Category category;
 
         try {
@@ -82,10 +87,8 @@ public class EventReferenceController {
                     new Category(name, request.description())
             );
         } catch (DataIntegrityViolationException error) {
-            if (categoryRepository.existsByName(name)) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT, "Une catégorie porte déjà ce nom.", error
-                );
+            if (isCategoryNameUniqueViolation(error)) {
+                throw categoryNameConflict(error);
             }
             throw error;
         }
@@ -117,15 +120,16 @@ public class EventReferenceController {
         Map<String, Object> before = state(
                 "name", current.getName(), "description", current.getDescription()
         );
+        if (categoryRepository.existsByNameAndIdNot(name, id)) {
+            throw categoryNameConflict(null);
+        }
         int updatedRows;
 
         try {
             updatedRows = categoryRepository.updateById(id, name, request.description());
         } catch (DataIntegrityViolationException error) {
-            if (categoryRepository.existsByNameAndIdNot(name, id)) {
-                throw new ResponseStatusException(
-                        HttpStatus.CONFLICT, "Une catégorie porte déjà ce nom.", error
-                );
+            if (isCategoryNameUniqueViolation(error)) {
+                throw categoryNameConflict(error);
             }
             throw error;
         }
@@ -142,6 +146,21 @@ public class EventReferenceController {
                 state("name", name, "description", request.description())
         );
         return new CategorySummary(id, name, request.description());
+    }
+
+    private static ResponseStatusException categoryNameConflict(Throwable cause) {
+        return new ResponseStatusException(
+                HttpStatus.CONFLICT, "Une catégorie porte déjà ce nom.", cause
+        );
+    }
+
+    private static boolean isCategoryNameUniqueViolation(DataIntegrityViolationException error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ConstraintViolationException violation) {
+                return CATEGORY_NAME_UNIQUE_CONSTRAINT.equals(violation.getConstraintName());
+            }
+        }
+        return false;
     }
 
     @GetMapping("/venues")

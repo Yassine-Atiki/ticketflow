@@ -65,6 +65,49 @@ class EventReferenceAuditTest {
     }
 
     @Test
+    void rejectsDuplicateCategoryNamesForPostAndPutWithoutChangingOrAuditingTheTarget() {
+        String suffix = UUID.randomUUID().toString();
+        String duplicateName = "duplicate-category-" + suffix;
+        var existing = references.createCategory(
+                new CreateCategoryRequest(duplicateName, "existing"),
+                adminRequest("duplicate-create")
+        ).getBody();
+        var target = references.createCategory(
+                new CreateCategoryRequest("target-category-" + suffix, "before"),
+                adminRequest("duplicate-update")
+        ).getBody();
+
+        assertThatThrownBy(() -> references.createCategory(
+                new CreateCategoryRequest(duplicateName, "duplicate"),
+                adminRequest("duplicate-create")
+        )).isInstanceOfSatisfying(ResponseStatusException.class,
+                error -> assertThat(error.getStatusCode().value()).isEqualTo(409));
+
+        assertThatThrownBy(() -> references.updateCategory(
+                target.id(), new CreateCategoryRequest(duplicateName, "after"),
+                adminRequest("duplicate-update")
+        )).isInstanceOfSatisfying(ResponseStatusException.class,
+                error -> assertThat(error.getStatusCode().value()).isEqualTo(409));
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM category WHERE name = ?",
+                Long.class, duplicateName
+        )).isEqualTo(1);
+        assertThat(jdbc.queryForObject(
+                "SELECT name || ':' || description FROM category WHERE id = ?",
+                String.class, target.id()
+        )).isEqualTo("target-category-" + suffix + ":before");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_audit_log WHERE resource_id = ? AND action = 'CATEGORY_UPDATE'",
+                Long.class, target.id().toString()
+        )).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_audit_log WHERE resource_id = ? AND action = 'CATEGORY_CREATE'",
+                Long.class, existing.id().toString()
+        )).isEqualTo(1);
+    }
+
+    @Test
     @Transactional
     void refusesLocationChangesForPublishedAndUnfinishedClosedEventsButAllowsCapacityChanges() {
         Category category = new Category("venue-guard-" + UUID.randomUUID(), "test");

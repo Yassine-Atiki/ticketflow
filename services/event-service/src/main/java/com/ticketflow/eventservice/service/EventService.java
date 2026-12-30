@@ -375,9 +375,7 @@ public class EventService {
         boolean sagaCompleted = "CANCELLED".equals(event.getStatus()) &&
                 ((Number) entityManager.createNativeQuery("SELECT COUNT(*) FROM event_cancellation_saga WHERE event_id = :id AND completed_at IS NOT NULL")
                         .setParameter("id", eventId).getSingleResult()).longValue() == 1;
-        boolean cancellationAudited = "CANCELLED".equals(event.getStatus())
-                && !sagaCompleted && audit.hasCancellationCompletionEvidence(eventId);
-        if (event.getArchivedAt() != null || (!closedAndEnded && !sagaCompleted && !cancellationAudited)) {
+        if (event.getArchivedAt() != null || (!closedAndEnded && !sagaCompleted)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Event cannot be archived");
         }
         Map<String, Object> before = EventAudit.eventState(event);
