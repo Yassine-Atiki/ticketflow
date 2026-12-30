@@ -65,7 +65,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Stock insuffisant (`INSUFFICIENT_CAPACITY`) ou conflit d'idempotence (`IDEMPOTENCY_CONFLICT`)
+          description: Stock insuffisant (`INSUFFICIENT_CAPACITY`), conflit d'idempotence (`IDEMPOTENCY_CONFLICT`) ou tentative déjà libérée côté Event (`RESERVATION_ALREADY_RELEASED`)
           content:
             application/json:
               schema:
@@ -86,6 +86,47 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/v1/internal/bookings/{id}:
+    get:
+      tags: [Bookings]
+      summary: Lire l'Ã©tat d'une rÃ©servation pour Payment Service
+      description: |
+        RÃ©servÃ© au client technique `payment-service-m2m`.
+        Retourne l'identifiant, le client, le statut, le montant, la devise et l'expiration.
+      operationId: getInternalBooking
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: Ã‰tat de paiement de la rÃ©servation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, customerId, status, totalAmount, currency, expiresAt]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  customerId:
+                    type: string
+                    format: uuid
+                  status:
+                    $ref: '#/components/schemas/BookingStatus'
+                  totalAmount:
+                    type: number
+                  currency:
+                    type: string
+                  expiresAt:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /api/v1/bookings/{id}:
     get:

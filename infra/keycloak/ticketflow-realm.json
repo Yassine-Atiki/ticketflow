@@ -453,6 +453,46 @@
     } ]
   },
   "clients" : [ {
+    "clientId" : "payment-service-m2m",
+    "name" : "Payment Service M2M",
+    "enabled" : true,
+    "protocol" : "openid-connect",
+    "clientAuthenticatorType" : "client-secret",
+    "publicClient" : false,
+    "bearerOnly" : false,
+    "standardFlowEnabled" : false,
+    "implicitFlowEnabled" : false,
+    "directAccessGrantsEnabled" : false,
+    "serviceAccountsEnabled" : true,
+    "authorizationServicesEnabled" : false,
+    "fullScopeAllowed" : false,
+    "defaultClientScopes" : [ "basic" ],
+    "optionalClientScopes" : [ "booking-api" ],
+    "attributes" : {
+      "oauth2.device.authorization.grant.enabled" : "false",
+      "oidc.ciba.grant.enabled" : "false"
+    }
+  }, {
+    "clientId" : "booking-service-m2m",
+    "name" : "Booking Service M2M",
+    "enabled" : true,
+    "protocol" : "openid-connect",
+    "clientAuthenticatorType" : "client-secret",
+    "publicClient" : false,
+    "bearerOnly" : false,
+    "standardFlowEnabled" : false,
+    "implicitFlowEnabled" : false,
+    "directAccessGrantsEnabled" : false,
+    "serviceAccountsEnabled" : true,
+    "authorizationServicesEnabled" : false,
+    "fullScopeAllowed" : false,
+    "defaultClientScopes" : [ "basic" ],
+    "optionalClientScopes" : [ "event-api" ],
+    "attributes" : {
+      "oauth2.device.authorization.grant.enabled" : "false",
+      "oidc.ciba.grant.enabled" : "false"
+    }
+  }, {
     "id" : "7ab54a23-9500-4256-bcf3-1d4a5466a6e5",
     "clientId" : "account",
     "name" : "${client_account}",
