@@ -887,3 +887,17 @@ Les tests live, les envois réels et la Saga ne doivent pas être activés autom
 
 Ce test valide la resilience HTTP isolee.
 La validation dans les services metier deployes reste distincte.
+
+## Validation reelle du rappel - 31 decembre 2026
+
+- EventReminderLiveTest : BUILD SUCCESS.
+- Planification et persistance dans une base H2 isolee.
+- Veritable EventReminderWorker et adaptateur Resend.
+- Statut final : SENT.
+- Nombre d'appels au fournisseur : 1.
+- Deuxieme execution sans nouvel envoi.
+- Aucun doublon, aucun echec, aucune erreur.
+- Activation explicite par NOTIFICATION_REMINDER_LIVE=true.
+- Reponses Booking, Event et Customer simulees.
+- Aucun impact sur les donnees partagees.
+- Reception dans la boite email a confirmer separement.
