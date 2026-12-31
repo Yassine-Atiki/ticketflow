@@ -304,7 +304,7 @@ class EventCancellationSagaIntegrationTest {
                     .isNotNull();
             assertThat(eventService.getNotificationSnapshot(eventId)).isNotNull();
             assertThat(eventService.searchPublished(
-                    null, null, null, null, null, null, null, 0, 100, "startDate,asc"
+                    null, null, null, null, null, null, null, null, 0, 100, "startDate,asc"
             ).content()).extracting(com.ticketflow.eventservice.dto.EventSummaryResponse::id)
                     .doesNotContain(eventId);
             assertThatThrownBy(() -> eventService.getPublishedEvent(eventId))

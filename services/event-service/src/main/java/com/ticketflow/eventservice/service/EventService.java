@@ -817,7 +817,7 @@ Map<String, Object> before = EventAudit.tierState(tier);
 
     @Transactional(readOnly = true)
     public PageEventSummary searchPublished(
-            String q, Long categoryId, String city,
+            String q, Long categoryId, Long venueId, String city,
             LocalDate dateFrom, LocalDate dateTo,
             BigDecimal minPrice, BigDecimal maxPrice,
             int page, int size, String sort
@@ -842,7 +842,7 @@ Map<String, Object> before = EventAudit.tierState(tier);
                 ? null : dateTo.plusDays(1).atStartOfDay(zone).toInstant();
 
         var specification = EventCatalogSpecification.publishedMatching(
-                q, categoryId, city, startFrom, startBefore
+                q, categoryId, venueId, city, startFrom, startBefore
         );
         if (minPrice != null || maxPrice != null) {
             specification = specification.and(

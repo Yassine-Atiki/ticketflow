@@ -201,6 +201,7 @@ public class EventController {
     public PageEventSummary searchPublished(
             @RequestParam(name = "q", required = false) String q,
             @RequestParam(name = "categoryId", required = false) Long categoryId,
+            @RequestParam(name = "venueId", required = false) Long venueId,
             @RequestParam(name = "city", required = false) String city,
             @RequestParam(name = "dateFrom", required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate dateFrom,
@@ -213,7 +214,7 @@ public class EventController {
             @RequestParam(name = "sort", defaultValue = "startDate,asc") String sort
     ) {
         return eventService.searchPublished(
-                q, categoryId, city, dateFrom, dateTo, minPrice, maxPrice, page, size, sort
+                q, categoryId, venueId, city, dateFrom, dateTo, minPrice, maxPrice, page, size, sort
         );
     }
 

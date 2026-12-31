@@ -114,6 +114,7 @@ paths:
       parameters:
         - { name: q, in: query, schema: { type: string }, description: Mot-clé }
         - { name: categoryId, in: query, schema: { type: integer, format: int64 } }
+        - { name: venueId, in: query, description: Filtre les résultats sur un lieu précis, schema: { type: integer, format: int64 } }
         - { name: city, in: query, schema: { type: string } }
         - { name: dateFrom, in: query, schema: { type: string, format: date } }
         - { name: dateTo, in: query, schema: { type: string, format: date } }

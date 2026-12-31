@@ -17,6 +17,7 @@ public final class EventCatalogSpecification {
     public static Specification<Event> publishedMatching(
             String q,
             Long categoryId,
+            Long venueId,
             String city,
             Instant startFrom,
             Instant startBefore
@@ -42,6 +43,12 @@ public final class EventCatalogSpecification {
             if (categoryId != null) {
                 filters.add(criteria.equal(
                         event.get("category").get("id"), categoryId
+                ));
+            }
+
+            if (venueId != null) {
+                filters.add(criteria.equal(
+                        event.get("venue").get("id"), venueId
                 ));
             }
 

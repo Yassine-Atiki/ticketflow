@@ -9,7 +9,8 @@ Permettre la création, la modification, la publication, la fermeture et la rech
 ## Routes utilisables
 
 - Public : `GET /api/v1/events` et `GET /api/v1/events/{id}`. Le catalogue accepte
-  `minPrice` et `maxPrice`, appliqués au tarif le moins cher avant pagination.
+  `venueId` pour filtrer un lieu précis, ainsi que `minPrice` et `maxPrice`,
+  appliqués au tarif le moins cher avant pagination.
 - Organisateurs et administrateurs : `POST /api/v1/events` et les transitions
   `PATCH /api/v1/events/{id}/publish`, `/close`, `/cancel` et `/archive`. Un
   brouillon doit avoir au moins un tarif pour être publié. Le propriétaire est le
