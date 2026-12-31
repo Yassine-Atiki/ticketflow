@@ -6,27 +6,42 @@ import com.ticketflow.eventservice.persistence.Category;
 import com.ticketflow.eventservice.persistence.Event;
 import com.ticketflow.eventservice.persistence.TicketTier;
 import com.ticketflow.eventservice.persistence.Venue;
+import com.ticketflow.eventservice.controller.CapacityController;
+import com.ticketflow.eventservice.controller.EventErrors;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = "spring.config.location=classpath:/application-test.properties")
 @ActiveProfiles("test")
 @Transactional
 class CapacityStockTest {
+
+    private static final Instant EVENT_END = Instant.parse("2035-05-10T20:00:00Z");
+    private static final Instant JUST_BEFORE_END = EVENT_END.minusNanos(1);
+    private static final Instant JUST_AFTER_END = EVENT_END.plusNanos(1);
 
     @Autowired
     private EntityManager entityManager;
@@ -144,15 +159,99 @@ class CapacityStockTest {
                 .isEqualTo(released);
     }
 
+    @Test
+    void laRouteBookingRefuseLesNouvellesRetenuesALaFinMaisAccepteRejeuxEtLiberations()
+            throws Exception {
+        var beforeEndStock = createStock(5, EVENT_END);
+        mvcAt(JUST_BEFORE_END).perform(postReservation(beforeEndStock))
+                .andExpect(status().isCreated());
+        assertAvailableCapacity(beforeEndStock.standardId(), 3);
+
+        var exactEndStock = createStock(5, EVENT_END);
+        mvcAt(EVENT_END).perform(postReservation(exactEndStock))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("EVENT_NOT_BOOKABLE"));
+        assertAvailableCapacity(exactEndStock.standardId(), 5);
+
+        var afterEndStock = createStock(5, EVENT_END);
+        mvcAt(JUST_AFTER_END).perform(postReservation(afterEndStock))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("EVENT_NOT_BOOKABLE"));
+        assertAvailableCapacity(afterEndStock.standardId(), 5);
+
+        var replayStock = createStock(5, EVENT_END);
+        var replayRequest = reservationRequest(replayStock, UUID.randomUUID());
+        mvcAt(JUST_BEFORE_END).perform(postReservation(replayStock, replayRequest))
+                .andExpect(status().isCreated());
+        mvcAt(EVENT_END).perform(postReservation(replayStock, replayRequest))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("RESERVED"));
+        assertAvailableCapacity(replayStock.standardId(), 3);
+
+        var releaseStock = createStock(5, EVENT_END);
+        UUID bookingId = UUID.randomUUID();
+        mvcAt(JUST_BEFORE_END).perform(postReservation(
+                        releaseStock, reservationRequest(releaseStock, bookingId)))
+                .andExpect(status().isCreated());
+        mvcAt(JUST_AFTER_END).perform(deleteReservation(releaseStock, bookingId))
+                .andExpect(status().isNoContent());
+        assertAvailableCapacity(releaseStock.standardId(), 5);
+    }
+
+    private MockMvc mvcAt(Instant now) {
+        var service = new CapacityService(entityManager, Clock.fixed(now, ZoneOffset.UTC));
+        return MockMvcBuilders.standaloneSetup(new CapacityController(service))
+                .setControllerAdvice(new EventErrors())
+                .build();
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
+    postReservation(Stock stock) {
+        return postReservation(stock, reservationRequest(stock, UUID.randomUUID()));
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
+    postReservation(Stock stock, CapacityRequest request) {
+        var line = request.lines().getFirst();
+        return post("/api/v1/internal/events/{id}/capacity/reservations", stock.eventId())
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"bookingId":"%s","lines":[{"ticketTierId":"%s","quantity":%d}]}
+                        """.formatted(request.bookingId(), line.ticketTierId(), line.quantity()));
+    }
+
+    private org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
+    deleteReservation(Stock stock, UUID bookingId) {
+        return delete("/api/v1/internal/events/{id}/capacity/reservations/{bookingId}",
+                stock.eventId(), bookingId);
+    }
+
+    private CapacityRequest reservationRequest(Stock stock, UUID bookingId) {
+        return new CapacityRequest(bookingId,
+                List.of(new CapacityRequest.CapacityLine(stock.standardId(), 2)));
+    }
+
+    private void assertAvailableCapacity(UUID tierId, int expected) {
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(entityManager.find(TicketTier.class, tierId).getAvailableCapacity())
+                .isEqualTo(expected);
+    }
+
     private Stock createStock(int standardCapacity) {
-        Category category = new Category("Musique", "Concerts");
-        Venue venue = new Venue("Atlas", "Avenue des FAR", "Casablanca", 200);
+        return createStock(standardCapacity, Instant.parse("2035-05-10T20:00:00Z"));
+    }
+
+    private Stock createStock(int standardCapacity, Instant endDate) {
+        String suffix = UUID.randomUUID().toString();
+        Category category = new Category("Musique " + suffix, "Concerts");
+        Venue venue = new Venue("Atlas " + suffix, "Avenue des FAR", "Casablanca", 200);
         entityManager.persist(category);
         entityManager.persist(venue);
 
         Instant start = Instant.parse("2035-05-10T18:00:00Z");
         Event event = new Event("Concert Jazz", null, category, venue, start,
-                start.plusSeconds(7200), null, "organisateur-test");
+                endDate, null, "organisateur-test");
         event.publish();
         entityManager.persist(event);
 
