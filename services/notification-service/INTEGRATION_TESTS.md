@@ -859,3 +859,17 @@ Les chiffres antérieurs sont conservés comme historique. La suite standard du 
 La validation Event a constaté un écart initial de formatage de date dans le runner, corrigé par une lecture SQL qui confirme les dates persistées. Les six événements d'outbox Event ont été retrouvés dans les topics isolés. La fermeture est distincte de l'annulation ; aucun changement de contrat n'a été effectué. L'activation collective reste soumise à la disponibilité de Payment et à l'accord de l'équipe.
 
 Les tests live, les envois réels et la Saga ne doivent pas être activés automatiquement par les suites Maven standard.
+
+## Verification finale du cahier des charges - 31 decembre 2026
+
+- Circuit breaker Feign implemente avec Resilience4j.
+- Protection independante par destination HTTP.
+- Erreurs metier 404 et 409 preservees.
+- Aucun retry automatique supplementaire.
+- Cinq tests de resilience reussis.
+- Suite Notification : 336 tests, 326 reussis,
+  10 ignores, aucun echec ni erreur.
+- Rappels, preferences, replanification et deduplication
+  couverts par les tests automatises.
+- Livraison reelle d'un rappel dans la chaine complete
+  et Saga collective encore a valider.
