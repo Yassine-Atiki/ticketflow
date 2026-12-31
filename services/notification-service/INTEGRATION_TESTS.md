@@ -873,3 +873,17 @@ Les tests live, les envois réels et la Saga ne doivent pas être activés autom
   couverts par les tests automatises.
 - Livraison reelle d'un rappel dans la chaine complete
   et Saga collective encore a valider.
+
+## Validation de resilience HTTP - 31 decembre 2026
+
+- Client OpenFeign gere par Spring.
+- Serveur HTTP local reel sur port dynamique.
+- Dix appels HTTP 503 recus.
+- Onzieme appel bloque sans atteindre le serveur.
+- Reprise des appels HTTP 200 apres le delai d'ouverture.
+- Test FeignCircuitBreakerLiveHttpTest : BUILD SUCCESS.
+- Aucun echec, aucune erreur.
+- Aucun impact sur PostgreSQL, Kafka ou les services actifs.
+
+Ce test valide la resilience HTTP isolee.
+La validation dans les services metier deployes reste distincte.
