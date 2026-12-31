@@ -152,14 +152,30 @@ Tous les appels ont des **timeouts explicites**, un **circuit breaker** et des *
 | Appel | Usage |
 |---|---|
 | `GET /api/v1/events/{id}` | Statut de l'événement, catégories de billets, prix, limites |
-| `POST /api/v1/internal/events/{id}/capacity/reservations` | Réserver la capacité (atomique) : corps `{bookingId, lines[{ticketTierId, quantity}]}` ; 201 ou 409 si insuffisant |
-| `DELETE /api/v1/internal/events/{id}/capacity/reservations/{bookingId}` | Libérer la capacité (expiration, annulation) |
+| `POST /api/v1/internal/events/{id}/capacity/reservations` | Réserver la capacité (atomique) : corps `{bookingId, lines[{ticketTierId, quantity}]}` ; 201, ou 409 `INSUFFICIENT_CAPACITY` / `IDEMPOTENCY_CONFLICT` / `RESERVATION_ALREADY_RELEASED` |
+| `DELETE /api/v1/internal/events/{id}/capacity/reservations/{bookingId}` | Libérer la capacité (expiration, annulation) ; 204 sans corps ou 200 avec une confirmation `RELEASED` cohérente |
 
-**Customer Service** *(contrat proposé)*
+> **Sémantique de libération convenue avec Event :** une libération arrivée avant la retenue est enregistrée durablement pour le couple `eventId / bookingId` et confirmée par un HTTP 204 sans corps. Une retenue ultérieure avec les mêmes identifiants est refusée par un HTTP 409 `RESERVATION_ALREADY_RELEASED`, que Booking traite comme un refus définitif : la tentative est clôturée (`release_event_id`, `released_at`), aucune nouvelle retenue n'est tentée avec ce `bookingId`, et aucun appel de libération n'est rejoué. Les libérations répétées ne restituent les places qu'une seule fois côté Event. Seuls un HTTP 204 ou un HTTP 200 porteur d'une confirmation `RELEASED` confirment une libération ; tout autre statut (404, 409, 5xx, timeout) la laisse en attente et rejouée par le planificateur de résilience.
+
+**Customer Service** *(contrat convenu avec le responsable Customer)*
 
 | Appel | Usage |
 |---|---|
-| `GET /api/v1/internal/customers/{id}/eligibility` | Vérifier que le client existe et peut réserver |
+| `GET /api/v1/internal/customers/{customerId}/eligibility` | Vérifier l'existence et l'éligibilité du client |
+
+Le customerId est le UUID du claim sub du JWT utilisateur,
+et non l'identifiant métier Long de Customer.
+
+La réponse nominale est `{"customerId":"<uuid>","eligible":true}`.
+
+Booking utilise la registration OAuth2 booking-customer-m2m
+avec le client booking-service-m2m, les scopes customer-api
+et roles, l'audience customer-service et le rôle realm
+customer:eligibility:read.
+
+La réponse doit contenir l'identifiant demandé et un statut
+d'éligibilité non nul. En cas de refus ou d'erreur, aucune
+nouvelle retenue n'est effectuée.
 
 > Les routes `/internal/**` ne sont **pas exposées** par le Gateway.
 
@@ -180,6 +196,38 @@ Tous les appels ont des **timeouts explicites**, un **circuit breaker** et des *
 | `payment.failed` | `PaymentFailed` | `PENDING_PAYMENT` → `CANCELLED` + libération de capacité |
 
 Les consommateurs sont **idempotents**, avec reprise bornée et une file d'échec (DLT).
+
+> **Politique appliquée pour `payment.succeeded` :** reprise bornée configurable
+> (`booking.kafka.payment-retry.backoff-ms`, `booking.kafka.payment-retry.max-attempts`),
+> puis publication du message original (valeur, clé, en-têtes et identifiants
+> conservés) vers `booking.kafka.topics.payment-succeeded-dlt` (`payment.succeeded-dlt`
+> par défaut), dans la même partition. L'offset n'est validé qu'après confirmation
+> broker de la publication DLT ; un échec de publication laisse le message non
+> acquitté, donc redélivré sans perte. Un message illisible ou une enveloppe
+> invalide est non reessayable et rejoint directement le DLT. Le retraitement du
+> DLT est contrôlé et manuel : republier la valeur d'origine sur le topic source
+> après correction ; l'idempotence Booking (référence de paiement, contrainte
+> unique `(booking_id, event_type)` sur l'outbox) interdit toute double
+> confirmation ou duplication de `BookingConfirmed`.
+
+> **CorrelationId :** PaymentSucceeded exige un UUID serialise
+> sous forme de chaine JSON. Booking valide son format avant
+> toute modification metier.
+>
+> La valeur originale est persistee dans booking_outbox.correlation_id,
+> puis transmise dans BookingConfirmed. Les republications conservent
+> exactement cette valeur.
+>
+> Un identifiant absent ou invalide provoque un rejet non reessayable
+> vers le DLT. Aucun identifiant de remplacement n'est genere pour
+> les messages Kafka invalides.
+>
+> Les confirmations internes sans correlationId entrant generent
+> un UUID lors de la creation de l'enveloppe Outbox.
+>
+> Le format est convenu avec Ticket Service. La validation avec Payment
+> Service et la gestion des anciens messages restent a coordonner.
+
 
 ### 5.4 Format commun des événements (proposition)
 
@@ -217,15 +265,29 @@ producteur Booking lors de son implémentation.
 ### Création d'une réservation
 ```
 1. Client → Gateway → POST /api/v1/bookings (JWT + Idempotency-Key)
-2. Vérifier l'idempotence (clé déjà connue ? renvoyer la réponse existante)
-3. Customer Service : client éligible ?
-4. Event Service : événement publié ? prix des catégories
-5. Event Service : réserver la capacité (atomique)  → 409 si insuffisant
-6. Enregistrer Booking(PENDING_PAYMENT, expiresAt = now + 15 min) + lignes (prix figés)
-7. Publier BookingCreated
-8. Répondre 201
+2. Valider la demande et rechercher un rejeu existant.
+   - Réservation existante avec même corps : répondre 200.
+   - Clé incompatible ou tentative en libération : répondre 409.
+3. Customer Service : vérifier l'éligibilité via OAuth2 M2M.
+   - Refus métier : 422.
+   - Erreur interservices ou indisponibilité : 503.
+4. Enregistrer ou retrouver durablement la tentative.
+5. Sous verrou de la tentative, revérifier l'idempotence,
+   consulter Event et réserver la capacité.
+6. Persister Booking, ses lignes et l'événement BookingCreated
+   dans la transaction métier.
+7. Publier BookingCreated via l'outbox.
+8. Répondre 201.
 ```
-Si l'étape 6 échoue après l'étape 5, la capacité est libérée (compensation).
+Si l'étape 5 réussit mais que la transaction (étape 6) échoue, la capacité est libérée par compensation.
+
+> **Clôture des tentatives refusées :** seul le refus HTTP 409 `RESERVATION_ALREADY_RELEASED` sur une retenue prouve, par enregistrement durable côté Event, qu'aucune retenue ne peut exister ni réapparaître pour ce `bookingId`. Booking clôture alors la ligne `booking_attempt` dans une transaction distincte de celle, annulée, qui porte l'erreur métier : `release_event_id` et `released_at` sont renseignés. Cette clôture interdit toute nouvelle retenue avec le même `bookingId` et retire la tentative des recoveries du planificateur.
+>
+> Les autres refus définitifs d'Event (`INSUFFICIENT_CAPACITY`, `EVENT_NOT_BOOKABLE`, `EVENT_NOT_FOUND`) ne clôturent rien : une demande antérieure ayant subi un timeout peut encore être en cours côté Event, et une clôture hâtive supprimerait la libération compensatoire. La tentative reste donc éligible à la récupération des tentatives abandonnées, et la libération compensatoire est rejouée jusqu'à la confirmation durable d'Event par HTTP 204 (une retenue tardive étant de toute façon refusée par `RESERVATION_ALREADY_RELEASED`). Il en va de même pour `DEPENDENCY_UNAVAILABLE` (timeout, indisponibilité).
+>
+> **Concurrence rollback / clôture :** la création et la clôture se sérialisent sur le verrou `FOR UPDATE` de la ligne `booking_attempt`. La clôture reverrouille la tentative puis revérifie l'absence de réservation (`markDefinitivelyClosed` porte en plus une clause SQL `NOT EXISTS` sur `booking`). Une réservation créée par une demande concurrente entre le rollback de la création et la clôture n'est donc jamais clôturée à tort ; réciproquement, une tentative clôturée ne peut plus servir à une nouvelle retenue.
+
+> **Fiabilité de la publication Kafka :** les étapes 6a et 6b sont dans la même transaction PostgreSQL (pattern Outbox). Le relayeur lit la table outbox et publie sur Kafka ; en cas de panne entre la persistance et la publication, le relayeur reprend sans perte. Les consommateurs sont idempotents (déduplication par `event_id` dans `processed_event`). Cette mécanique s'applique à tous les événements publiés (`BookingConfirmed`, `BookingExpired`, `BookingCancelled`). L'implémentation du relayeur est prévue dans une PR dédiée.
 
 ### Confirmation
 ```
@@ -247,7 +309,11 @@ Payment Service → Kafka PaymentSucceeded
 ## 7. Sécurité
 
 - Authentification OIDC/JWT (Keycloak) validée côté Gateway **et** côté service.
-- `customerId` extrait du claim `sub` du jeton.
+- Rôle realm `CUSTOMER` requis sur les endpoints clients, extrait de `realm_access.roles` et converti en autorité `ROLE_CUSTOMER` ; 401 sans jeton valide, 403 sans rôle requis.
+- `customerId` est extrait du claim `sub` du JWT et correspond à l'identité Keycloak utilisée par l'endpoint d'éligibilité Customer.
+- Les appels internes Customer et Event utilisent le compte de service `booking-service-m2m`, avec deux registrations OAuth2 et deux jetons distincts.
+- L'accès Customer nécessite l'audience `customer-service` et le rôle `customer:eligibility:read`.
+- Les endpoints internes de Notification exigent le client `notification-service-m2m`, le role `booking:notification:read` et une audience `booking-service`.
 - Profil `dev` : identité simulée via un en-tête (`X-Dev-Customer-Id`), **interdit hors développement**.
 - Autorisation : propriétaire de la réservation uniquement (vérifiée à chaque appel).
 - Aucun secret en clair dans le dépôt.
@@ -264,8 +330,12 @@ Format `ErrorResponse` : `code`, `message`, `timestamp`, `path`, `details[]` (er
 | `BOOKING_NOT_FOUND` / `EVENT_NOT_FOUND` | 404 | Ressource inconnue |
 | `INSUFFICIENT_CAPACITY` | 409 | Stock insuffisant |
 | `IDEMPOTENCY_CONFLICT` | 409 | Même clé, corps différent |
+| `RESERVATION_ALREADY_RELEASED` | 409 | Tentative déjà libérée durablement côté Event |
 | `INVALID_STATE_TRANSITION` | 409 | Transition interdite |
 | `EVENT_NOT_BOOKABLE` / `QUANTITY_LIMIT_EXCEEDED` | 422 | Règle de vente non respectée |
+| `CUSTOMER_NOT_FOUND` | 422 | Aucun profil Customer associé au sub Keycloak |
+| `CUSTOMER_NOT_ELIGIBLE` | 422 | Client non éligible à la réservation |
+| `CUSTOMER_AUTHENTICATION_FAILED` | 503 | Échec de l'authentification OAuth2 interservices |
 | `DEPENDENCY_UNAVAILABLE` | 503 | Event/Customer Service indisponible |
 
 ---
@@ -293,3 +363,208 @@ Format `ErrorResponse` : `code`, `message`, `timestamp`, `path`, `details[]` (er
 - Concurrence : N réservations simultanées sur une capacité limitée, sans surréservation.
 - Intégration : PostgreSQL via Testcontainers, Kafka embarqué ou Testcontainers.
 - Contrat : clients Feign contre un mock (WireMock) des services Event et Customer.
+
+## Saga d'annulation collective - Implémentation et validation
+
+### Déroulement
+
+1. Booking consomme EventCancellationRequested et enregistre
+   une Saga PENDING identifiée par cancellationId.
+2. Le verrou transactionnel par eventId sérialise la création,
+   la confirmation et les opérations d'annulation.
+3. Les réservations éligibles passent au statut CANCELLED.
+4. Les destinataires des réservations confirmées sont conservés
+   avant leur changement de statut.
+5. Les opérations de libération et de compensation financière
+   sont enregistrées durablement.
+6. Les workers rejouent les opérations de libération non terminées.
+7. Lorsque les réservations et les libérations sont traitées,
+   Booking marque la Saga COMPLETED et écrit son message Outbox.
+8. Le publisher émet BookingEventCancellationCompleted.
+
+### Persistance
+
+| Migration | Responsabilité |
+|---|---|
+| V10 | Saga et liste persistante des destinataires |
+| V11 | Outbox de finalisation de la Saga |
+| V12 | Demandes de remboursement par référence de paiement |
+| V13 | Verrou transactionnel par événement |
+| V14 | Compensations des paiements sans référence connue |
+
+La création des messages Outbox et les transitions métier
+correspondantes sont réalisées dans les transactions PostgreSQL.
+
+### Paiements tardifs et compensation
+
+Un PaymentSucceeded reçu après le début de l'annulation ne peut
+pas confirmer une réservation encore en attente.
+
+Les paiements tardifs nécessitant une revue sont enregistrés
+avec le motif LATE_PAYMENT.
+
+Les commandes PaymentRefundRequested possèdent une enveloppe
+versionnée et contiennent :
+
+- requestId : identifiant durable de la demande ;
+- cancellationId : identifiant de la Saga ;
+- bookingId : identifiant de la réservation ;
+- paymentId : UUID du paiement, lorsqu'il est connu.
+
+La clé Kafka est bookingId.
+
+La déduplication durable conserve le requestId lors des rejeux
+d'une même opération.
+
+Les commandes avec et sans paymentId peuvent cependant avoir
+des requestId différents. Payment Service doit empêcher un
+double remboursement effectif du même paiement.
+
+Les références de paiement transmises au publisher de remboursement
+doivent être des UUID compatibles avec le contrat Payment.
+
+Le traitement idempotent des résultats PaymentRefunded et PaymentRefundFailed
+est implémenté dans Booking. La validation avec Payment Service reste nécessaire.
+La finalisation de la Saga n'attend pas le remboursement financier effectif.
+
+### Intégration Notification et Ticket
+
+La liste des destinataires confirmés reste disponible après
+annulation des réservations et finalisation de la Saga.
+
+L'accès interne paginé aux destinataires nécessite une Saga COMPLETED
+et les autorisations OAuth2 M2M prévues.
+
+BookingCancelled transporte le cancellationId pour une annulation
+collective. Sa consommation effective par Ticket Service reste
+à valider avec le responsable du service.
+
+Notification Service doit attendre l'annulation définitive émise
+par Event Service avant de traiter les notifications collectives.
+
+### Fiabilité Kafka
+
+- Clé eventId pour les messages de coordination de la Saga,
+  correspondant à l'identifiant métier de l'événement.
+- Clé bookingId pour BookingCancelled et PaymentRefundRequested.
+- Validation de l'enveloppe, de schemaVersion et de la clé entrante.
+- Erreur de contrat non réessayable : transfert vers le DLT.
+- Erreur temporaire : nouvelles tentatives bornées.
+- Publication Outbox confirmée par Kafka avant marquage published_at.
+- Configuration du gestionnaire d'erreurs selon les listeners activés.
+
+Le test d'intégration a détecté puis permis de corriger l'utilisation
+du DefaultErrorHandler standard au lieu du gestionnaire personnalisé.
+
+### Validation du 26 décembre 2026
+
+| Domaine | Résultat |
+|---|---|
+| Enregistrement et finalisation | Validé |
+| Rollback transactionnel | Validé |
+| Annulation des réservations | Validé |
+| Conservation des destinataires | Validé |
+| Paiements tardifs et rejeu | Validé |
+| Publication des demandes de compensation | Validé |
+| Concurrence PostgreSQL réelle | Validé |
+| Récupération des tentatives abandonnées | Validé |
+| Kafka embarqué et PostgreSQL | Validé |
+| Mauvaise clé Kafka et JSON invalide | Validé |
+| Routage vers le DLT d'annulation | Validé |
+| Libération distante réelle de capacité | À valider collectivement |
+| Remboursement réel par Payment Service | À valider collectivement |
+| Invalidation des tickets | À valider collectivement |
+| Notification collective réelle | À valider collectivement |
+
+Suite Maven : 166 tests recensés, 162 réussis, 4 ignorés,
+0 échec, 0 erreur, BUILD SUCCESS.
+
+Les tests distinguent les publications Kafka réelles sur un broker
+embarqué et les appels interservices simulés. Ils ne constituent
+pas une validation de bout en bout de tous les microservices.
+
+## Compensation des paiements tardifs et suivi des remboursements
+
+### Paiements tardifs hors annulation collective
+
+Un PaymentSucceeded recu pour une reservation expiree ou annulee
+est conserve dans booking_payment_review avec le motif LATE_PAYMENT.
+
+Lorsque le paiement possede un identifiant UUID valide et ne releve
+pas d'une annulation collective, une demande de remboursement est
+enregistree dans booking_late_payment_refund au sein de la meme
+transaction PostgreSQL.
+
+Une contrainte unique sur payment_id protege contre la creation
+de demandes tardives multiples pour le meme paiement.
+
+Les conflits PAYMENT_ALREADY_ASSIGNED et DIFFERENT_PAYMENT
+ne declenchent pas automatiquement cette compensation.
+
+Les anciens enregistrements LATE_PAYMENT ne sont pas automatiquement
+rejoues par la migration V16. Leur regularisation doit etre coordonnee.
+
+### Transactional Outbox
+
+LatePaymentRefundPublisher publie PaymentRefundRequested sur le
+topic payment.refund.requested avec bookingId comme cle Kafka.
+
+Le message conserve durablement :
+
+- eventId et requestId stables.
+- bookingId.
+- paymentId.
+- correlationId.
+- reason = LATE_PAYMENT.
+
+Le champ cancellationId est absent hors annulation collective.
+
+La demande est marquee publiee uniquement apres confirmation Kafka.
+Un echec de publication laisse la demande disponible pour reprise.
+
+### Resultats des remboursements
+
+PaymentRefundResultListener consomme les evenements PaymentRefunded
+et PaymentRefundFailed, puis delegue la persistance a
+PaymentRefundResultService.
+
+Les resultats sont valides par rapport aux demandes existantes :
+reservation, paiement, annulation eventuelle et correlationId.
+
+La table booking_payment_refund_result conserve :
+
+- requestId et paymentId.
+- eventId.
+- bookingId.
+- cancellationId lorsque applicable.
+- correlationId.
+- status REFUNDED ou FAILED.
+- failureCode lorsque applicable.
+- Dates de reception et de production.
+
+Les rejeux identiques ne creent aucun nouveau resultat.
+Un resultat contradictoire ne remplace pas le resultat existant.
+
+Les messages invalides sont diriges vers leur DLT.
+Les erreurs temporaires beneficient des retries Kafka configures.
+
+### Responsabilites de Booking et Payment
+
+Booking assure la persistance et le suivi des demandes et resultats.
+
+Payment garantit un seul remboursement integral effectif par paymentId,
+meme lorsque plusieurs requestId concernent le meme paiement.
+
+Une demande sans paymentId peut etre conservee par Payment en attente
+d'un paiement tardif.
+
+Les resultats de plusieurs demandes concernant le meme paiement peuvent
+etre suivis independamment dans Booking sans representer plusieurs
+remboursements financiers.
+
+La Saga collective ne doit pas attendre le remboursement financier
+effectif avant sa finalisation lorsque les demandes de compensation
+sont durablement enregistrees.
+
+La Saga collective reste desactivee par defaut jusqu'a validation
+avec Event, Booking, Payment, Ticket et Notification.

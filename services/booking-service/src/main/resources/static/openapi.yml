@@ -65,7 +65,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Stock insuffisant (`INSUFFICIENT_CAPACITY`) ou conflit d'idempotence (`IDEMPOTENCY_CONFLICT`)
+          description: Stock insuffisant (`INSUFFICIENT_CAPACITY`), conflit d'idempotence (`IDEMPOTENCY_CONFLICT`) ou tentative deja liberee cote Event (`RESERVATION_ALREADY_RELEASED`)
           content:
             application/json:
               schema:
@@ -79,7 +79,10 @@ paths:
                     timestamp: '2026-11-11T10:15:30Z'
                     path: /api/v1/bookings
         '422':
-          description: Règle de vente non respectée (`EVENT_NOT_BOOKABLE`, `QUANTITY_LIMIT_EXCEEDED`)
+          description: >-
+            Règle de vente ou d'éligibilité non respectée
+            (`EVENT_NOT_BOOKABLE`, `QUANTITY_LIMIT_EXCEEDED`,
+            `CUSTOMER_NOT_FOUND`, `CUSTOMER_NOT_ELIGIBLE`).
           content:
             application/json:
               schema:
@@ -179,6 +182,228 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           description: Transition interdite (`INVALID_STATE_TRANSITION`), ex. réservation déjà expirée ou annulée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/internal/bookings/{id}:
+    get:
+      tags: [Bookings]
+      summary: Lire l'état d'une réservation pour Payment Service
+      description: |
+        Endpoint interne non routé par la Gateway, réservé au jeton client-credentials
+        du client `payment-service-m2m`, avec le scope `booking-api` et l'audience
+        `booking-service`. Le service valide également l'émetteur, la signature et
+        l'expiration du JWT. Aucun rôle Keycloak Payment dédié n'est défini dans le realm.
+        Retourne uniquement les données nécessaires au contrôle de paiement.
+      operationId: getInternalBooking
+      parameters:
+        - $ref: '#/components/parameters/BookingId'
+      responses:
+        '200':
+          description: État de paiement de la réservation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, customerId, status, totalAmount, currency, expiresAt]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  customerId:
+                    type: string
+                    format: uuid
+                  status:
+                    $ref: '#/components/schemas/BookingStatus'
+                  totalAmount:
+                    type: number
+                  currency:
+                    type: string
+                  expiresAt:
+                    type: string
+                    format: date-time
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/internal/bookings/{bookingId}/notification-snapshot:
+    get:
+      tags: [Bookings]
+      summary: Instantané de réservation pour Notification Service (M2M)
+      description: |
+        Réservé au client OAuth2 `notification-service-m2m` (client credentials, scope `booking-api`, audience `booking-service`)
+        porteur du rôle realm `booking:notification:read`. Retourne uniquement les identifiants et le
+        statut de la réservation : aucun montant, référence de paiement, motif d'annulation ni ligne
+        de réservation n'est exposé. Cet endpoint interne n'est pas routé par la Gateway.
+      operationId: getBookingNotificationSnapshot
+      parameters:
+        - name: bookingId
+          in: path
+          required: true
+          description: Identifiant de la réservation
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Instantané minimal de la réservation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationSnapshotResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/internal/events/{eventId}/bookings:
+    get:
+      tags: [Bookings]
+      summary: Réservations d'un événement pour Notification Service (M2M, paginé)
+      description: |
+        Réservé au client OAuth2 `notification-service-m2m` (client credentials, scope `booking-api`, audience `booking-service`)
+        porteur du rôle realm `booking:notification:read`. Retourne, pour un événement et un statut
+        donnés, une page de résumés limités à `bookingId`, `customerId` et `status` : aucun montant,
+        référence de paiement, motif d'annulation ni ligne de réservation n'est exposé.
+        Pagination à partir de 0, au plus 50 éléments par page, ordre stable `createdAt` puis `id`
+        décroissants. Une absence de correspondance renvoie HTTP 200 avec une liste vide.
+        Cette consultation paginée est une lecture à un instant donné, et non un instantané durable.
+        Pour une annulation collective, utiliser l'endpoint dédié aux destinataires persistés
+        après la fin du traitement de l'annulation.
+        Endpoint interne non routé par la Gateway.
+      operationId: listEventBookingsForNotification
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          description: Identifiant de l'événement
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          required: true
+          description: Statut exact ; seul `CONFIRMED` est accepté (contrat validé)
+          schema:
+            type: string
+            enum: [CONFIRMED]
+        - name: page
+          in: query
+          required: false
+          description: Page à partir de 0
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          required: false
+          description: Taille de page, entre 1 et 50
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 50
+      responses:
+        '200':
+          description: Page de résumés minimaux (liste vide possible)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationEventBookingsPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/v1/internal/events/{eventId}/cancellations/{cancellationId}/recipients:
+    get:
+      tags: [Bookings]
+      summary: Destinataires d'une annulation collective (M2M)
+      description: |
+        Endpoint interne reserve a Notification Service.
+        Le client OAuth2 notification-service-m2m doit utiliser le scope
+        booking-api, disposer de l'audience booking-service et du role
+        realm booking:notification:read.
+        Le claim azp doit identifier notification-service-m2m.
+
+        Retourne les destinataires persistés des réservations confirmées
+        concernées par une annulation collective terminée.
+        Les données sont conservées avant l'annulation des réservations.
+        Aucun montant ni aucune référence de paiement n'est exposé.
+
+        Pagination stable par bookingId croissant, à partir de 0.
+        Une page sans résultat retourne HTTP 200 avec content vide.
+        Cet endpoint interne n'est pas routé par la Gateway.
+      operationId: listCancellationRecipients
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: eventId
+          in: path
+          required: true
+          description: Identifiant de l'événement
+          schema:
+            type: string
+            format: uuid
+        - name: cancellationId
+          in: path
+          required: true
+          description: Identifiant de l'annulation collective
+          schema:
+            type: string
+            format: uuid
+        - name: page
+          in: query
+          required: false
+          description: Numéro de page à partir de 0
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          required: false
+          description: Nombre maximal de destinataires par page
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 50
+      responses:
+        '200':
+          description: Page des destinataires persistés
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancellationRecipientsPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Accès M2M au service interne refusé
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Annulation introuvable (CANCELLATION_NOT_FOUND)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Annulation encore en cours (CANCELLATION_PENDING)
           content:
             application/json:
               schema:
@@ -327,6 +552,110 @@ components:
         totalPages:
           type: integer
 
+    NotificationBookingSummary:
+      type: object
+      required: [bookingId, customerId, status]
+      description: Résumé minimal d'une réservation exposé à Notification Service.
+      properties:
+        bookingId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+
+    NotificationEventBookingsPage:
+      type: object
+      description: |
+        Page de résumés minimaux des réservations d'un événement. Lecture ponctuelle, sans
+        valeur d'instantané durable avant compensation.
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/NotificationBookingSummary'
+        page:
+          type: integer
+        size:
+          type: integer
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+
+    NotificationSnapshotResponse:
+      type: object
+      required: [bookingId, customerId, eventId, status]
+      description: |
+        Instantané minimal consommé par Notification Service via le contrat interne M2M.
+        Ne jamais y ajouter de montants, données de paiement ou lignes de réservation.
+      properties:
+        bookingId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+
+    CancellationRecipient:
+      type: object
+      required: [bookingId, customerId]
+      properties:
+        bookingId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+
+    CancellationRecipientsPage:
+      type: object
+      required:
+        - cancellationId
+        - eventId
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+      properties:
+        cancellationId:
+          type: string
+          format: uuid
+        eventId:
+          type: string
+          format: uuid
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/CancellationRecipient'
+        page:
+          type: integer
+          format: int32
+          minimum: 0
+        size:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 50
+        totalElements:
+          type: integer
+          format: int64
+          minimum: 0
+        totalPages:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Nombre total de pages, égal à 0 si aucun destinataire.
+
     ErrorResponse:
       type: object
       required: [code, message, timestamp, path]
@@ -378,7 +707,10 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
     ServiceUnavailable:
-      description: Service dépendant indisponible (`DEPENDENCY_UNAVAILABLE`)
+      description: >-
+        Service dépendant indisponible ou authentification
+        interservices impossible (`DEPENDENCY_UNAVAILABLE`,
+        `CUSTOMER_AUTHENTICATION_FAILED`).
       content:
         application/json:
           schema:

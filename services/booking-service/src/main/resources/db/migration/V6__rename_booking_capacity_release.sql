@@ -1,0 +1,1 @@
+ALTER TABLE booking_expiration_release RENAME TO booking_capacity_release;
