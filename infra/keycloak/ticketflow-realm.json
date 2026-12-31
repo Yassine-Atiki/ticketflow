@@ -17,6 +17,11 @@
       "realmRoles": [
         "customer:eligibility:read"
       ]
+    },
+    {
+      "username": "service-account-payment-service-m2m",
+      "enabled": true,
+      "serviceAccountClientId": "payment-service-m2m"
     }
   ],
   "id": "2517d6b8-0c5c-4034-b62a-62fa6da5adf6",
@@ -612,6 +617,31 @@
     ]
   },
   "clients": [
+    {
+      "clientId": "payment-service-m2m",
+      "name": "Payment Service M2M",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "clientAuthenticatorType": "client-secret",
+      "publicClient": false,
+      "bearerOnly": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "authorizationServicesEnabled": false,
+      "fullScopeAllowed": false,
+      "defaultClientScopes": [
+        "basic"
+      ],
+      "optionalClientScopes": [
+        "booking-api"
+      ],
+      "attributes": {
+        "oauth2.device.authorization.grant.enabled": "false",
+        "oidc.ciba.grant.enabled": "false"
+      }
+    },
     {
       "clientId": "notification-service-m2m",
       "name": "Notification Service M2M",
