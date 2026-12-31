@@ -54,7 +54,7 @@ Il gère le cycle de vie des réservations : création, contrôle de disponibili
 |---|---|---|
 | **Event Service** | OpenFeign (sortant) | Lire l'événement, les catégories de billets et les prix ; réserver / libérer la capacité |
 | **Customer Service** | OpenFeign (sortant) | Valider l'existence et l'éligibilité du client |
-| **Payment Service** | Kafka (entrant) | Consommation de `PaymentSucceeded` et `PaymentFailed` |
+| **Payment Service** | HTTP M2M entrant + Kafka entrant | Lecture interne d'une réservation avant paiement ; consommation de `PaymentSucceeded` et `PaymentFailed` |
 | **Ticket Service** | Kafka (sortant) | Consomme `BookingConfirmed` pour émettre les billets |
 | **Notification Service** | Kafka (sortant) | Consomme `BookingConfirmed`, `BookingExpired`, etc. |
 | **API Gateway** | Routage | Expose `/api/v1/bookings/**` et `/api/v1/me/bookings/**` |
@@ -121,6 +121,18 @@ Le test de démarrage tourne avec H2 en mémoire et sans Config Server, Eureka o
 | POST | `/api/v1/bookings/{id}/cancel` | Annuler une réservation |
 
 Contrat complet : [openapi.yml](openapi.yml).
+
+### Lecture interne par Payment Service
+
+Payment lit une réservation avec `GET /api/v1/internal/bookings/{id}`. La réponse
+est un DTO limité à `id`, `customerId`, `status`, `totalAmount`, `currency` et
+`expiresAt`; l'entité JPA et ses lignes ne sont pas exposées. L'appel exige un
+jeton client-credentials dont l'identité `azp` (ou `client_id`) est
+`payment-service-m2m` et dont l'audience est `booking-service`. Le client demande
+le scope `booking-api`. La validation de signature, d'émetteur et d'expiration
+reste assurée par le resource server configuré centralement. Le realm examiné ne
+définit pas de rôle Payment Booking distinct. Cette route est interne et ne doit
+pas être publiée par la Gateway.
 
 ### Contrat de capacité Event (retenue / libération)
 
@@ -374,6 +386,31 @@ Les tests automatises couvrent :
 Les reponses Payment sont simulees dans les tests Booking.
 L'integration avec le veritable Payment Service reste necessaire.
 
+### Contrat Payment valide le 31 decembre 2026
+
+Le remboursement d'un paiement encaisse est declenche uniquement
+par une demande Booking `PaymentRefundRequested`.
+
+- `requestId` doit correspondre a une demande Booking persistante.
+- `bookingId`, `correlationId` et `cancellationId` doivent correspondre
+  a la demande d'origine.
+- `PaymentRefunded` et `PaymentRefundFailed` exigent un `paymentId`.
+- `LATE_PAYMENT` exige un `paymentId`.
+- Une compensation sans paiement resolu est terminee sans resultat
+  Kafka lorsque la reservation est annulee ou expiree.
+- Si un paiement est ensuite identifie, son remboursement fait
+  l'objet d'une compensation avec un `paymentId`.
+- Le rejeu ne doit pas provoquer de double remboursement.
+- `BookingCancelled` et `BookingExpired` ne declenchent plus
+  directement le remboursement d'un paiement encaisse.
+
+La finalisation de la Saga Booking attend l'annulation des
+reservations et la liberation des places, mais pas le resultat
+du remboursement financier.
+
+Les migrations a publier restent V1 a V16.
+La migration experimentale V17 n'est pas retenue.
+
 ## Bilan de validation — 29 décembre 2026
 
 Suite Booking au commit `a6f54b7` : **189 tests recensés, 185 réussis, 4 ignorés, 0 échec, 0 erreur (BUILD SUCCESS)**. Les tests live conditionnels sont distincts de cette suite. Le schéma isolé Booking utilise les migrations Flyway V1 à V16.
@@ -393,3 +430,19 @@ Suite Booking au commit `a6f54b7` : **189 tests recensés, 185 réussis, 4 ignor
 La preuve HTTP/SQL de création, rejeu et refus est conservée dans le rapport local `booking-customer-live-evidence-20261229112628-1e703c3e93d14f7c8b7d256444362680.json`. Le test Booking–Ticket utilise une confirmation produite par Booking via Kafka, mais **pas** un paiement réel. Les annulations Ticket ont été vérifiées avec des messages synthétiques distincts de la Saga collective.
 
 Restent à valider : Payment réel, remboursements, livraison des résultats de remboursement et Saga collective coordonnée. Les fonctionnalités désactivées par défaut restent protégées par leurs indicateurs de configuration. L'éligibilité d'un événement dont la date de fin est passée malgré le statut `PUBLISHED` est un point de contrat à clarifier ; les tests de création utilisent un événement futur.
+
+## Validation Booking-Payment - 31 decembre 2026
+
+- Booking : 196 tests, 192 reussis, 4 ignores,
+  aucun echec ni erreur.
+- Payment commit `9e135f2` : 43 tests reussis sur 43, aucun echec ni erreur.
+- Trois tests de non-regression protegent le contrat strict
+  des resultats de remboursement.
+- Port Payment : 8086, valide dans la configuration centrale.
+- Les integrations live precedentes ont ete validees avec
+  Payment `c1f607b` dans un environnement isole.
+- La validation live du nouveau contrat `9e135f2` et la Saga
+  collective restent a effectuer.
+
+Voir [BOOKING_PAYMENT_VALIDATION.md](BOOKING_PAYMENT_VALIDATION.md)
+pour le bilan detaille.

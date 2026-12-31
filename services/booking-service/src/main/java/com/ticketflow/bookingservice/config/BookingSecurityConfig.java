@@ -7,6 +7,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -23,6 +24,9 @@ import tools.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnWebApplication(
@@ -32,6 +36,40 @@ public class BookingSecurityConfig {
 
     private static final String NOTIFICATION_AUTHORITY =
             "ROLE_BOOKING_NOTIFICATION_READ";
+    private static final String PAYMENT_BOOKING_AUTHORITY =
+            "PAYMENT_BOOKING_READ";
+
+    @Bean
+    @Order(1)
+    SecurityFilterChain paymentBookingReadSecurityFilterChain(
+            HttpSecurity http,
+            @Value("${booking.security.payment-client-id:payment-service-m2m}")
+            String paymentClientId,
+            @Value("${booking.security.payment-audience:booking-service}")
+            String paymentAudience,
+            @Value("${booking.security.payment-scope:booking-api}")
+            String paymentScope
+    ) throws Exception {
+        var paymentBooking =
+                PathPatternRequestMatcher.withDefaults().matcher(
+                        HttpMethod.GET,
+                        "/api/v1/internal/bookings/{id}"
+                );
+
+        http.securityMatcher(paymentBooking)
+                .authorizeHttpRequests(auth ->
+                        auth.anyRequest().hasAuthority(PAYMENT_BOOKING_AUTHORITY))
+                .sessionManagement(session ->
+                        session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .csrf(AbstractHttpConfigurer::disable)
+                .oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt ->
+                        jwt.jwtAuthenticationConverter(
+                                paymentBookingJwtAuthenticationConverter(
+                                        paymentClientId, paymentAudience, paymentScope
+                                )
+                        )));
+        return http.build();
+    }
 
     @Bean
     SecurityFilterChain bookingSecurityFilterChain(
@@ -213,6 +251,49 @@ public class BookingSecurityConfig {
         });
 
         return converter;
+    }
+
+    /**
+     * Autorisation interne Payment : le jeton client-credentials doit cumuler
+     * l'identite du client (azp), l'audience Booking et le scope booking-api.
+     * Un client_id seul, une autre audience ou un scope absent ne donnent
+     * aucune autorite ; le resource server conserve la validation
+     * signature/emetteur/expiration du JWT.
+     */
+    private static JwtAuthenticationConverter paymentBookingJwtAuthenticationConverter(
+            String paymentClientId,
+            String paymentAudience,
+            String paymentScope
+    ) {
+        var converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(jwt -> {
+            boolean authorizedClient = paymentClientId.equals(
+                    jwt.getClaimAsString("azp")
+            );
+            boolean audienceMatches = jwt.getAudience() != null
+                    && jwt.getAudience().contains(paymentAudience);
+            boolean scopeGranted = hasRequiredScope(jwt.getClaim("scope"), paymentScope)
+                    || hasRequiredScope(jwt.getClaim("scp"), paymentScope);
+            return authorizedClient && audienceMatches && scopeGranted
+                    ? List.of(new SimpleGrantedAuthority(PAYMENT_BOOKING_AUTHORITY))
+                    : List.of();
+        });
+        return converter;
+    }
+
+    /**
+     * Keycloak emet le claim scope soit comme une collection, soit comme une
+     * chaine separee par des espaces ; les deux formes sont acceptees ici.
+     */
+    private static boolean hasRequiredScope(Object scopeClaim, String requiredScope) {
+        if (scopeClaim instanceof Collection<?> scopes) {
+            return scopes.stream().anyMatch(requiredScope::equals);
+        }
+        if (scopeClaim instanceof String scopes) {
+            return Arrays.stream(scopes.trim().split("\\s+"))
+                    .anyMatch(requiredScope::equals);
+        }
+        return false;
     }
 
     private static void writeError(
