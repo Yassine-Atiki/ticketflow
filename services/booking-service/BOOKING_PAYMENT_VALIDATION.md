@@ -77,3 +77,16 @@ Corrections Booking :
 
 Restent a valider : integration live du nouveau contrat et
 Saga collective d'annulation.
+
+## Verification finale du cahier des charges - 31 decembre 2026
+
+- Quantite maximale configurable par commande : validee.
+- Correlation ajoutee a BookingCreated, BookingExpired
+  et BookingCancelled individuel.
+- Circuit breaker Feign implemente par destination.
+- Cinq tests de resilience reussis.
+- Suite Booking : 201 tests, 197 reussis, 4 ignores,
+  aucun echec ni erreur.
+- Validation live du dernier contrat Payment et Saga
+  collective encore necessaires.
+- Regle de vente des evenements termines a confirmer avec Event.

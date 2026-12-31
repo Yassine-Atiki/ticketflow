@@ -61,6 +61,7 @@ public class BookingExpirationService {
                    'schemaVersion', 1,
                    'occurredAt', CAST(? AS TEXT),
                    'aggregateId', id,
+                   'correlationId', CAST(id AS TEXT),
                    'payload', jsonb_build_object(
                        'bookingId', id,
                        'customerId', customer_id,
