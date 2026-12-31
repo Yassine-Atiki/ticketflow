@@ -900,4 +900,4 @@ La validation dans les services metier deployes reste distincte.
 - Activation explicite par NOTIFICATION_REMINDER_LIVE=true.
 - Reponses Booking, Event et Customer simulees.
 - Aucun impact sur les donnees partagees.
-- Reception dans la boite email a confirmer separement.
+- Reception effective dans Gmail confirmee le 31 decembre 2026.
