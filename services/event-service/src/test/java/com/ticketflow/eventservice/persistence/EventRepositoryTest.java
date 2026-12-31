@@ -132,7 +132,7 @@ class EventRepositoryTest {
         entityManager.clear();
 
         var filtres = EventCatalogSpecification.publishedMatching(
-                "JAZZ", category.getId(), "casablanca",
+                "JAZZ", category.getId(), null, "casablanca",
                 Instant.parse("2030-05-10T00:00:00Z"),
                 Instant.parse("2030-05-11T00:00:00Z")
         );

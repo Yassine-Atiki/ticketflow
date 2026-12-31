@@ -554,6 +554,58 @@ class EventServiceTest {
         }
     }
 
+    @Test
+    void filtreParLieuAvantLaPaginationEtConserveLesDeuxLieuxSansFiltre() throws Exception {
+        Category category = new Category("Musique catalogue", "Concerts");
+        Venue chosenVenue = new Venue("Salle choisie", "Adresse 1", "Casablanca", 200);
+        Venue otherVenue = new Venue("Autre salle", "Adresse 2", "Casablanca", 200);
+        entityManager.persist(category);
+        entityManager.persist(chosenVenue);
+        entityManager.persist(otherVenue);
+
+        ZoneId zone = ZoneId.of("Africa/Casablanca");
+        LocalDate day = LocalDate.now(zone).plusDays(7);
+        Instant firstStart = day.atTime(10, 0).atZone(zone).toInstant();
+        Instant otherStart = day.atTime(15, 0).atZone(zone).toInstant();
+        Instant secondStart = day.atTime(20, 0).atZone(zone).toInstant();
+
+        var firstChosenEvent = creerEtPublierPourLeCatalogue(
+                "Concert du matin choisi", category, chosenVenue, firstStart);
+        var otherVenueEvent = creerEtPublierPourLeCatalogue(
+                "Concert autre salle", category, otherVenue, otherStart);
+        var secondChosenEvent = creerEtPublierPourLeCatalogue(
+                "Concert du soir choisi", category, chosenVenue, secondStart);
+        entityManager.flush();
+        entityManager.clear();
+
+        var mvc = MockMvcBuilders
+                .standaloneSetup(new EventController(eventService))
+                .build();
+
+        mvc.perform(get("/api/v1/events")
+                        .param("city", "Casablanca")
+                        .param("venueId", chosenVenue.getId().toString())
+                        .param("page", "0")
+                        .param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].id").value(firstChosenEvent.toString()));
+
+        mvc.perform(get("/api/v1/events")
+                        .param("city", "Casablanca")
+                        .param("page", "0")
+                        .param("size", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.content[*].id", org.hamcrest.Matchers.containsInAnyOrder(
+                        firstChosenEvent.toString(),
+                        otherVenueEvent.toString(),
+                        secondChosenEvent.toString()
+                )));
+    }
+
     private java.util.UUID creerEtPublierPourLeCatalogue(
             String titre, Category category, Venue venue, Instant debut
     ) {
