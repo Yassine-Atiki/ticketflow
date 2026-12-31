@@ -19,8 +19,12 @@ public record CreateEventRequest(
         @NotNull Instant startDate,
         @NotNull Instant endDate,
         String imageUrl,
-        List<@NotNull @Valid TicketTierRequest> tiers
+        List<@NotNull @Valid TicketTierRequest> tiers,
+        @Size(max = 255) String organizerDisplayName,
+        String attendanceInstructions
 ) {
+    public CreateEventRequest(String title, String description, Long categoryId, Long venueId, Instant startDate, Instant endDate, String imageUrl, List<TicketTierRequest> tiers) { this(title, description, categoryId, venueId, startDate, endDate, imageUrl, tiers, null, null); }
+
     public record TicketTierRequest(
             @NotBlank String name,
             @NotNull @PositiveOrZero BigDecimal price,

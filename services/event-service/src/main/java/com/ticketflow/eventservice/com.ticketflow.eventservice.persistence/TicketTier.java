@@ -84,6 +84,31 @@ public class TicketTier {
         return event;
     }
 
+    public void updateDraftDetails(
+            String name, BigDecimal price, String currency, int totalCapacity
+    ) {
+        if (!"DRAFT".equals(event.getStatus()) || availableCapacity != this.totalCapacity) {
+            throw new IllegalStateException(
+                    "Seul un tarif de brouillon sans places engagées peut être modifié."
+            );
+        }
+
+        this.name = name;
+        this.price = price;
+        this.currency = currency;
+        this.totalCapacity = totalCapacity;
+        this.availableCapacity = totalCapacity;
+    }
+
+
+    public void increaseCapacity(int newTotalCapacity) {
+        if (newTotalCapacity < totalCapacity) {
+            throw new IllegalArgumentException("Capacity cannot decrease.");
+        }
+        availableCapacity += newTotalCapacity - totalCapacity;
+        totalCapacity = newTotalCapacity;
+    }
+
     public void reserve(int quantity) {
         if (quantity <= 0 || quantity > availableCapacity) {
             throw new IllegalArgumentException("Quantité supérieure au stock ou invalide.");

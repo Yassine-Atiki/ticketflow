@@ -80,6 +80,33 @@ class EventTest {
     }
 
     @Test
+    void annuleUnEvenementFermeAvantSonDebut() {
+        Event event = nouveauBrouillon();
+        event.publish();
+        event.close();
+
+        event.cancel();
+
+        assertThat(event.getStatus()).isEqualTo("CANCELLED");
+    }
+
+    @Test
+    void refuseDannulerUnEvenementFermeApresSonDebut() {
+        Event event = nouveauBrouillon();
+        event.publish();
+        event.close();
+        event.updateSchedule(
+                Instant.now().minus(1, ChronoUnit.HOURS),
+                Instant.now().plus(1, ChronoUnit.HOURS),
+                event.getVenue()
+        );
+
+        assertThatThrownBy(event::cancel)
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(event.getStatus()).isEqualTo("CLOSED");
+    }
+
+    @Test
     void refuseDannulerUnBrouillon() {
         Event event = nouveauBrouillon();
 

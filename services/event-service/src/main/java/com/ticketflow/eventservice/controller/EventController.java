@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.bind.annotation.PutMapping;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -53,6 +54,45 @@ public class EventController {
 
         return eventService.createDraftResponse(request, principal.getName());
     }
+    @PostMapping("/{id}/tiers")
+    @ResponseStatus(HttpStatus.CREATED)
+    public EventResponse.TicketTierResponse addDraftTier(
+            @PathVariable("id") UUID id,
+            @Valid @RequestBody CreateEventRequest.TicketTierRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        var principal = httpRequest.getUserPrincipal();
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+
+        boolean admin = httpRequest.isUserInRole("ADMIN");
+        if (!admin && !httpRequest.isUserInRole("ORGANIZER")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+
+        return eventService.addDraftTier(id, request, principal.getName(), admin);
+    }
+    @PutMapping("/{id}/tiers/{tierId}")
+    public EventResponse.TicketTierResponse updateDraftTier(
+            @PathVariable("id") UUID id,
+            @PathVariable("tierId") UUID tierId,
+            @Valid @RequestBody CreateEventRequest.TicketTierRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        var principal = httpRequest.getUserPrincipal();
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+
+        boolean admin = httpRequest.isUserInRole("ADMIN");
+        if (!admin && !httpRequest.isUserInRole("ORGANIZER")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+
+        return eventService.updateDraftTier(id, tierId, request, principal.getName(), admin);
+    }
+
 
     @PatchMapping("/{id}/schedule")
     public EventResponse updateSchedule(
@@ -136,6 +176,25 @@ public class EventController {
         }
 
         return eventService.cancel(id, principal.getName(), admin);
+    }
+
+    @PatchMapping("/{id}/archive")
+    public EventResponse archive(
+            @PathVariable("id") UUID id,
+            HttpServletRequest httpRequest
+    ) {
+        var principal = httpRequest.getUserPrincipal();
+
+        if (principal == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
+        }
+
+        boolean admin = httpRequest.isUserInRole("ADMIN");
+        if (!admin && !httpRequest.isUserInRole("ORGANIZER")) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+        }
+
+        return eventService.archive(id, principal.getName(), admin, httpRequest.getHeader("X-Correlation-Id"));
     }
 
     @GetMapping

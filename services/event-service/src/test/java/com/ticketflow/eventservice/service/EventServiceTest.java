@@ -229,6 +229,68 @@ class EventServiceTest {
                         }))
                 .andExpect(status().isConflict());
     }
+
+    @Test
+    void archiveRequiresOwnerOrAdminAndAuthenticatedRequest() throws Exception {
+        UUID ownerEventId = createEndedClosedEvent("organisateur-test");
+        UUID adminEventId = createEndedClosedEvent("autre-proprietaire");
+        var mvc = MockMvcBuilders
+                .standaloneSetup(new EventController(eventService))
+                .setControllerAdvice(new com.ticketflow.eventservice.controller.EventErrors())
+                .build();
+        String route = "/api/v1/events/{id}/archive";
+
+        mvc.perform(patch(route, ownerEventId))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(patch(route, ownerEventId)
+                        .principal(() -> "autre-organisateur")
+                        .with(request -> {
+                            request.addUserRole("ORGANIZER");
+                            return request;
+                        }))
+                .andExpect(status().isForbidden());
+        mvc.perform(patch(route, ownerEventId)
+                        .principal(() -> "organisateur-test")
+                        .with(request -> {
+                            request.addUserRole("ORGANIZER");
+                            return request;
+                        }))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.archivedAt").isNotEmpty());
+        mvc.perform(patch(route, adminEventId)
+                        .principal(() -> "admin-sub")
+                        .with(request -> {
+                            request.addUserRole("ADMIN");
+                            return request;
+                        }))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.archivedAt").isNotEmpty());
+    }
+
+    private UUID createEndedClosedEvent(String owner) {
+        Category category = new Category("Archive " + UUID.randomUUID(), "test");
+        Venue venue = new Venue("Archive Hall", "address", "city", 100);
+        entityManager.persist(category);
+        entityManager.persist(venue);
+        Instant start = Instant.now().plus(7, ChronoUnit.DAYS);
+        UUID id = eventService.createDraft(
+                "Archive test", null, category.getId(), venue.getId(), start,
+                start.plus(2, ChronoUnit.HOURS), null, owner
+        );
+        ajouterTarif(id, "80");
+        eventService.publish(id, owner, false);
+        eventService.close(id, owner, false);
+        entityManager.flush();
+        entityManager.createNativeQuery("""
+                UPDATE event SET start_date = :startDate, end_date = :endDate WHERE id = :id
+                """)
+                .setParameter("startDate", java.sql.Timestamp.from(Instant.now().minus(2, ChronoUnit.DAYS)))
+                .setParameter("endDate", java.sql.Timestamp.from(Instant.now().minus(1, ChronoUnit.DAYS)))
+                .setParameter("id", id)
+                .executeUpdate();
+        entityManager.clear();
+        return id;
+    }
     @Test
     void enregistreLeStatutClosedEnBase() throws Exception {
         Category category = new Category("Musique", "Concerts");
@@ -565,5 +627,50 @@ class EventServiceTest {
                     .andExpect(jsonPath("$.timestamp").isNotEmpty())
                     .andExpect(jsonPath("$.path").value("/api/v1/events"));
         }
+    }
+    @Test
+    void modificationTarifRespecteLaCapaciteEtConserveLeDernierEtatValide() {
+        Category category = new Category("Musique test", "Concerts");
+        Venue venue = new Venue("Salle test", "Adresse test", "Casablanca", 100);
+        entityManager.persist(category);
+        entityManager.persist(venue);
+        Instant start = Instant.now().plus(7, ChronoUnit.DAYS);
+        var eventId = eventService.createDraft("Concert", "Description", category.getId(), venue.getId(), start, start.plus(2, ChronoUnit.HOURS), null, "owner");
+        var standard = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("Standard", new java.math.BigDecimal("100"), "MAD", 80);
+        var vip = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("VIP", new java.math.BigDecimal("200"), "MAD", 20);
+        eventService.addDraftTier(eventId, standard, "owner", false);
+        var tier = eventService.addDraftTier(eventId, vip, "owner", false);
+        var valide = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("VIP", new java.math.BigDecimal("250"), "MAD", 20);
+        var changed = eventService.updateDraftTier(eventId, tier.id(), valide, "owner", false);
+        assertThat(changed.totalCapacity()).isEqualTo(20);
+        assertThat(changed.price()).isEqualByComparingTo("250");
+        var excessif = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("VIP", new java.math.BigDecimal("300"), "MAD", 21);
+        assertThatThrownBy(() -> eventService.updateDraftTier(eventId, tier.id(), excessif, "owner", false))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+        entityManager.flush();
+        entityManager.clear();
+        var saved = entityManager.find(com.ticketflow.eventservice.persistence.TicketTier.class, tier.id());
+        assertThat(saved.getTotalCapacity()).isEqualTo(20);
+        assertThat(saved.getPrice()).isEqualByComparingTo("250");
+    }
+    @Test
+    void unAutreOrganisateurNePeutPasModifierUnTarif() {
+        Category category = new Category("Musique test", "Concerts");
+        Venue venue = new Venue("Salle test", "Adresse test", "Casablanca", 100);
+        entityManager.persist(category);
+        entityManager.persist(venue);
+        Instant start = Instant.now().plus(7, ChronoUnit.DAYS);
+        var eventId = eventService.createDraft("Concert", "Description", category.getId(), venue.getId(), start, start.plus(2, ChronoUnit.HOURS), null, "owner");
+        var initial = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("VIP", new java.math.BigDecimal("200"), "MAD", 20);
+        var tier = eventService.addDraftTier(eventId, initial, "owner", false);
+        var modification = new com.ticketflow.eventservice.dto.CreateEventRequest.TicketTierRequest("VIP", new java.math.BigDecimal("250"), "MAD", 20);
+        int auditCallbacks = org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations().size();
+        assertThatThrownBy(() -> eventService.updateDraftTier(eventId, tier.id(), modification, "autre", false))
+                .isInstanceOfSatisfying(org.springframework.web.server.ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(404));
+        assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations().size()).isEqualTo(auditCallbacks);
+        entityManager.flush();
+        entityManager.clear();
+        var saved = entityManager.find(com.ticketflow.eventservice.persistence.TicketTier.class, tier.id());
+        assertThat(saved.getPrice()).isEqualByComparingTo("200");
     }
 }

@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -36,6 +37,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import com.ticketflow.eventservice.dto.UpdateEventScheduleRequest;
+import com.ticketflow.eventservice.dto.CapacityRequest;
 
 @SpringBootTest(properties = "spring.config.location=classpath:/application-test.properties")
 @ActiveProfiles("test")
@@ -53,6 +55,9 @@ class EventOutboxTest {
 
     @Autowired
     ObjectMapper mapper;
+
+    @Autowired
+    CapacityService capacityService;
 
     private JsonNode decoded(String json) {
         var node = mapper.readTree(json);
@@ -147,6 +152,35 @@ class EventOutboxTest {
 
 
     @Test
+    void closedEventCanChangeVenueBeforeStart() {
+        UUID id = draft();
+        service.publish(id, "org", false, "corr-p");
+        service.close(id, "org", false, "corr-c");
+        var before = service.getNotificationSnapshot(id);
+
+        var matchingVenue = new Venue("Matching Hall", "Address", "City", 50);
+        em.persist(matchingVenue);
+        em.flush();
+
+        var request = new UpdateEventScheduleRequest(
+                before.startDate(), before.endDate(), matchingVenue.getId()
+        );
+
+        service.updateSchedule(id, request, "org", false, "corr-u");
+        em.flush();
+
+        var after = service.getNotificationSnapshot(id);
+        assertThat(after.venueId()).isEqualTo(matchingVenue.getId());
+        assertThat(after.scheduleVersion()).isEqualTo(before.scheduleVersion() + 1);
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_outbox WHERE aggregate_id = ? AND event_type = ?",
+                Integer.class, id, "EventUpdated"
+        )).isEqualTo(1);
+    }
+
+
+    @Test
     void publishWritesOutboxAndCorrelation() {
         UUID id = draft();
         String correlationId = "550E8400-E29B-41D4-A716-446655440000";
@@ -197,6 +231,209 @@ class EventOutboxTest {
         assertThat(UUID.fromString(correlationId).toString()).isEqualTo(correlationId);
         assertThat(message.get("payload").get("status").asText()).isEqualTo("CLOSED");
     }
+    @Test
+    void cancellationRequestIsPersistedAndRetryDoesNotCreateAnotherMessage() {
+        UUID id = draft();
+        service.publish(id, "org", false, "corr-p");
+
+        Object previousFlag = ReflectionTestUtils.getField(service, "cancellationSagaEnabled");
+        ReflectionTestUtils.setField(service, "cancellationSagaEnabled", true);
+        try {
+            var first = service.cancel(id, "org", false);
+            var retry = service.cancel(id, "org", false);
+            em.flush();
+
+            assertThat(first.status()).isEqualTo("CANCELLATION_PENDING");
+            assertThat(retry.status()).isEqualTo("CANCELLATION_PENDING");
+
+            var saga = jdbc.queryForMap("""
+                    SELECT cancellation_id, correlation_id, completed_at
+                    FROM event_cancellation_saga
+                    WHERE event_id = ?
+                    """, id);
+            assertThat(saga.get("completed_at")).isNull();
+
+            String json = jdbc.queryForObject("""
+                    SELECT CAST(payload AS varchar)
+                    FROM event_outbox
+                    WHERE aggregate_id = ? AND event_type = 'EventCancellationRequested'
+                    """, String.class, id);
+
+            var message = decoded(json);
+            var payload = message.get("payload");
+
+            assertThat(message.get("eventType").asText())
+                    .isEqualTo("EventCancellationRequested");
+            assertThat(message.get("aggregateId").asText()).isEqualTo(id.toString());
+            assertThat(message.get("correlationId").asText())
+                    .isEqualTo(saga.get("correlation_id"));
+            assertThat(payload.get("eventId").asText()).isEqualTo(id.toString());
+            assertThat(payload.get("cancellationId").asText())
+                    .isEqualTo(saga.get("cancellation_id").toString());
+        } finally {
+            ReflectionTestUtils.setField(service, "cancellationSagaEnabled", previousFlag);
+        }
+    }
+
+    @Test
+    void cancelsClosedEventBeforeStartWithoutEnablingSagaByDefault() {
+        UUID id = draft();
+        service.publish(id, "org", false);
+        service.close(id, "org", false);
+
+        assertThat(service.cancel(id, "org", false).status()).isEqualTo("CANCELLED");
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_cancellation_saga WHERE event_id = ?",
+                Integer.class, id
+        )).isZero();
+    }
+
+    @Test
+    void cancellationCompletionChecksIdentityAndPublishesOnlyOneFinalMessage() {
+        UUID id = draft();
+        service.publish(id, "org", false, "corr-p");
+
+        Object previousFlag = ReflectionTestUtils.getField(service, "cancellationSagaEnabled");
+        ReflectionTestUtils.setField(service, "cancellationSagaEnabled", true);
+        try {
+            service.cancel(id, "org", false);
+            em.flush();
+
+            var saga = jdbc.queryForMap("""
+                    SELECT cancellation_id, correlation_id
+                    FROM event_cancellation_saga
+                    WHERE event_id = ?
+                    """, id);
+
+            UUID cancellationId = UUID.fromString(saga.get("cancellation_id").toString());
+            String correlationId = (String) saga.get("correlation_id");
+
+            assertThatThrownBy(() ->
+                    service.completeCancellation(id, UUID.randomUUID(), correlationId))
+                    .isInstanceOf(IllegalArgumentException.class);
+
+            assertThat(service.getNotificationSnapshot(id).status())
+                    .isEqualTo("CANCELLATION_PENDING");
+
+            service.completeCancellation(id, cancellationId, correlationId);
+            service.completeCancellation(id, cancellationId, correlationId);
+            em.flush();
+
+            assertThat(service.getNotificationSnapshot(id).status()).isEqualTo("CANCELLED");
+
+            assertThat(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM event_cancellation_saga
+                    WHERE event_id = ? AND completed_at IS NOT NULL
+                    """, Integer.class, id)).isEqualTo(1);
+
+            String json = jdbc.queryForObject("""
+                    SELECT CAST(payload AS varchar)
+                    FROM event_outbox
+                    WHERE aggregate_id = ? AND event_type = 'EventCancelled'
+                    """, String.class, id);
+
+            var message = decoded(json);
+            assertThat(message.get("correlationId").asText()).isEqualTo(correlationId);
+            assertThat(message.get("payload").get("status").asText()).isEqualTo("CANCELLED");
+            assertThat(message.get("payload").get("cancellationId").asText())
+                    .isEqualTo(cancellationId.toString());
+        } finally {
+            ReflectionTestUtils.setField(service, "cancellationSagaEnabled", previousFlag);
+        }
+    }
+    @Test
+    void cancellationBlocksNewHoldsAndCompletesAfterExistingHoldIsReleased() {
+        UUID id = draft();
+        var published = service.publish(id, "org", false, "corr-p");
+        UUID tierId = published.tiers().getFirst().id();
+        UUID bookingId = UUID.randomUUID();
+        var lines = List.of(new CapacityRequest.CapacityLine(tierId, 1));
+
+        assertThat(capacityService.reserve(id, new CapacityRequest(bookingId, lines)).created())
+                .isTrue();
+
+        Object previousFlag = ReflectionTestUtils.getField(service, "cancellationSagaEnabled");
+        ReflectionTestUtils.setField(service, "cancellationSagaEnabled", true);
+        try {
+            service.cancel(id, "org", false);
+            em.flush();
+
+            var saga = jdbc.queryForMap("""
+                    SELECT cancellation_id, correlation_id
+                    FROM event_cancellation_saga
+                    WHERE event_id = ?
+                    """, id);
+            UUID cancellationId = UUID.fromString(saga.get("cancellation_id").toString());
+            String correlationId = (String) saga.get("correlation_id");
+
+            assertThatThrownBy(() ->
+                    capacityService.reserve(id, new CapacityRequest(UUID.randomUUID(), lines)))
+                    .isInstanceOf(ResponseStatusException.class);
+
+            assertThatThrownBy(() ->
+                    service.completeCancellation(id, cancellationId, correlationId))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("retenues");
+
+            assertThat(service.getNotificationSnapshot(id).status())
+                    .isEqualTo("CANCELLATION_PENDING");
+
+            assertThat(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM event_outbox
+                    WHERE aggregate_id = ? AND event_type = 'EventCancelled'
+                    """, Integer.class, id)).isZero();
+
+            capacityService.release(id, bookingId);
+            service.completeCancellation(id, cancellationId, correlationId);
+            em.flush();
+
+            assertThat(service.getNotificationSnapshot(id).status()).isEqualTo("CANCELLED");
+
+            assertThat(jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM event_outbox
+                    WHERE aggregate_id = ? AND event_type = 'EventCancelled'
+                    """, Integer.class, id)).isEqualTo(1);
+        } finally {
+            ReflectionTestUtils.setField(service, "cancellationSagaEnabled", previousFlag);
+        }
+    }
+
+    @Test
+    void closedEventCancellationSagaWaitsForExistingHoldRelease() {
+        UUID id = draft();
+        var published = service.publish(id, "org", false, "corr-p");
+        UUID tierId = published.tiers().getFirst().id();
+        UUID bookingId = UUID.randomUUID();
+        capacityService.reserve(id, new CapacityRequest(
+                bookingId, List.of(new CapacityRequest.CapacityLine(tierId, 1))
+        ));
+        service.close(id, "org", false, "corr-c");
+
+        Object previousFlag = ReflectionTestUtils.getField(service, "cancellationSagaEnabled");
+        ReflectionTestUtils.setField(service, "cancellationSagaEnabled", true);
+        try {
+            assertThat(service.cancel(id, "org", false).status())
+                    .isEqualTo("CANCELLATION_PENDING");
+            var saga = jdbc.queryForMap("""
+                    SELECT cancellation_id, correlation_id
+                    FROM event_cancellation_saga
+                    WHERE event_id = ?
+                    """, id);
+            UUID cancellationId = UUID.fromString(saga.get("cancellation_id").toString());
+            String correlationId = (String) saga.get("correlation_id");
+
+            assertThatThrownBy(() ->
+                    service.completeCancellation(id, cancellationId, correlationId))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("retenues");
+
+            capacityService.release(id, bookingId);
+            service.completeCancellation(id, cancellationId, correlationId);
+            assertThat(service.getNotificationSnapshot(id).status()).isEqualTo("CANCELLED");
+        } finally {
+            ReflectionTestUtils.setField(service, "cancellationSagaEnabled", previousFlag);
+        }
+    }
 
         @Test
         void rejectsPastStartDateWithoutChangingScheduleOrWritingUpdate() {
@@ -214,7 +451,7 @@ class EventOutboxTest {
             assertThatThrownBy(() ->
                     service.updateSchedule(id, request, "org", false, "corr-u"))
                     .isInstanceOfSatisfying(ResponseStatusException.class, error -> {
-                        assertThat(error.getStatusCode().value()).isEqualTo(400);
+                        assertThat(error.getStatusCode().value()).isEqualTo(409);
                         assertThat(error.getReason())
                                 .isEqualTo("La nouvelle date de début doit être dans le futur.");
                     });
@@ -345,5 +582,84 @@ class EventOutboxTest {
         String correlationId = decoded(json).get("correlationId").asText();
 
         assertThat(UUID.fromString(correlationId).toString()).isEqualTo(correlationId);
+    }
+    @Test
+    void publishedTierOnlyIncreasesWithoutLosingCommittedSeats() {
+        UUID id = draft();
+        service.publish(id, "org", false, "corr-p");
+        var tier = em.createQuery("select t from TicketTier t where t.event.id = :id", com.ticketflow.eventservice.persistence.TicketTier.class).setParameter("id", id).getSingleResult();
+        tier.reserve(10);
+        em.flush();
+        var increased = service.updateDraftTier(id, tier.getId(), new CreateEventRequest.TicketTierRequest("Standard", new BigDecimal("100"), "MAD", 70), "org", false);
+        assertThat(increased.totalCapacity()).isEqualTo(70);
+        assertThat(increased.availableCapacity()).isEqualTo(60);
+        assertThatThrownBy(() -> service.updateDraftTier(id, tier.getId(), new CreateEventRequest.TicketTierRequest("Standard", new BigDecimal("100"), "MAD", 69), "org", false)).isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+        assertThatThrownBy(() -> service.updateDraftTier(id, tier.getId(), new CreateEventRequest.TicketTierRequest("Standard", new BigDecimal("101"), "MAD", 70), "org", false)).isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+        assertThatThrownBy(() -> service.updateDraftTier(id, tier.getId(), new CreateEventRequest.TicketTierRequest("Standard", new BigDecimal("100"), "EUR", 70), "org", false)).isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+        assertThatThrownBy(() -> service.updateDraftTier(id, tier.getId(), new CreateEventRequest.TicketTierRequest("Standard", new BigDecimal("100"), "MAD", 201), "org", false)).isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode().value()).isEqualTo(409));
+        assertThat(tier.getTotalCapacity()).isEqualTo(70);
+        assertThat(tier.getAvailableCapacity()).isEqualTo(60);
+    }
+    @Test
+    void archivesClosedEndedEventWithAuditAndPrivateAccess() {
+        UUID id = draft();
+        service.publish(id, "org", false, "corr-p");
+        service.close(id, "org", false, "corr-c");
+        em.flush();
+        jdbc.update("UPDATE event SET start_date = ?, end_date = ? WHERE id = ?", java.sql.Timestamp.from(Instant.now().minus(2, ChronoUnit.DAYS)), java.sql.Timestamp.from(Instant.now().minus(1, ChronoUnit.DAYS)), id);
+        em.clear();
+        var archived = service.archive(id, "org", false, "corr-a");
+        em.flush();
+        assertThat(archived.status()).isEqualTo("CLOSED");
+        assertThat(archived.archivedAt()).isNotNull();
+        assertThat(service.getManagedEvent(id, "org", false).archivedAt()).isEqualTo(archived.archivedAt());
+        assertThat(service.getNotificationSnapshot(id)).isNotNull();
+        assertThatThrownBy(() -> service.getPublishedEvent(id)).isInstanceOf(ResponseStatusException.class);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM event_audit_log WHERE resource_id = ? AND action = 'EVENT_ARCHIVE'", Integer.class, id.toString())).isEqualTo(1);
+
+    }
+    @Test
+    void rejectsArchiveBeforeEndAndWithoutCompletedSaga() {
+        UUID id = draft();
+        service.publish(id, "org", false, "corr-p");
+        service.close(id, "org", false, "corr-c");
+        assertThatThrownBy(() -> service.archive(id, "org", false, null)).isInstanceOfSatisfying(ResponseStatusException.class, error -> assertThat(error.getStatusCode().value()).isEqualTo(409));
+        em.flush();
+        jdbc.update("UPDATE event SET status = 'CANCELLED' WHERE id = ?", id);
+        em.clear();
+        assertThatThrownBy(() -> service.archive(id, "org", false, null)).isInstanceOfSatisfying(ResponseStatusException.class, error -> assertThat(error.getStatusCode().value()).isEqualTo(409));
+
+    }
+
+    @Test
+    void refusesArchiveForLocallyCancelledEventEvenWithCancellationAudit() {
+        UUID id = draft();
+        service.publish(id, "org", false);
+        service.cancel(id, "org", false);
+
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_cancellation_saga WHERE event_id = ?",
+                Integer.class, id
+        )).isZero();
+        assertThat(jdbc.queryForObject(
+                "SELECT COUNT(*) FROM event_audit_log WHERE resource_id = ? AND action = 'EVENT_CANCELLED'",
+                Integer.class, id.toString()
+        )).isEqualTo(1);
+        assertThatThrownBy(() -> service.archive(id, "org", false, null))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        error -> assertThat(error.getStatusCode().value()).isEqualTo(409));
+    }
+
+    @Test
+    void archivesCancelledOnlyAfterSagaCompletion() {
+        UUID id = draft();
+        em.flush();
+        jdbc.update("UPDATE event SET status = 'CANCELLED' WHERE id = ?", id);
+        jdbc.update("INSERT INTO event_cancellation_saga (event_id, cancellation_id, correlation_id, started_at, completed_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", id, UUID.randomUUID(), "corr");
+        em.clear();
+        var archived = service.archive(id, "org", false, null);
+        assertThat(archived.status()).isEqualTo("CANCELLED");
+        assertThat(archived.archivedAt()).isNotNull();
+
     }
 }
