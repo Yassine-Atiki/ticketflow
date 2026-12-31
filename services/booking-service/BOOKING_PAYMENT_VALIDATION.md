@@ -90,3 +90,17 @@ Saga collective d'annulation.
 - Validation live du dernier contrat Payment et Saga
   collective encore necessaires.
 - Regle de vente des evenements termines a confirmer avec Event.
+
+## Validation de resilience HTTP - 31 decembre 2026
+
+- Client OpenFeign gere par Spring.
+- Serveur HTTP local reel sur port dynamique.
+- Dix appels HTTP 503 recus.
+- Onzieme appel bloque sans atteindre le serveur.
+- Reprise des appels HTTP 200 apres le delai d'ouverture.
+- Test FeignCircuitBreakerLiveHttpTest : BUILD SUCCESS.
+- Aucun echec, aucune erreur.
+- Aucun impact sur PostgreSQL, Kafka ou les services actifs.
+
+Ce test valide la resilience HTTP isolee.
+La validation dans les services metier deployes reste distincte.
