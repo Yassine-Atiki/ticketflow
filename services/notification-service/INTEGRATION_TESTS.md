@@ -859,3 +859,62 @@ Les chiffres antérieurs sont conservés comme historique. La suite standard du 
 La validation Event a constaté un écart initial de formatage de date dans le runner, corrigé par une lecture SQL qui confirme les dates persistées. Les six événements d'outbox Event ont été retrouvés dans les topics isolés. La fermeture est distincte de l'annulation ; aucun changement de contrat n'a été effectué. L'activation collective reste soumise à la disponibilité de Payment et à l'accord de l'équipe.
 
 Les tests live, les envois réels et la Saga ne doivent pas être activés automatiquement par les suites Maven standard.
+
+## Verification finale du cahier des charges - 31 decembre 2026
+
+- Circuit breaker Feign implemente avec Resilience4j.
+- Protection independante par destination HTTP.
+- Erreurs metier 404 et 409 preservees.
+- Aucun retry automatique supplementaire.
+- Cinq tests de resilience reussis.
+- Suite Notification : 336 tests, 326 reussis,
+  10 ignores, aucun echec ni erreur.
+- Rappels, preferences, replanification et deduplication
+  couverts par les tests automatises.
+- Livraison reelle d'un rappel dans la chaine complete
+  et Saga collective encore a valider.
+
+## Validation de resilience HTTP - 31 decembre 2026
+
+- Client OpenFeign gere par Spring.
+- Serveur HTTP local reel sur port dynamique.
+- Dix appels HTTP 503 recus.
+- Onzieme appel bloque sans atteindre le serveur.
+- Reprise des appels HTTP 200 apres le delai d'ouverture.
+- Test FeignCircuitBreakerLiveHttpTest : BUILD SUCCESS.
+- Aucun echec, aucune erreur.
+- Aucun impact sur PostgreSQL, Kafka ou les services actifs.
+
+Ce test valide la resilience HTTP isolee.
+La validation dans les services metier deployes reste distincte.
+
+## Validation reelle du rappel - 31 decembre 2026
+
+- EventReminderLiveTest : BUILD SUCCESS.
+- Planification et persistance dans une base H2 isolee.
+- Veritable EventReminderWorker et adaptateur Resend.
+- Statut final : SENT.
+- Nombre d'appels au fournisseur : 1.
+- Deuxieme execution sans nouvel envoi.
+- Aucun doublon, aucun echec, aucune erreur.
+- Activation explicite par NOTIFICATION_REMINDER_LIVE=true.
+- Reponses Booking, Event et Customer simulees.
+- Aucun impact sur les donnees partagees.
+- Reception effective dans Gmail confirmee le 31 decembre 2026.
+
+## Validation circuit breaker et reprises EventUpdated - 1 janvier 2027
+
+- Correction demandee lors de la revue des PR #36 et #25.
+- Circuit breaker Notification : duree d'ouverture de 10 a 5 secondes.
+- Valeur par defaut Java et configuration centrale alignees.
+- Trois reprises Kafka espacees de 3000 ms conservees.
+- Test EventUpdatedCircuitBreakerKafkaTest : BUILD SUCCESS.
+- Kafka embarque, Feign reel, serveur HTTP Event simule et JDBC H2.
+- Deux tentatives bloquees avant le retablissement.
+- Reprise Kafka reussie.
+- Rappel replanifie avec le nouveau startDate.
+- Une seule notification de changement enregistree.
+- Rejeu sans doublon.
+- Aucun message en DLT.
+- Suite Notification : 339 tests, 328 reussis, 11 ignores.
+- Aucun echec ni erreur.
