@@ -30,7 +30,7 @@ public final class FeignCircuitBreakerCapability implements Capability {
             int windowSize,
             @Value("${ticketflow.feign.circuit-breaker.failure-threshold:50}")
             float failureThreshold,
-            @Value("${ticketflow.feign.circuit-breaker.wait-seconds:10}")
+            @Value("${ticketflow.feign.circuit-breaker.wait-seconds:5}")
             long waitSeconds
     ) {
         CircuitBreakerConfig config = CircuitBreakerConfig.custom()

@@ -901,3 +901,20 @@ La validation dans les services metier deployes reste distincte.
 - Reponses Booking, Event et Customer simulees.
 - Aucun impact sur les donnees partagees.
 - Reception effective dans Gmail confirmee le 31 decembre 2026.
+
+## Validation circuit breaker et reprises EventUpdated - 1 janvier 2027
+
+- Correction demandee lors de la revue des PR #36 et #25.
+- Circuit breaker Notification : duree d'ouverture de 10 a 5 secondes.
+- Valeur par defaut Java et configuration centrale alignees.
+- Trois reprises Kafka espacees de 3000 ms conservees.
+- Test EventUpdatedCircuitBreakerKafkaTest : BUILD SUCCESS.
+- Kafka embarque, Feign reel, serveur HTTP Event simule et JDBC H2.
+- Deux tentatives bloquees avant le retablissement.
+- Reprise Kafka reussie.
+- Rappel replanifie avec le nouveau startDate.
+- Une seule notification de changement enregistree.
+- Rejeu sans doublon.
+- Aucun message en DLT.
+- Suite Notification : 339 tests, 328 reussis, 11 ignores.
+- Aucun echec ni erreur.
