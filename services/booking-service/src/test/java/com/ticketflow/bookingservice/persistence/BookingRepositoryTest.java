@@ -314,6 +314,10 @@ class BookingRepositoryTest {
         var message = objectMapper.readTree(storedJson);
 
         assertEquals("BookingCreated", message.path("eventType").asString());
+        assertEquals(
+                UUID.fromString(message.path("aggregateId").asString()),
+                UUID.fromString(message.path("correlationId").asString())
+        );
         assertEquals(saved.getId().toString(), message.path("aggregateId").asString());
         assertEquals("PENDING_PAYMENT", message.path("payload").path("status").asString());
 
@@ -1284,6 +1288,10 @@ class BookingRepositoryTest {
         var message = objectMapper.readTree(storedJson);
 
         assertEquals("BookingExpired", message.path("eventType").asString());
+        assertEquals(
+                UUID.fromString(message.path("aggregateId").asString()),
+                UUID.fromString(message.path("correlationId").asString())
+        );
         assertEquals(bookingId.toString(), message.path("aggregateId").asString());
         assertEquals(eventId.toString(), message.path("payload").path("eventId").asString());
 
@@ -1785,6 +1793,10 @@ class BookingRepositoryTest {
         var message = objectMapper.readTree(storedJson);
 
         assertEquals("BookingCancelled", message.path("eventType").asString());
+        assertEquals(
+                UUID.fromString(message.path("aggregateId").asString()),
+                UUID.fromString(message.path("correlationId").asString())
+        );
         assertEquals(bookingId.toString(), message.path("aggregateId").asString());
         assertEquals(eventId.toString(), message.path("payload").path("eventId").asString());
         assertEquals("CANCELLED", message.path("payload").path("status").asString());

@@ -102,6 +102,7 @@ public interface BookingRepository extends JpaRepository<Booking, UUID> {
                    'schemaVersion', 1,
                    'occurredAt', b.created_at,
                    'aggregateId', b.id,
+                   'correlationId', CAST(b.id AS TEXT),
                    'payload', jsonb_build_object(
                        'bookingId', b.id,
                        'customerId', b.customer_id,

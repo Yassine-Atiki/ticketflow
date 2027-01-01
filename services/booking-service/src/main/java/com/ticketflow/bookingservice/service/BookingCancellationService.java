@@ -50,6 +50,7 @@ public class BookingCancellationService {
                    'schemaVersion', 1,
                    'occurredAt', CAST(? AS TEXT),
                    'aggregateId', b.id,
+                   'correlationId', CAST(b.id AS TEXT),
                    'payload', jsonb_build_object(
                        'bookingId', b.id,
                        'customerId', b.customer_id,
