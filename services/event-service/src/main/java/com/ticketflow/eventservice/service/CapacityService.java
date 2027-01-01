@@ -8,6 +8,7 @@ import com.ticketflow.eventservice.persistence.TicketTier;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,15 +20,23 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.time.Clock;
 import java.util.UUID;
 
 @Service
 public class CapacityService {
 
     private final EntityManager entityManager;
+    private final Clock clock;
 
+    @Autowired
     public CapacityService(EntityManager entityManager) {
+        this(entityManager, Clock.systemUTC());
+    }
+
+    CapacityService(EntityManager entityManager, Clock clock) {
         this.entityManager = entityManager;
+        this.clock = clock;
     }
 
     void validateDistinctTiers(CapacityRequest request) {
@@ -67,6 +76,12 @@ public class CapacityService {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Événement introuvable.");
         }
         if (!"PUBLISHED".equals(event.getStatus()) || event.getArchivedAt() != null) {
+            throw new ResponseStatusException(
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    "EVENT_NOT_BOOKABLE"
+            );
+        }
+        if (!event.getEndDate().isAfter(clock.instant())) {
             throw new ResponseStatusException(
                     HttpStatus.UNPROCESSABLE_CONTENT,
                     "EVENT_NOT_BOOKABLE"
