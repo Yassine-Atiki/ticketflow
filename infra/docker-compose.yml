@@ -46,6 +46,39 @@ services:
       kafka:
         condition: service_healthy
 
+  payment-service:
+    build:
+      context: ..
+      dockerfile: services/payment-service/Dockerfile
+    container_name: payment-service
+    ports:
+      # Event Service keeps host port 8082. Payment listens on 8086 in the container and on the host.
+      - "127.0.0.1:8086:8086"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      CONFIG_SERVER_URL: http://host.docker.internal:8888
+      SPRING_APPLICATION_JSON: '{"eureka":{"client":{"service-url":{"defaultZone":"http://host.docker.internal:8761/eureka/"}}}}'
+      PAYMENT_DB_URL: jdbc:postgresql://postgres:5432/payment_db
+      PAYMENT_DB_USERNAME: ${PAYMENT_DB_USERNAME:-payment_user}
+      PAYMENT_DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?PAYMENT_DB_PASSWORD is required}
+      PAYMENT_SIMULATION_ENABLED: "true"
+      BOOKING_SERVICE_URL: http://booking-service:8083
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Issuer stays localhost because local tokens carry that claim. JWKS and the
+      # token endpoint must remain reachable from inside this container.
+      PAYMENT_JWT_ISSUER_URI: http://localhost:8180/realms/ticketflow
+      PAYMENT_JWT_JWK_SET_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/certs
+      PAYMENT_M2M_CLIENT_SECRET: ${PAYMENT_M2M_CLIENT_SECRET:?PAYMENT_M2M_CLIENT_SECRET is required}
+      PAYMENT_M2M_TOKEN_URI: http://host.docker.internal:8180/realms/ticketflow/protocol/openid-connect/token
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      booking-service:
+        condition: service_started
+
   notification-service:
     build:
       context: ..
@@ -71,18 +104,16 @@ services:
       # Config Server runs on the host (IntelliJ, port 8888). localhost inside the
       # container is the container itself, so the import uses the host gateway.
       CONFIG_SERVER_URL: http://host.docker.internal:8888
-      # Customer and Booking are declared in this file. Event, Ticket and Payment
+      # Customer, Booking and Payment are declared in this file. Event and Ticket
       # are started on the host until those containers exist.
       CUSTOMER_SERVICE_URL: http://customer-service:8081
       BOOKING_SERVICE_URL: http://booking-service:8083
-      # Event, Ticket and Payment are not declared as Compose services here.
+      PAYMENT_SERVICE_URL: ${PAYMENT_SERVICE_URL:-http://payment-service:8086}
+      # Event and Ticket are not declared as Compose services here.
       # Point them at processes published on the host. Event keeps 8082.
-      # Ticket publishes 8084. Payment listens on application port 8086.
+      # Ticket publishes 8084.
       EVENT_SERVICE_URL: ${EVENT_SERVICE_URL:-http://host.docker.internal:8082}
       TICKET_SERVICE_URL: ${TICKET_SERVICE_URL:-http://host.docker.internal:8084}
-      # Host-published Payment default. Override when Payment shares this Compose
-      # network: PAYMENT_SERVICE_URL=http://payment-service:8086
-      PAYMENT_SERVICE_URL: ${PAYMENT_SERVICE_URL:-http://host.docker.internal:8086}
       # Local tokens carry iss=http://localhost:8180/realms/ticketflow.
       # The container cannot fetch JWKS from localhost, so keys use the host gateway.
       MCP_JWT_ISSUER_URI: http://localhost:8180/realms/ticketflow
