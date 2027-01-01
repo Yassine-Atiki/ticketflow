@@ -12,8 +12,7 @@ Ses responsabilités principales sont :
 - Initier une tentative de paiement.
 - Suivre le statut d'un paiement.
 - Simuler un paiement dans un environnement de démonstration.
-- Gérer les annulations et les remboursements.
-- Recevoir les notifications des fournisseurs de paiement.
+- Gérer les annulations. Les compensations de remboursement passent par Kafka.
 - Publier les résultats métier via Kafka.
 
 Le service ne stocke jamais les numéros de cartes bancaires.
@@ -25,82 +24,74 @@ Architecture en couches :
 ```text
 Payment Service
 │
-├── controller/
-│   ├── PaymentController
-│   └── PaymentWebhookController
+├── controllers/
+│   └── PaymentController
 │
 ├── service/
 │   ├── PaymentService
-│   └── RefundService
+│   ├── PaymentRefundCompensationService
+│   ├── PaymentOutboxService
+│   ├── PaymentOutboxPublisher
+│   ├── PaymentRefundRequestedListener
+│   └── BookingLifecycleListener
 │
-├── repository/
-│   ├── PaymentRepository
-│   └── RefundRepository
+├── repos/
+│   ├── PaymentRepo
+│   ├── PaymentOutboxRepo
+│   ├── PaymentRefundRequestRepo
+│   └── PaymentBookingCompensationRepo
 │
-├── entity/
-│   ├── PaymentAttempt
-│   └── Refund
+├── entities/
+│   ├── Payment
+│   ├── PaymentOutbox
+│   ├── PaymentRefundRequest
+│   └── PaymentBookingCompensation
 │
 ├── dto/
-│   ├── PaymentInitiationRequest
+│   ├── PaymentRequest
 │   ├── PaymentResponse
-│   ├── PaymentSimulationRequest
-│   ├── PaymentCancellationRequest
-│   ├── RefundRequest
-│   └── RefundResponse
-│
-├── adapter/
-│   └── PaymentProviderAdapter
+│   ├── SimulatePaymentRequest
+│   └── RefundRequest
 │
 ├── client/
-│   └── BookingClient
-│
-├── messaging/
-│   └── PaymentEventPublisher
+│   ├── BookingClient
+│   └── BookingFeignConfig
 │
 ├── config/
+│   ├── PaymentSecurityConfiguration
+│   ├── PaymentKafkaErrorConfiguration
+│   └── PaymentFlywaySchemaConfiguration
 │
-└── exception/
-    └── GlobalExceptionHandler
+└── exceptions/
+    └── ApiExceptionHandler
 ```
 
-Cette structure constitue une proposition d'organisation.
-Les classes seront créées progressivement selon les besoins de l'implémentation.
+Cette structure décrit l'implémentation actuelle. Les webhooks et l'adaptateur prestataire restent une évolution ultérieure.
 
 ## 3. Modèle de données
 
-### Entité : PaymentAttempt
+### Entité : Payment
 
 | Attribut | Type | Description |
 |---|---|---|
 | id | UUID | Identifiant du paiement |
+| customerId | UUID | Sujet JWT du payeur |
 | bookingId | UUID | Référence de réservation |
-| amount | BigDecimal | Montant du paiement |
-| currency | String | Devise |
+| activeBookingId | UUID | Réservation encore tenue ; unique tant que le paiement est ouvert ou encaissé |
+| payerName | String | Nom affiché, issu du jeton |
+| amount | BigDecimal | Montant lu depuis Booking |
+| refundedAmount | BigDecimal | Montant déjà compensé |
+| currency | String | Devise lue depuis Booking |
 | status | Enum | Statut du paiement |
-| provider | String | Fournisseur ou SIMULATED |
-| externalReference | String | Référence externe facultative |
-| idempotencyKey | String | Clé d'idempotence |
-| createdAt | LocalDateTime | Date de création |
-| updatedAt | LocalDateTime | Dernière modification |
+| provider | String | `SIMULATED` par défaut |
+| idempotencyKey | String | Clé d'idempotence unique |
+| correlationId | String | Corrélation de la tentative |
+| createdAt | Instant | Date de création |
+| updatedAt | Instant | Dernière modification |
 
-### Entité : Refund
+Le schéma est créé par Flyway (`V1` à `V5`). Hibernate valide le schéma. Les tables associées sont `payment_outbox`, `payment_refund_requests`, `payment_refund_operations`, `payment_booking_compensations` et `payment_processed_event`.
 
-Une entité Refund distincte pourra être utilisée pour gérer les remboursements partiels ou totaux.
-
-| Attribut | Type | Description |
-|---|---|---|
-| id | UUID | Identifiant du remboursement |
-| paymentId | UUID | Référence du paiement |
-| amount | BigDecimal | Montant remboursé |
-| status | Enum | Statut du remboursement |
-| reason | String | Motif du remboursement |
-| createdAt | LocalDateTime | Date de création |
-
-La structure définit une proposition initiale.
-Les types et contraintes devront être validés avec Booking Service et l'équipe.
-
-### Statuts proposés
+### Statuts
 
 Statuts de paiement :
 
@@ -111,13 +102,13 @@ Statuts de paiement :
 - PARTIALLY_REFUNDED
 - REFUNDED
 
-Statuts de remboursement :
+Statuts d'une demande de compensation Kafka :
 
-- PENDING
-- SUCCEEDED
+- WAITING
+- COMPLETED
 - FAILED
 
-Les transitions doivent être contrôlées par le service métier.
+Les transitions sont contrôlées par le service métier. Un remboursement manuel HTTP répond 403.
 
 ## 4. Règles métier
 
@@ -137,25 +128,32 @@ Les transitions doivent être contrôlées par le service métier.
 
 ### Communication synchrone
 
-OpenFeign peut être utilisé pour communiquer avec Booking Service afin de :
+Payment lit Booking avec OpenFeign :
 
-- Vérifier l'existence de la réservation.
-- Vérifier que la réservation est payable.
-- Récupérer le montant définitif.
-- Récupérer la devise.
+- `GET /api/v1/internal/bookings/{id}`
+- Jeton client-credentials `payment-service-m2m`, audience `booking-service`, scope `booking-api`
+- Réponse : `id`, `customerId`, `status`, `totalAmount`, `currency`, `expiresAt`
 
-Les contrats exacts doivent être validés avec le responsable de Booking Service.
+Payment vérifie l'existence, le statut payable, le propriétaire, le montant et la devise. Timeouts Feign : connexion 1 s, lecture 2 s. Un fallback n'invente pas une réservation.
 
-Payment Service ne doit pas accéder directement à la base de données de Booking Service.
+Payment Service n'accède pas à la base de données de Booking Service. L'endpoint interne appartient à Booking et est disponible sur `develop`. Un `404` métier n'ouvre pas le circuit breaker.
 
 ### Communication asynchrone
 
 Kafka permet de publier les résultats métier.
 
-Événements prévus :
+Événements publiés par l'outbox :
 
-- PaymentSucceeded
-- PaymentFailed
+- PaymentSucceeded (`payment.succeeded`)
+- PaymentFailed (`payment.failed`)
+- PaymentRefunded (`payment.refunded`)
+- PaymentRefundFailed (`payment.refund.failed`)
+
+Événements consommés :
+
+- PaymentRefundRequested (`payment.refund.requested`)
+- BookingCancelled (`booking.cancelled`)
+- BookingExpired (`booking.expired`)
 
 Chaque événement doit contenir au minimum :
 
@@ -185,8 +183,7 @@ Les endpoints prévus sont :
 | GET | /api/payments/{id} | Consulter un paiement |
 | POST | /api/payments/{id}/simulate | Simuler un paiement |
 | POST | /api/payments/{id}/cancel | Annuler un paiement |
-| POST | /api/payments/{id}/refund | Demander un remboursement |
-| POST | /api/payments/webhooks/{provider} | Recevoir une notification fournisseur |
+| POST | /api/payments/{id}/refund | Désactivé : répond 403. Les compensations passent par Kafka |
 
 La simulation est réservée aux environnements de démonstration et doit être désactivée en production.
 
@@ -194,17 +191,15 @@ La spécification détaillée est définie dans `openapi.yaml`.
 
 ## 7. Sécurité
 
-Les mécanismes de sécurité seront intégrés dans une prochaine étape avec l'équipe.
+Les appels API exigent un JWT Keycloak avec l'audience `payment-service`.
 
-Les exigences prévues sont :
-
-- Authentification OIDC/JWT.
-- Autorisation vérifiée côté API.
-- Accès aux paiements limité au propriétaire ou aux rôles autorisés.
-- Simulation désactivée en production.
-- Webhooks vérifiés par signature ou mécanisme d'authentification du fournisseur.
-- Aucun numéro de carte bancaire stocké.
-- Aucun secret dans Git ou dans Config Server.
+- Un `CUSTOMER` ne voit et ne modifie que ses paiements.
+- Un `ADMIN` peut lister, consulter, simuler et annuler les paiements de tous les clients sur `/api/payments`.
+- La création reste liée au sujet du jeton et à la réservation correspondante.
+- Payment lit Booking via `GET /api/v1/internal/bookings/{id}` avec le client `payment-service-m2m`.
+- La simulation est réservée à la démonstration.
+- Aucun numéro de carte bancaire n'est stocké.
+- Aucun secret n'est versionné.
 
 ## 8. Gestion des erreurs
 
@@ -220,7 +215,7 @@ Les exigences prévues sont :
 | Conflit de statut | 409 |
 | Erreur interne | 500 |
 
-Les codes 401 et 403 représentent les réponses prévues après intégration de la sécurité.
+Les codes 401 et 403 sont renvoyés par le filtre JWT et par le remboursement manuel désactivé.
 
 ## 9. Résilience
 
@@ -230,18 +225,13 @@ Les codes 401 et 403 représentent les réponses prévues après intégration de
 - Idempotence des requêtes.
 - Corrélation des logs.
 - Gestion des événements Kafka en échec.
-- Prévention des traitements multiples des webhooks.
+- Prévention des traitements multiples des événements Kafka.
 
-## 10. Points à discuter en réunion
+## 10. Contrats externes encore requis
 
-1. Quelle est la responsabilité exacte de Booking Service dans la création du paiement ?
-2. Quel service fournit le montant définitif et la devise ?
-3. Quel mécanisme commun d'authentification JWT sera utilisé ?
-4. Quel format commun adopter pour les événements Kafka ?
-5. Quel scénario de simulation doit être présenté ?
-6. Quel fournisseur de paiement pourrait être intégré ultérieurement ?
-7. Comment gérer les remboursements partiels et leurs transitions ?
-8. Quel contrat utiliser entre Payment Service et Booking Service ?
+1. Booking expose déjà `GET /api/v1/internal/bookings/{id}` sur `develop`. La validation live M2M avec les identités Payment, `CUSTOMER` et Notification reste à confirmer avec le propriétaire Booking.
+2. Config PR `#22` doit publier Flyway, `ddl-auto: validate`, Kafka, JWT et le client M2M sur `main`.
+3. Un prestataire réel (Stripe ou autre) reste hors périmètre. La simulation de démonstration reste le fournisseur actuel.
 
 ## 11. État actuel
 
@@ -249,20 +239,21 @@ Les codes 401 et 403 représentent les réponses prévues après intégration de
 
 - Spring Boot : opérationnel.
 - PostgreSQL : opérationnel.
-- Config Server : opérationnel.
+- Config Server : obligatoire au démarrage (`spring.config.import` et `fail-fast`).
 - Eureka : opérationnel.
-- API Gateway : route configurée.
+- API Gateway : hors de cette branche Payment. Les appels live de cette livraison visent `localhost:8086`.
+- Flyway actif : Hibernate `validate`. Les secrets `PAYMENT_DB_PASSWORD` et `PAYMENT_M2M_CLIENT_SECRET` sont obligatoires.
 
 ### Métier
 
-- Contrôleur : à développer.
-- Entité PaymentAttempt : à développer.
-- Entité Refund : à développer.
-- Repository : à développer.
-- Service métier : à développer.
-- Intégration OpenFeign : à développer.
-- Intégration Kafka : à développer.
-- Sécurité : à intégrer avec l'équipe.
-- OpenAPI : spécification initiale préparée, à valider.
+- API JSON `/api/payments` uniquement. Pas de formulaire HTML : le frontend est réalisé séparément.
+- Création `PENDING` : montant et devise lus depuis Booking Service via OpenFeign.
+- Simulation et annulation, avec idempotence. Le remboursement manuel HTTP est désactivé ; les compensations passent par `PaymentRefundRequested`.
+- Un seul paiement `PENDING`, `SUCCEEDED` ou `PARTIALLY_REFUNDED` par réservation.
+- JWT Keycloak (audience `payment-service`, rôles `CUSTOMER` / `ADMIN`).
+- Outbox Kafka : `PaymentSucceeded`, `PaymentFailed`, `PaymentRefunded`.
+- Consommation de `PaymentRefundRequested` pour compenser une annulation ou un paiement tardif.
+- Aucun numéro de carte. `SUCCEEDED` + `simulated: true` ne signifie pas un encaissement.
+- Aucun prestataire externe (Stripe ou autre) n'est branché. Les webhooks restent une évolution ultérieure.
 
 Cette conception constitue une première proposition technique à valider collectivement.
