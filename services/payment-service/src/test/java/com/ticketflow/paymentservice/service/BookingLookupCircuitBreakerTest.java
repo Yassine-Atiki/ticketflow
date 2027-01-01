@@ -59,7 +59,8 @@ class BookingLookupCircuitBreakerTest {
                 .getIgnoreExceptionPredicate()
                 .test(new BookingNotFoundException(bookingId))).isTrue();
         String feignCircuit = Feign.configKey(
-                BookingClient.class, BookingClient.class.getMethod("getBooking", UUID.class));
+                BookingClient.class, BookingClient.class.getMethod("getBooking", UUID.class))
+                .replaceAll("[^a-zA-Z0-9]", "");
         assertThat(circuitBreakers.circuitBreaker(feignCircuit).getCircuitBreakerConfig()
                 .getIgnoreExceptionPredicate()
                 .test(new BookingNotFoundException(bookingId))).isTrue();

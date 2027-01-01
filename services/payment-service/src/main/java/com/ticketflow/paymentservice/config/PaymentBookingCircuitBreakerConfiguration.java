@@ -11,7 +11,7 @@ import org.springframework.context.annotation.Configuration;
  *
  * Config Server owns the window and thresholds. Payment owns the Java ignore
  * rule. The registrar applies that rule after the registry exists, including
- * the Feign circuit named after BookingClient#getBooking.
+ * the Feign circuit resolved for BookingClient#getBooking.
  */
 @Configuration
 public class PaymentBookingCircuitBreakerConfiguration {
